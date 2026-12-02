@@ -3,14 +3,26 @@
 package application
 
 import (
+	"log/slog"
+
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
 	"go.opentelemetry.io/otel/trace"
-	"log/slog"
 )
 
 type ResourceService struct {
+	resourceRepository *postgres.ResourceRepository
+	logger             *slog.Logger
+	tracer             trace.Tracer
 }
 
-func NewResourceService(resourceRepository *postgres.ResourceRepository, logger *slog.Logger, tracer trace.Tracer) *ResourceService {
-	return nil
+func NewResourceService(
+	resourceRepository *postgres.ResourceRepository,
+	logger *slog.Logger,
+	tracer trace.Tracer,
+) *ResourceService {
+	return &ResourceService{
+		resourceRepository: resourceRepository,
+		logger:             logger.With("layer", "application"),
+		tracer:             tracer,
+	}
 }

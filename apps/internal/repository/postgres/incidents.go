@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"database/sql"
+
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
@@ -21,13 +22,15 @@ type IncidentRepository struct {
 }
 
 func NewIncidentRepository(db *sql.DB, logger *slog.Logger, tracer trace.Tracer) *IncidentRepository {
-	return &IncidentRepository{db: db, logger: logger, tracer: tracer}
+	return &IncidentRepository{
+		db:     db,
+		logger: logger.With("layer", "repository"),
+		tracer: tracer}
 }
 
 func (r *IncidentRepository) PostIncident(ctx context.Context, incident *domain.Incident) (err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.PostIncident")
 	defer func() { endSpan(span, err) }()
-	logger := observability.LoggerFor(ctx, r.logger, "repository")
 	row := incidentToRow(incident)
 	if err = r.db.WithContext(ctx).Create(&row).Error; err != nil {
 		logger.ErrorContext(ctx, "incident insert failed", "incident_id", incident.ID, "error", err)

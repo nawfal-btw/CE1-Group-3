@@ -10,8 +10,15 @@ import (
 )
 
 type ResourceHandler struct {
+	resourceService *application.ResourceService
+	logger          *slog.Logger
+	tracer          trace.Tracer
 }
 
 func NewResourceHandler(resourceService *application.ResourceService, logger *slog.Logger, tracer trace.Tracer) *ResourceHandler {
-	return nil
+	return &ResourceHandler{
+		resourceService: resourceService,
+		logger:          logger.With("layer", "transport"),
+		tracer:          tracer,
+	}
 }

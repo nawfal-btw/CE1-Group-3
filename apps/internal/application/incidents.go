@@ -68,7 +68,11 @@ type IncidentService struct {
 }
 
 func NewIncidentService(incidentRepository *repository.IncidentRepository, logger *slog.Logger, tracer trace.Tracer, meter metric.Meter) *IncidentService {
-	return &IncidentService{incidentRepository: incidentRepository, logger: logger, tracer: tracer, metric: meter}
+	return &IncidentService{
+		incidentRepository: incidentRepository,
+		logger:             logger.With("layer", "application"),
+		tracer:             tracer,
+		metric:             meter}
 }
 
 func (s IncidentService) PostIncident(ctx context.Context, identity Identity, input IncidentInput) (result *Incident, err error) {
@@ -79,28 +83,21 @@ func (s IncidentService) PostIncident(ctx context.Context, identity Identity, in
 		s.recordChange(ctx, "post_incident", outcomeFromError(err))
 	}(time.Now())
 
-	logger := observability.AddPersistentAttributes(ctx, s.logger, "application")
-	if authorizationErr := s.authorizer.AuthorizePostIncident(ctx, identity); authorizationErr != nil {
-		err = errors.Join(ErrUnauthorized, authorizationErr)
-		s.recordAuthorization(ctx, "post_incident", "denied")
-		logger.WarnContext(ctx, "incident post authorization denied", "error", authorizationErr)
-		return nil, err
-	}
 	s.recordAuthorization(ctx, "post_incident", "success")
 
 	domainCtx, domainSpan := s.tracer.Start(ctx, "domain.PostIncident")
 	incident, domainErr := domain.PostIncident(toIncidentPatch(input))
 	endSpan(domainSpan, domainErr)
 	if domainErr != nil {
-		logger := observability.AddPersistentAttributes(domainCtx, s.logger, "domain")
-		logger.WarnContext(domainCtx, "incident validation failed", "error", domainErr)
+		s.logger = observability.AddPersistentAttributes(domainCtx, s.logger, "domain")
+		s.logger.WarnContext(domainCtx, "incident validation failed", "error", domainErr)
 		return nil, domainErr
 	}
 	if err = s.incidentRepository.PostIncident(ctx, incident); err != nil {
-		logger.ErrorContext(ctx, "incident storage failed", "incident_id", incident.ID, "error", err)
+		s.logger.ErrorContext(ctx, "incident storage failed", "incident_id", incident.ID, "error", err)
 		return nil, err
 	}
-	logger.InfoContext(ctx, "incident posted", "incident_id", incident.ID)
+	s.logger.InfoContext(ctx, "incident posted", "incident_id", incident.ID)
 	return fromDomainIncident(incident), nil
 }
 
@@ -113,13 +110,6 @@ func (s IncidentService) PatchIncident(ctx context.Context, identity Identity, i
 	}(time.Now())
 
 	logger := observability.AddPersistentAttributes(ctx, s.logger, "application")
-	if authorizationErr := s.authorizer.AuthorizePatchIncident(ctx, identity, id); authorizationErr != nil {
-		err = errors.Join(ErrUnauthorized, authorizationErr)
-		s.recordAuthorization(ctx, "patch_incident", "denied")
-		logger.WarnContext(ctx, "incident patch authorization denied", "incident_id", id, "error", authorizationErr)
-		return nil, err
-	}
-	s.recordAuthorization(ctx, "patch_incident", "success")
 	incident, found, err := s.incidentRepository.GetIncident(ctx, domain.IncidentID(id))
 	if err != nil {
 		logger.WarnContext(ctx, "incident not available for patch", "incident_id", id, "error", err)
@@ -156,12 +146,6 @@ func (s IncidentService) GetIncident(ctx context.Context, identity Identity, id 
 	}(time.Now())
 
 	logger := observability.AddPersistentAttributes(ctx, s.logger, "application")
-	if authorizationErr := s.authorizer.AuthorizeGetIncident(ctx, identity, id); authorizationErr != nil {
-		err = errors.Join(ErrUnauthorized, authorizationErr)
-		s.recordAuthorization(ctx, "get_incident", "denied")
-		logger.WarnContext(ctx, "incident get authorization denied", "incident_id", id, "error", authorizationErr)
-		return nil, err
-	}
 	s.recordAuthorization(ctx, "get_incident", "success")
 	incident, found, err := s.incidentRepository.GetIncident(ctx, domain.IncidentID(id))
 	if err != nil {

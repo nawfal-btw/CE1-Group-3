@@ -58,10 +58,12 @@ type IncidentHandler struct {
 	tracer          trace.Tracer
 }
 
+type contextKey struct{}
+
 func NewIncidentHandler(incidentService *application.IncidentService, logger *slog.Logger, tracer trace.Tracer) *IncidentHandler {
 	return &IncidentHandler{
 		incidentService: incidentService,
-		logger:          logger,
+		logger:          logger.With("layer", "transport"),
 		tracer:          tracer,
 	}
 }
@@ -79,8 +81,8 @@ func (field *Field[T]) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func (h IncidentHandler) PostIncident(w http.ResponseWriter, r *http.Request) {
-	ctx, span, logger := h.startRequest(r, "transport.PostIncident")
+func (h IncidentHandler) createIncident(w http.ResponseWriter, r *http.Request) {
+	ctx, span := h.addMetadataToRequest(r, "transport.CreateIncident")
 	var err error
 	defer func() { endSpan(span, err) }()
 	r = r.WithContext(ctx)
@@ -93,20 +95,20 @@ func (h IncidentHandler) PostIncident(w http.ResponseWriter, r *http.Request) {
 	input, err := decodeIncidentInput(r)
 	if err != nil {
 		writeBadRequest(w, err)
-		logger.WarnContext(ctx, "incident request body rejected")
+		h.logger.WarnContext(ctx, "incident request body rejected")
 		return
 	}
 	incident, err := h.incidentService.PostIncident(ctx, identity, input)
 	if err != nil {
-		logger.WarnContext(ctx, "incident post request failed", "error", err)
+		h.logger.WarnContext(ctx, "incident post request failed", "error", err)
 		writeError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, toIncidentResponse(incident))
 }
 
-func (h IncidentHandler) PatchIncident(w http.ResponseWriter, r *http.Request) {
-	ctx, span, logger := h.startRequest(r, "transport.PatchIncident")
+func (h IncidentHandler) patchIncident(w http.ResponseWriter, r *http.Request) {
+	ctx, span := h.addMetadataToRequest(r, "transport.PatchIncident")
 	var err error
 	defer func() { endSpan(span, err) }()
 	r = r.WithContext(ctx)
@@ -119,26 +121,26 @@ func (h IncidentHandler) PatchIncident(w http.ResponseWriter, r *http.Request) {
 	id, err := parseIncidentID(r)
 	if err != nil {
 		writeBadRequest(w, err)
-		logger.WarnContext(ctx, "incident patch request has invalid ID")
+		h.logger.WarnContext(ctx, "incident patch request has invalid ID")
 		return
 	}
 	input, err := decodeIncidentInput(r)
 	if err != nil {
 		writeBadRequest(w, err)
-		logger.WarnContext(ctx, "incident patch request body rejected", "incident_id", id)
+		h.logger.WarnContext(ctx, "incident patch request body rejected", "incident_id", id)
 		return
 	}
 	incident, err := h.incidentService.PatchIncident(ctx, identity, id, input)
 	if err != nil {
-		logger.WarnContext(ctx, "incident patch request failed", "incident_id", id, "error", err)
+		h.logger.WarnContext(ctx, "incident patch request failed", "incident_id", id, "error", err)
 		writeError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, toIncidentResponse(incident))
 }
 
-func (h IncidentHandler) GetIncident(w http.ResponseWriter, r *http.Request) {
-	ctx, span, logger := h.startRequest(r, "transport.GetIncident")
+func (h IncidentHandler) getIncident(w http.ResponseWriter, r *http.Request) {
+	ctx, span := h.addMetadataToRequest(r, "transport.GetIncident")
 	var err error
 	defer func() { endSpan(span, err) }()
 	r = r.WithContext(ctx)
@@ -151,29 +153,28 @@ func (h IncidentHandler) GetIncident(w http.ResponseWriter, r *http.Request) {
 	id, err := parseIncidentID(r)
 	if err != nil {
 		writeBadRequest(w, err)
-		logger.WarnContext(ctx, "incident get request has invalid ID")
+		h.logger.WarnContext(ctx, "incident get request has invalid ID")
 		return
 	}
 	incident, err := h.incidentService.GetIncident(ctx, identity, id)
 	if err != nil {
-		logger.WarnContext(ctx, "incident get request failed", "incident_id", id, "error", err)
+		h.logger.WarnContext(ctx, "incident get request failed", "incident_id", id, "error", err)
 		writeError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, toIncidentResponse(incident))
 }
 
-func (h IncidentHandler) startRequest(r *http.Request, spanName string) (context.Context, trace.Span, *slog.Logger) {
+func (h IncidentHandler) addMetadataToRequest(r *http.Request, spanName string) (context.Context, trace.Span) {
 	ctx := r.Context()
 	ctx, span := h.tracer.Start(ctx, spanName)
 
-	metadata := observability.GetMetadataFromContext(ctx)
+	metadata := ctx.Value(contextKey{}).(observability.RequestMetadata)
 	metadata.Endpoint = r.Pattern
 	metadata.TraceID = trace.SpanContextFromContext(ctx).TraceID().String()
+	ctx = context.WithValue(ctx, contextKey{}, metadata)
 
-	ctx = observability.AddMetadataToContext(ctx, metadata)
-
-	return ctx, span, observability.LoggerFor(ctx, h.logger, "transport")
+	return ctx, span
 }
 
 func endSpan(span trace.Span, err error) {
