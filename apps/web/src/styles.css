@@ -120,3 +120,111 @@ button.link {
   background: #ffe3e3;
   color: #610316;
 }
+
+/* ---- Wider pages with tables (dashboard, incident) ---- */
+
+.page.wide {
+  max-width: 960px;
+}
+
+h2 {
+  font-size: 18px;
+  margin-top: 32px;
+}
+
+.section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.mono {
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+}
+
+.plain-list {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.inline-form {
+  display: flex;
+  gap: 8px;
+}
+
+.inline-form input {
+  flex: 1;
+}
+
+button.danger {
+  border-color: #c81e1e;
+  color: #c81e1e;
+}
+
+/* ---- Assignments table ---- */
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.table th,
+.table td {
+  text-align: left;
+  padding: 8px;
+  border-bottom: 1px solid #e4e7eb;
+  vertical-align: middle;
+}
+
+.actions-cell {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.eta-input {
+  width: 80px;
+  padding: 6px;
+}
+
+.details-row td {
+  background: #f5f7fa;
+}
+
+.details {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 0;
+  font-size: 14px;
+}
+
+.details dt {
+  font-weight: 600;
+  color: #616e7c;
+}
+
+.details dd {
+  margin: 0;
+}
+
+/* One colour per assignment status. */
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.badge.requested { background: #fff3c4; color: #8d2b0b; }
+.badge.accepted  { background: #dceefb; color: #0b4f8a; }
+.badge.completed { background: #e3f9e5; color: #05400a; }
+.badge.rejected,
+.badge.cancelled { background: #e4e7eb; color: #3e4c59; }

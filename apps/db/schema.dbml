@@ -46,7 +46,7 @@ Table users {
 
 Table user_roles {
   user_id uuid [not null]
-  role    text [not null, note: "'dispatcher' | 'call_taker' | 'responder' | 'site_admin' | 'sys_admin'"]
+  role    text [not null, note: "'dispatcher' | 'call_taker' | 'responder' | 'operator' | 'site_admin' | 'sys_admin'. Same list as domain.Role in internal/domain/users.go; the migration adds a CHECK with these values."]
 
   indexes {
     (user_id, role) [pk]
@@ -128,7 +128,7 @@ Table assignments {
   id               uuid        [pk, default: `gen_random_uuid()`]
   incident_id      uuid        [not null]
   resource_id      uuid        [not null]
-  operator_id      uuid        [note: 'The user crewing the resource on this assignment, if known']
+  operator_id      uuid        [note: "The user (role 'operator') crewing the resource on this assignment, if known"]
   status           text        [not null, default: 'requested', note: "'requested' | 'accepted' | 'rejected' | 'cancelled' | 'completed'"]
   eta_utc          timestamptz [note: 'Estimated time of arrival, given by the responder']
   requested_by     uuid        [not null, note: 'The dispatcher who asked for the resource']
