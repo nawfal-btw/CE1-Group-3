@@ -1,13 +1,10 @@
 package http
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
-	"go.opentelemetry.io/otel/trace"
 )
 
 type Option[T any] struct {
@@ -50,4 +47,3 @@ func decodeJSON[T any](r *http.Request) (T, error) {
 func toAppOpt[T any](field Option[T]) application.Option[T] {
 	return application.Option[T]{Value: field.Value, Set: field.Set}
 }
-

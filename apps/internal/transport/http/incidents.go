@@ -26,7 +26,6 @@ type createIncidentReq struct {
 	Location    locationRequest `json:"location"`
 }
 type patchIncidentReq struct {
-	ID          uuid.UUID       `json:"id"`
 	Type        Option[int16]   `json:"type"`
 	Priority    Option[int8]    `json:"priority"`
 	Description Option[string]  `json:"description"`
@@ -87,11 +86,11 @@ func (h IncidentHandler) createIncident(w http.ResponseWriter, r *http.Request) 
 	incident, err := h.incidentService.PostIncident(ctx, identity, createIncidentCommand)
 	if err != nil {
 		status := http.StatusInternalServerError
-		if errors.Is(err, application.ErrInvalidIncident) {
+		if errors.Is(err, application.ErrInvalidEntry) {
 			status = http.StatusBadRequest
 		} else if errors.Is(err, application.ErrUnauthorized) {
 			status = http.StatusForbidden
-		} else if errors.Is(err, application.ErrIncidentNotFound) {
+		} else if errors.Is(err, application.ErrNotFound) {
 			status = http.StatusNotFound
 		}
 		writeJSON(w, status, map[string]string{"error": err.Error()})
@@ -117,16 +116,22 @@ func (h IncidentHandler) patchIncident(w http.ResponseWriter, r *http.Request) {
 		h.logger.WarnContext(ctx, "incident patch request body rejected")
 		return
 	}
-	patchIncidentCommand := toPatchIncidentCommand(patchIncidentReq)
-	incident, err := h.incidentService.PatchIncident(ctx, identity)
+	incidentID, err := uuid.Parse(r.PathValue("incidentID"))
 	if err != nil {
-		h.logger.WarnContext(ctx, "incident patch request failed", "incident_id", id, "error", err)
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		h.logger.WarnContext(ctx, "incident patch request has invalid ID")
+		return
+	}
+	patchIncidentCommand := toPatchIncidentCommand(incidentID, patchIncidentReq)
+	incident, err := h.incidentService.PatchIncident(ctx, identity, patchIncidentCommand)
+	if err != nil {
+		h.logger.WarnContext(ctx, "incident patch request failed", "incident_id", incidentID, "error", err)
 		status := http.StatusInternalServerError
-		if errors.Is(err, application.ErrInvalidIncident) {
+		if errors.Is(err, application.ErrInvalidEntry) {
 			status = http.StatusBadRequest
 		} else if errors.Is(err, application.ErrUnauthorized) {
 			status = http.StatusForbidden
-		} else if errors.Is(err, application.ErrIncidentNotFound) {
+		} else if errors.Is(err, application.ErrNotFound) {
 			status = http.StatusNotFound
 		}
 		writeJSON(w, status, map[string]string{"error": err.Error()})
@@ -136,7 +141,7 @@ func (h IncidentHandler) patchIncident(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h IncidentHandler) getIncident(w http.ResponseWriter, r *http.Request) {
-	ctx, span := observability.AddMetadataToReq(r, "transport.GetIncident")
+	ctx, span := observability.AddMetadataToReq(r, h.tracer, "transport.GetIncident")
 	var err error
 	defer func() { observability.EndSpan(span, err) }()
 	r = r.WithContext(ctx)
@@ -146,7 +151,7 @@ func (h IncidentHandler) getIncident(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	id, err := parseIncidentID(r)
+	id, err := uuid.Parse(r.PathValue("incidentID"))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		h.logger.WarnContext(ctx, "incident get request has invalid ID")
@@ -156,11 +161,11 @@ func (h IncidentHandler) getIncident(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.logger.WarnContext(ctx, "incident get request failed", "incident_id", id, "error", err)
 		status := http.StatusInternalServerError
-		if errors.Is(err, application.ErrInvalidIncident) {
+		if errors.Is(err, application.ErrInvalidEntry) {
 			status = http.StatusBadRequest
 		} else if errors.Is(err, application.ErrUnauthorized) {
 			status = http.StatusForbidden
-		} else if errors.Is(err, application.ErrIncidentNotFound) {
+		} else if errors.Is(err, application.ErrNotFound) {
 			status = http.StatusNotFound
 		}
 		writeJSON(w, status, map[string]string{"error": err.Error()})
@@ -188,8 +193,7 @@ func (h IncidentHandler) getIncidentTimeline(w http.ResponseWriter, r *http.Requ
 
 func toCreateIncidentCommand(request createIncidentReq) application.CreateIncidentCommand {
 	return application.CreateIncidentCommand{
-		Type: toAppOpt(request.Type),
-
+		Type:        toAppOpt(request.Type),
 		Priority:    toAppOpt(request.Priority),
 		Description: toAppOpt(request.Description),
 		Location: application.Location{
@@ -200,9 +204,9 @@ func toCreateIncidentCommand(request createIncidentReq) application.CreateIncide
 		},
 	}
 }
-func toPatchIncidentCommand(request patchIncidentReq) application.PatchIncidentCommand {
+func toPatchIncidentCommand(id uuid.UUID, request patchIncidentReq) application.PatchIncidentCommand {
 	return application.PatchIncidentCommand{
-		ID:          request.ID,
+		ID:          id,
 		Type:        toAppOpt(request.Type),
 		Priority:    toAppOpt(request.Priority),
 		Description: toAppOpt(request.Description),
