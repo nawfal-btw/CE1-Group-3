@@ -75,12 +75,11 @@ func (s IncidentService) PostIncident(ctx context.Context, identity Identity, in
 	ctx, span := s.tracer.Start(ctx, "application.PostIncident")
 	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
 
-	incident, domainErr := domain.PostIncident(toCreateIncidentDom(input))
-	observability.EndSpan(domainSpan, domainErr)
-	if domainErr != nil {
-		s.logger = observability.AddPersistentAttributes(domainCtx, s.logger, "domain")
-		s.logger.WarnContext(domainCtx, "incident validation failed", "error", domainErr)
-		return nil, domainErr
+	createIncidentDom := toCreateIncidentDom(input)
+	incident, err := domain.PostIncident(createIncidentDom)
+	if err != nil {
+		s.logger.WarnContext(ctx, "incident validation failed", "error", err)
+		return nil, err
 	}
 	if err = s.incidentRepository.PostIncident(ctx, incident); err != nil {
 		s.logger.ErrorContext(ctx, "incident storage failed", "incident_id", incident.ID, "error", err)
@@ -104,20 +103,20 @@ func (s IncidentService) PatchIncident(ctx context.Context, identity Identity, i
 		logger.WarnContext(ctx, "incident not available for patch", "incident_id", input.ID)
 		return nil, ErrNotFound
 	}
-	incident, domainErr := domain.PatchIncident(toIncidentPatch(input), incident)
-	if domainErr != nil {
-		observability.AddPersistentAttributes(domainCtx, s.logger, "domain").WarnContext(domainCtx, "incident validation failed", "incident_id", id, "error", domainErr)
-		return nil, domainErr
+	patchIncidentDom := toPatchIncidentDom(input)
+	incident, err = domain.PatchIncident(patchIncidentDom, incident)
+	if err != nil {
+		return nil, err
 	}
 	if found, err = s.incidentRepository.PatchIncident(ctx, incident); err != nil {
-		logger.ErrorContext(ctx, "incident update failed", "incident_id", , "error", err)
+		logger.ErrorContext(ctx, "incident update failed", "incident_id", incident.ID, "error", err)
 		return nil, err
 	}
 	if !found {
-		logger.WarnContext(ctx, "incident update did not find incident", "incident_id", id)
+		logger.WarnContext(ctx, "incident update did not find incident", "incident_id", incident.ID)
 		return nil, ErrNotFound
 	}
-	logger.InfoContext(ctx, "incident patched", "incident_id", id)
+	logger.InfoContext(ctx, "incident patched", "incident_id", incident.ID)
 	return fromDomainIncident(incident), nil
 }
 
@@ -169,7 +168,7 @@ func toPatchIncidentDom(input PatchIncidentCommand) domain.PatchIncidentDom {
 		},
 	}
 }
-func toCreateIncidentDom(input PatchIncidentCommand) domain.PatchIncidentDom {
+func toCreateIncidentDom(input CreateIncidentCommand) domain.PatchIncidentDom {
 	return domain.PatchIncidentDom{
 		Type:        toDomainOption(input.Type, func(value int16) domain.IncidentType { return domain.IncidentType(value) }),
 		Priority:    toDomainOption(input.Priority, func(value int8) domain.IncidentPriority { return domain.IncidentPriority(value) }),

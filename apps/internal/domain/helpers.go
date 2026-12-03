@@ -7,4 +7,4 @@ type Option[T any] struct {
 	Set   bool
 }
 
-var ErrInvalidIncident = errors.New("invalid incident")
+var ErrInvalidEntry = errors.New("invalid entry")
