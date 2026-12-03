@@ -15,3 +15,8 @@ export function createIncident(incident) {
 export function getIncident(incidentId) {
   return request('GET', `/api/v1/ops/incidents/${incidentId}`)
 }
+
+// PATCH /api/v1/ops/incidents/{incidentId} — only the fields in `changes` are modified.
+export function patchIncident(incidentId, changes) {
+  return request('PATCH', `/api/v1/ops/incidents/${incidentId}`, changes)
+}

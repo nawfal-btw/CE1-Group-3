@@ -47,17 +47,19 @@ type acceptAssignmentReq struct {
 }
 
 type assignmentResponse struct {
-	ID          uuid.UUID  `json:"id"`
-	IncidentID  uuid.UUID  `json:"incidentId"`
-	ResourceID  uuid.UUID  `json:"resourceId"`
-	OperatorID  *uuid.UUID `json:"operatorId"`
-	Status      string     `json:"status"`
-	ETA         *time.Time `json:"eta"`
-	RequestedBy uuid.UUID  `json:"requestedBy"`
-	RequestedAt time.Time  `json:"requestedAt"`
-	RespondedBy *uuid.UUID `json:"respondedBy"`
-	RespondedAt *time.Time `json:"respondedAt"`
-	EndedAt     *time.Time `json:"endedAt"`
+	ID         uuid.UUID `json:"id"`
+	IncidentID uuid.UUID `json:"incidentId"`
+	ResourceID uuid.UUID `json:"resourceId"`
+	// The agency that owns the resource: only its operators may accept, reject or complete.
+	ResourceAgencyID uuid.UUID  `json:"resourceAgencyId"`
+	OperatorID       *uuid.UUID `json:"operatorId"`
+	Status           string     `json:"status"`
+	ETA              *time.Time `json:"eta"`
+	RequestedBy      uuid.UUID  `json:"requestedBy"`
+	RequestedAt      time.Time  `json:"requestedAt"`
+	RespondedBy      *uuid.UUID `json:"respondedBy"`
+	RespondedAt      *time.Time `json:"respondedAt"`
+	EndedAt          *time.Time `json:"endedAt"`
 }
 
 type assignmentListResponse struct {
@@ -237,17 +239,18 @@ func writeAssignmentError(w http.ResponseWriter, err error) {
 
 func toAssignmentResponse(a *application.Assignment) assignmentResponse {
 	return assignmentResponse{
-		ID:          a.ID,
-		IncidentID:  a.IncidentID,
-		ResourceID:  a.ResourceID,
-		OperatorID:  a.OperatorID,
-		Status:      a.Status,
-		ETA:         a.ETA,
-		RequestedBy: a.RequestedBy,
-		RequestedAt: a.RequestedAt,
-		RespondedBy: a.RespondedBy,
-		RespondedAt: a.RespondedAt,
-		EndedAt:     a.EndedAt,
+		ID:               a.ID,
+		IncidentID:       a.IncidentID,
+		ResourceID:       a.ResourceID,
+		ResourceAgencyID: a.ResourceAgencyID,
+		OperatorID:       a.OperatorID,
+		Status:           a.Status,
+		ETA:              a.ETA,
+		RequestedBy:      a.RequestedBy,
+		RequestedAt:      a.RequestedAt,
+		RespondedBy:      a.RespondedBy,
+		RespondedAt:      a.RespondedAt,
+		EndedAt:          a.EndedAt,
 	}
 }
 

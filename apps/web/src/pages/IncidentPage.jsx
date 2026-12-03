@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
-import { getIncident } from '../api/incidents.js'
+import { getIncident, patchIncident } from '../api/incidents.js'
 import { listIncidentAssignments, requestAssignment } from '../api/assignments.js'
 import AssignmentsTable from '../components/AssignmentsTable.jsx'
+import { can } from '../permissions.js'
 
 // Resources created by db/seed.sql, offered as suggestions in the resource box.
 // TODO: replace with a dropdown filled from GET /api/v1/ops/resources once that endpoint exists.
@@ -13,13 +14,15 @@ const SEED_RESOURCES = [
   { id: 'b0000000-0000-0000-0000-000000000005', name: 'Patrol Car 7 (North Jutland Police)' },
 ]
 
-// One incident: its details, the form to request a resource (dispatcher action) and its assignments.
-export default function IncidentPage({ incidentId, onBack }) {
+// One incident: its details, the description editor (dispatcher and operator), the form to request
+// a resource (dispatcher only) and its assignments.
+export default function IncidentPage({ user, incidentId, onBack }) {
   const [incident, setIncident] = useState(null)
   const [assignments, setAssignments] = useState([])
   const [resourceId, setResourceId] = useState('')
   const [error, setError] = useState('')
   const [requesting, setRequesting] = useState(false)
+  const [editingDescription, setEditingDescription] = useState(null) // text being edited, or null
 
   // useCallback keeps the same function between renders, so useEffect below runs only once.
   const reload = useCallback(async () => {
@@ -52,6 +55,18 @@ export default function IncidentPage({ incidentId, onBack }) {
     }
   }
 
+  async function saveDescription(event) {
+    event.preventDefault()
+    setError('')
+    try {
+      // Only the description is sent, so an operator is allowed to make this change.
+      setIncident(await patchIncident(incidentId, { description: editingDescription }))
+      setEditingDescription(null)
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
   return (
     <main className="page wide">
       <button type="button" className="link" onClick={onBack}>
@@ -68,7 +83,28 @@ export default function IncidentPage({ incidentId, onBack }) {
             {incident.type ?? '—'} / {incident.priority ?? '—'}
           </dd>
           <dt>Description</dt>
-          <dd>{incident.description ?? '—'}</dd>
+          <dd>
+            {editingDescription === null ? (
+              <>
+                {incident.description ?? '—'}{' '}
+                {can.editIncidentDescription(user) && (
+                  <button type="button" className="link" onClick={() => setEditingDescription(incident.description ?? '')}>
+                    Edit
+                  </button>
+                )}
+              </>
+            ) : (
+              <form onSubmit={saveDescription} className="inline-form">
+                <input value={editingDescription} onChange={(e) => setEditingDescription(e.target.value)} autoFocus />
+                <button type="submit" className="primary">
+                  Save
+                </button>
+                <button type="button" onClick={() => setEditingDescription(null)}>
+                  Cancel
+                </button>
+              </form>
+            )}
+          </dd>
           <dt>Address</dt>
           <dd>{incident.location.address ?? '—'}</dd>
         </dl>
@@ -83,29 +119,33 @@ export default function IncidentPage({ incidentId, onBack }) {
         </div>
       )}
 
-      <h2>Request a resource</h2>
-      <form onSubmit={handleRequest} className="inline-form">
-        <input
-          list="seed-resources"
-          placeholder="Resource ID"
-          value={resourceId}
-          onChange={(e) => setResourceId(e.target.value)}
-          required
-        />
-        <datalist id="seed-resources">
-          {SEED_RESOURCES.map((resource) => (
-            <option key={resource.id} value={resource.id}>
-              {resource.name}
-            </option>
-          ))}
-        </datalist>
-        <button type="submit" className="primary" disabled={requesting}>
-          {requesting ? 'Requesting…' : 'Request'}
-        </button>
-      </form>
+      {can.requestAssignment(user) && (
+        <>
+          <h2>Request a resource</h2>
+          <form onSubmit={handleRequest} className="inline-form">
+            <input
+              list="seed-resources"
+              placeholder="Resource ID"
+              value={resourceId}
+              onChange={(e) => setResourceId(e.target.value)}
+              required
+            />
+            <datalist id="seed-resources">
+              {SEED_RESOURCES.map((resource) => (
+                <option key={resource.id} value={resource.id}>
+                  {resource.name}
+                </option>
+              ))}
+            </datalist>
+            <button type="submit" className="primary" disabled={requesting}>
+              {requesting ? 'Requesting…' : 'Request'}
+            </button>
+          </form>
+        </>
+      )}
 
       <h2>Assignments</h2>
-      <AssignmentsTable assignments={assignments} onChanged={reload} />
+      <AssignmentsTable user={user} assignments={assignments} onChanged={reload} />
     </main>
   )
 }

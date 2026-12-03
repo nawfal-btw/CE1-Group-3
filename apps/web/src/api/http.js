@@ -1,10 +1,21 @@
 // Shared helper for every call to the Go API. Paths start with /api: Vite forwards them to the
 // API (see vite.config.js), so the browser never makes a cross-origin request.
 //
+// The user chosen on the login page. DEVELOPMENT ONLY: the API trusts this header
+// (see internal/transport/http/dev_auth.go); real login will use a Keycloak session cookie instead.
+let devUserId = null
+
+export function setDevUser(userId) {
+  devUserId = userId
+}
+
 // request() sends the request, and on success returns the parsed JSON.
 // On failure it throws an Error whose message is the API's {"error": "..."} text.
 export async function request(method, path, body) {
   const options = { method, headers: {} }
+  if (devUserId) {
+    options.headers['X-Dev-User'] = devUserId
+  }
   if (body !== undefined) {
     options.headers['Content-Type'] = 'application/json'
     options.body = JSON.stringify(body)

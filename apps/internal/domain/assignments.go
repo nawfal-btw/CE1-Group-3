@@ -67,17 +67,20 @@ func (s AssignmentStatus) canChangeTo(next AssignmentStatus) bool {
 // Assignment is a request to send one resource to one incident.
 // Pointer fields are nil until the step that sets them has happened.
 type Assignment struct {
-	ID          AssignmentID
-	IncidentID  IncidentID
-	ResourceID  uuid.UUID
-	OperatorID  *uuid.UUID // the operator crewing the resource, if known
-	Status      AssignmentStatus
-	ETA         *time.Time // estimated time of arrival, given by the responder
-	RequestedBy uuid.UUID  // the dispatcher who asked for the resource
-	RequestedAt time.Time
-	RespondedBy *uuid.UUID // the responder who accepted or rejected the request
-	RespondedAt *time.Time
-	EndedAt     *time.Time // set when the assignment reaches a final status
+	ID         AssignmentID
+	IncidentID IncidentID
+	ResourceID uuid.UUID
+	// ResourceAgencyID is the agency that owns the resource. It is read from the resources
+	// table (not stored on the assignment) and decides which operators may answer the request.
+	ResourceAgencyID uuid.UUID
+	OperatorID       *uuid.UUID // the operator crewing the resource, if known
+	Status           AssignmentStatus
+	ETA              *time.Time // estimated time of arrival, given by the responder
+	RequestedBy      uuid.UUID  // the dispatcher who asked for the resource
+	RequestedAt      time.Time
+	RespondedBy      *uuid.UUID // the responder who accepted or rejected the request
+	RespondedAt      *time.Time
+	EndedAt          *time.Time // set when the assignment reaches a final status
 }
 
 // RequestAssignment creates a new assignment in status "requested".

@@ -117,6 +117,12 @@ func setupHandler(db *sql.DB, logger *slog.Logger, tracer trace.Tracer) (*transp
 	systemService := application.NewSystemService(systemRepository, logger, tracer)
 	sysAdminHandler := transport.NewSysAdminHandler(systemService, logger, tracer)
 
+	userRepository, err := repository.NewUserRepository(db, logger, tracer)
+	if err != nil {
+		return nil, err
+	}
+	userService := application.NewUserService(userRepository, logger, tracer)
+
 	handler := transport.NewHandler(
 		agencyHandler,
 		assignmentHandler,
@@ -125,6 +131,7 @@ func setupHandler(db *sql.DB, logger *slog.Logger, tracer trace.Tracer) (*transp
 		resourceHandler,
 		siteAdminHandler,
 		sysAdminHandler,
+		userService,
 		logger,
 		tracer,
 		otel.GetTextMapPropagator(),

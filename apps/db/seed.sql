@@ -20,3 +20,14 @@ INSERT INTO resources (id, agency_id, name, type_canon, home_latitude, home_long
     ('b0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000002', 'Ambulance 14',  'ambulance',   57.0430, 9.9500),
     ('b0000000-0000-0000-0000-000000000005', 'a0000000-0000-0000-0000-000000000003', 'Patrol Car 7',  'police_car',  57.0460, 9.9190)
 ON CONFLICT (id) DO NOTHING;
+
+-- A dispatch centre and the two development users offered on the login page
+-- (see DEV_USERS in internal/transport/http/dev_auth.go and web/src/pages/LoginPage.jsx).
+INSERT INTO agencies (id, canon_id, name, agency_type) VALUES
+    ('a0000000-0000-0000-0000-000000000004', 'dk-dispatch-aalborg', 'Aalborg Dispatch Centre', 'dispatch')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO users (id, agency_id, name, email) VALUES
+    ('d0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 'Dana Dispatcher', 'dana@dispatch.example'),
+    ('e0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000002', 'Oliver Operator', 'oliver@ems.example')
+ON CONFLICT (id) DO NOTHING;

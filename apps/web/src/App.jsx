@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { setDevUser } from './api/http.js'
+import { getMe } from './api/users.js'
 import LoginPage from './pages/LoginPage.jsx'
 import DashboardPage from './pages/DashboardPage.jsx'
 import NewIncidentPage from './pages/NewIncidentPage.jsx'
@@ -7,13 +9,31 @@ import IncidentPage from './pages/IncidentPage.jsx'
 // App decides which page is visible and holds the state shared between pages.
 // The pages never change the screen themselves: they call the functions App gives them.
 export default function App() {
-  const [page, setPage] = useState('login') // 'login' | 'dashboard' | 'new-incident' | 'incident'
-  const [notification, setNotification] = useState(null)
+  const [user, setUser] = useState(null) // from GET /api/v1/me: { id, name, agencyId, agencyName, roles }
+  const [loginError, setLoginError] = useState('')
+  const [page, setPage] = useState('dashboard') // 'dashboard' | 'new-incident' | 'incident'
   const [incidentId, setIncidentId] = useState(null) // the incident shown on the 'incident' page
   const [recentIncidents, setRecentIncidents] = useState([]) // created in this session, newest first
 
+  async function handleLogin(userId) {
+    setDevUser(userId)
+    try {
+      setUser(await getMe())
+      setLoginError('')
+      setPage('dashboard')
+    } catch (err) {
+      setDevUser(null)
+      // e.g. "unknown user" if db/seed.sql has not been loaded into the database.
+      setLoginError(err.message)
+    }
+  }
+
+  function handleLogout() {
+    setDevUser(null)
+    setUser(null)
+  }
+
   function openIncident(id) {
-    setNotification(null)
     setIncidentId(id)
     setPage('incident')
   }
@@ -24,28 +44,37 @@ export default function App() {
     openIncident(incident.id)
   }
 
-  if (page === 'login') {
-    return <LoginPage onLogin={() => setPage('dashboard')} />
+  if (!user) {
+    return <LoginPage onLogin={handleLogin} error={loginError} />
   }
 
+  let content
   if (page === 'new-incident') {
-    return <NewIncidentPage onCreated={handleIncidentCreated} onCancel={() => setPage('dashboard')} />
-  }
-
-  if (page === 'incident') {
-    return <IncidentPage incidentId={incidentId} onBack={() => setPage('dashboard')} />
+    content = <NewIncidentPage onCreated={handleIncidentCreated} onCancel={() => setPage('dashboard')} />
+  } else if (page === 'incident') {
+    content = <IncidentPage user={user} incidentId={incidentId} onBack={() => setPage('dashboard')} />
+  } else {
+    content = (
+      <DashboardPage
+        user={user}
+        onNewIncident={() => setPage('new-incident')}
+        onOpenIncident={openIncident}
+        recentIncidents={recentIncidents}
+      />
+    )
   }
 
   return (
-    <DashboardPage
-      notification={notification}
-      onDismissNotification={() => setNotification(null)}
-      onNewIncident={() => {
-        setNotification(null)
-        setPage('new-incident')
-      }}
-      onOpenIncident={openIncident}
-      recentIncidents={recentIncidents}
-    />
+    <>
+      <header className="topbar">
+        <span>
+          <strong>{user.name}</strong> · {user.roles.join(', ')} · {user.agencyName}
+        </span>
+        <button type="button" className="link" onClick={handleLogout}>
+          Log out
+        </button>
+      </header>
+      {content}
+    </>
   )
 }

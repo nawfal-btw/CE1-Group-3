@@ -6,10 +6,12 @@ import {
   getAssignment,
   rejectAssignment,
 } from '../api/assignments.js'
+import { can } from '../permissions.js'
 
-// Which buttons each status shows. It mirrors allowedTransitions in internal/domain/assignments.go.
-// The backend still checks every action (and answers 409 if it is not allowed): hiding a button
-// here only avoids offering actions that would fail.
+// Which actions each status allows. It mirrors allowedTransitions in internal/domain/assignments.go.
+// A button is shown only if the status allows the action AND the user may do it (permissions.js).
+// The backend still checks both (409 for the status, 403 for the user): hiding a button here only
+// avoids offering actions that would fail.
 const ACTIONS_BY_STATUS = {
   requested: ['accept', 'reject', 'cancel'],
   accepted: ['complete', 'cancel'],
@@ -20,7 +22,7 @@ const ACTIONS_BY_STATUS = {
 
 // Shows a list of assignments with one row each, and the buttons for the allowed actions.
 // After an action succeeds, onChanged(updatedAssignment) is called so the page can reload its list.
-export default function AssignmentsTable({ assignments, onChanged, onOpenIncident }) {
+export default function AssignmentsTable({ user, assignments, onChanged, onOpenIncident }) {
   const [busyId, setBusyId] = useState(null) // the assignment whose action is running
   const [error, setError] = useState('')
   const [etaMinutes, setEtaMinutes] = useState({}) // assignment id -> minutes typed in its ETA box
@@ -87,7 +89,15 @@ export default function AssignmentsTable({ assignments, onChanged, onOpenInciden
         </thead>
         <tbody>
           {assignments.map((assignment) => {
-            const actions = ACTIONS_BY_STATUS[assignment.status] ?? []
+            const allowedByUser = {
+              accept: can.respondToAssignment(user, assignment),
+              reject: can.respondToAssignment(user, assignment),
+              complete: can.completeAssignment(user, assignment),
+              cancel: can.cancelAssignment(user),
+            }
+            const actions = (ACTIONS_BY_STATUS[assignment.status] ?? []).filter((action) => allowedByUser[action])
+            // An active assignment this user cannot act on: say who has to (e.g. another agency's operator).
+            const waitingOn = actions.length === 0 && assignment.status === 'requested' ? 'Waiting for the resource agency' : null
             const busy = busyId === assignment.id
             return (
               <Fragment key={assignment.id}>
@@ -137,6 +147,7 @@ export default function AssignmentsTable({ assignments, onChanged, onOpenInciden
                         Cancel
                       </button>
                     )}
+                    {waitingOn && <span className="muted small">{waitingOn}</span>}
                     <button type="button" className="link" onClick={() => showDetails(assignment.id)}>
                       {details?.id === assignment.id ? 'Hide' : 'Details'}
                     </button>

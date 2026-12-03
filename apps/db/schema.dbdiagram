@@ -1,0 +1,581 @@
+{
+  "version": "4.0.0",
+  "darkMode": true,
+  "gridEnabling": false,
+  "currentViewName": null,
+  "defaultView": {
+    "detailLevel": "All",
+    "relationshipMode": "All",
+    "tablePositions": [
+      {
+        "name": "users",
+        "schemaName": "public",
+        "x": 556.72607421875,
+        "y": 12
+      },
+      {
+        "name": "user_roles",
+        "schemaName": "public",
+        "x": 1106.18115234375,
+        "y": 12
+      },
+      {
+        "name": "agencies",
+        "schemaName": "public",
+        "x": 12,
+        "y": 12
+      },
+      {
+        "name": "resources",
+        "schemaName": "public",
+        "x": 556.72607421875,
+        "y": 410
+      },
+      {
+        "name": "incidents",
+        "schemaName": "public",
+        "x": 1106.18115234375,
+        "y": 176
+      },
+      {
+        "name": "assignments",
+        "schemaName": "public",
+        "x": 1622.9072265625,
+        "y": 12
+      },
+      {
+        "name": "callers",
+        "schemaName": "public",
+        "x": 12,
+        "y": 282
+      },
+      {
+        "name": "calls",
+        "schemaName": "public",
+        "x": 1622.9072265625,
+        "y": 442
+      }
+    ],
+    "tableGroupCollapseStates": [],
+    "stickyNoteLayouts": [],
+    "referencePaths": [
+      {
+        "firstFieldNames": [
+          "agency_id"
+        ],
+        "firstTableName": "users",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "agencies",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "user_id"
+        ],
+        "firstTableName": "user_roles",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "users",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "agency_id"
+        ],
+        "firstTableName": "resources",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "agencies",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "created_by"
+        ],
+        "firstTableName": "incidents",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "users",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "incident_id"
+        ],
+        "firstTableName": "assignments",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "incidents",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "resource_id"
+        ],
+        "firstTableName": "assignments",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "resources",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "requested_by"
+        ],
+        "firstTableName": "assignments",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "users",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "responded_by"
+        ],
+        "firstTableName": "assignments",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "users",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "operator_id"
+        ],
+        "firstTableName": "assignments",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "users",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "incident_id"
+        ],
+        "firstTableName": "calls",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "incidents",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "caller_id"
+        ],
+        "firstTableName": "calls",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "callers",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "call_taker_id"
+        ],
+        "firstTableName": "calls",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id"
+        ],
+        "secondTableName": "users",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      }
+    ],
+    "elementPositions": [],
+    "groupCollapseStates": [],
+    "linkPaths": []
+  },
+  "views": {
+    "Complete Model": {
+      "detailLevel": "All",
+      "relationshipMode": "All",
+      "tablePositions": [],
+      "tableGroupCollapseStates": [],
+      "stickyNoteLayouts": [],
+      "referencePaths": [],
+      "elementPositions": [],
+      "groupCollapseStates": [],
+      "linkPaths": []
+    },
+    "People & Roles": {
+      "detailLevel": "All",
+      "relationshipMode": "All",
+      "tablePositions": [
+        {
+          "name": "users",
+          "schemaName": "public",
+          "x": 536.72607421875,
+          "y": 12
+        },
+        {
+          "name": "user_roles",
+          "schemaName": "public",
+          "x": 1061.4521484375,
+          "y": 12
+        },
+        {
+          "name": "agencies",
+          "schemaName": "public",
+          "x": 12,
+          "y": 12
+        }
+      ],
+      "tableGroupCollapseStates": [],
+      "stickyNoteLayouts": [],
+      "referencePaths": [
+        {
+          "firstFieldNames": [
+            "agency_id"
+          ],
+          "firstTableName": "users",
+          "firstSchemaName": "public",
+          "firstRelation": "*",
+          "secondFieldNames": [
+            "id"
+          ],
+          "secondTableName": "agencies",
+          "secondSchemaName": "public",
+          "secondRelation": "1",
+          "checkPoints": []
+        },
+        {
+          "firstFieldNames": [
+            "user_id"
+          ],
+          "firstTableName": "user_roles",
+          "firstSchemaName": "public",
+          "firstRelation": "*",
+          "secondFieldNames": [
+            "id"
+          ],
+          "secondTableName": "users",
+          "secondSchemaName": "public",
+          "secondRelation": "1",
+          "checkPoints": []
+        }
+      ],
+      "elementPositions": [],
+      "groupCollapseStates": [],
+      "linkPaths": []
+    },
+    "Calls & Incidents": {
+      "detailLevel": "All",
+      "relationshipMode": "All",
+      "tablePositions": [
+        {
+          "name": "users",
+          "schemaName": "public",
+          "x": 12,
+          "y": 12
+        },
+        {
+          "name": "incidents",
+          "schemaName": "public",
+          "x": 556.72607421875,
+          "y": 12
+        },
+        {
+          "name": "callers",
+          "schemaName": "public",
+          "x": 12,
+          "y": 410
+        },
+        {
+          "name": "calls",
+          "schemaName": "public",
+          "x": 1093.4521484375,
+          "y": 12
+        }
+      ],
+      "tableGroupCollapseStates": [],
+      "stickyNoteLayouts": [],
+      "referencePaths": [
+        {
+          "firstFieldNames": [
+            "created_by"
+          ],
+          "firstTableName": "incidents",
+          "firstSchemaName": "public",
+          "firstRelation": "*",
+          "secondFieldNames": [
+            "id"
+          ],
+          "secondTableName": "users",
+          "secondSchemaName": "public",
+          "secondRelation": "1",
+          "checkPoints": []
+        },
+        {
+          "firstFieldNames": [
+            "incident_id"
+          ],
+          "firstTableName": "calls",
+          "firstSchemaName": "public",
+          "firstRelation": "*",
+          "secondFieldNames": [
+            "id"
+          ],
+          "secondTableName": "incidents",
+          "secondSchemaName": "public",
+          "secondRelation": "1",
+          "checkPoints": []
+        },
+        {
+          "firstFieldNames": [
+            "caller_id"
+          ],
+          "firstTableName": "calls",
+          "firstSchemaName": "public",
+          "firstRelation": "*",
+          "secondFieldNames": [
+            "id"
+          ],
+          "secondTableName": "callers",
+          "secondSchemaName": "public",
+          "secondRelation": "1",
+          "checkPoints": []
+        },
+        {
+          "firstFieldNames": [
+            "call_taker_id"
+          ],
+          "firstTableName": "calls",
+          "firstSchemaName": "public",
+          "firstRelation": "*",
+          "secondFieldNames": [
+            "id"
+          ],
+          "secondTableName": "users",
+          "secondSchemaName": "public",
+          "secondRelation": "1",
+          "checkPoints": []
+        }
+      ],
+      "elementPositions": [],
+      "groupCollapseStates": [],
+      "linkPaths": []
+    },
+    "Assignments & Resources": {
+      "detailLevel": "All",
+      "relationshipMode": "All",
+      "tablePositions": [
+        {
+          "name": "users",
+          "schemaName": "public",
+          "x": 536.72607421875,
+          "y": 12
+        },
+        {
+          "name": "agencies",
+          "schemaName": "public",
+          "x": 12,
+          "y": 12
+        },
+        {
+          "name": "resources",
+          "schemaName": "public",
+          "x": 536.72607421875,
+          "y": 410
+        },
+        {
+          "name": "incidents",
+          "schemaName": "public",
+          "x": 1066.18115234375,
+          "y": 53
+        },
+        {
+          "name": "assignments",
+          "schemaName": "public",
+          "x": 1582.9072265625,
+          "y": 12
+        }
+      ],
+      "tableGroupCollapseStates": [],
+      "stickyNoteLayouts": [],
+      "referencePaths": [
+        {
+          "firstFieldNames": [
+            "agency_id"
+          ],
+          "firstTableName": "users",
+          "firstSchemaName": "public",
+          "firstRelation": "*",
+          "secondFieldNames": [
+            "id"
+          ],
+          "secondTableName": "agencies",
+          "secondSchemaName": "public",
+          "secondRelation": "1",
+          "checkPoints": []
+        },
+        {
+          "firstFieldNames": [
+            "agency_id"
+          ],
+          "firstTableName": "resources",
+          "firstSchemaName": "public",
+          "firstRelation": "*",
+          "secondFieldNames": [
+            "id"
+          ],
+          "secondTableName": "agencies",
+          "secondSchemaName": "public",
+          "secondRelation": "1",
+          "checkPoints": []
+        },
+        {
+          "firstFieldNames": [
+            "created_by"
+          ],
+          "firstTableName": "incidents",
+          "firstSchemaName": "public",
+          "firstRelation": "*",
+          "secondFieldNames": [
+            "id"
+          ],
+          "secondTableName": "users",
+          "secondSchemaName": "public",
+          "secondRelation": "1",
+          "checkPoints": []
+        },
+        {
+          "firstFieldNames": [
+            "incident_id"
+          ],
+          "firstTableName": "assignments",
+          "firstSchemaName": "public",
+          "firstRelation": "*",
+          "secondFieldNames": [
+            "id"
+          ],
+          "secondTableName": "incidents",
+          "secondSchemaName": "public",
+          "secondRelation": "1",
+          "checkPoints": []
+        },
+        {
+          "firstFieldNames": [
+            "resource_id"
+          ],
+          "firstTableName": "assignments",
+          "firstSchemaName": "public",
+          "firstRelation": "*",
+          "secondFieldNames": [
+            "id"
+          ],
+          "secondTableName": "resources",
+          "secondSchemaName": "public",
+          "secondRelation": "1",
+          "checkPoints": []
+        },
+        {
+          "firstFieldNames": [
+            "requested_by"
+          ],
+          "firstTableName": "assignments",
+          "firstSchemaName": "public",
+          "firstRelation": "*",
+          "secondFieldNames": [
+            "id"
+          ],
+          "secondTableName": "users",
+          "secondSchemaName": "public",
+          "secondRelation": "1",
+          "checkPoints": []
+        },
+        {
+          "firstFieldNames": [
+            "responded_by"
+          ],
+          "firstTableName": "assignments",
+          "firstSchemaName": "public",
+          "firstRelation": "*",
+          "secondFieldNames": [
+            "id"
+          ],
+          "secondTableName": "users",
+          "secondSchemaName": "public",
+          "secondRelation": "1",
+          "checkPoints": []
+        },
+        {
+          "firstFieldNames": [
+            "operator_id"
+          ],
+          "firstTableName": "assignments",
+          "firstSchemaName": "public",
+          "firstRelation": "*",
+          "secondFieldNames": [
+            "id"
+          ],
+          "secondTableName": "users",
+          "secondSchemaName": "public",
+          "secondRelation": "1",
+          "checkPoints": []
+        }
+      ],
+      "elementPositions": [],
+      "groupCollapseStates": [],
+      "linkPaths": []
+    }
+  }
+}

@@ -80,7 +80,7 @@ func (r *AssignmentRepository) GetAssignment(ctx context.Context, id domain.Assi
 	logger := observability.AddPersistentAttributes(ctx, r.logger, "repository")
 
 	var row assignmentRow
-	err = r.orm.WithContext(ctx).First(&row, "id = ?", uuid.UUID(id)).Error
+	err = r.readQuery(ctx).Where("assignments.id = ?", uuid.UUID(id)).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, false, nil
 	}
@@ -121,22 +121,22 @@ func (r *AssignmentRepository) SaveAssignmentStatus(ctx context.Context, assignm
 
 // ListIncidentAssignments returns every assignment of one incident, oldest first.
 func (r *AssignmentRepository) ListIncidentAssignments(ctx context.Context, incidentID domain.IncidentID) ([]*domain.Assignment, error) {
-	return r.list(ctx, "repository.ListIncidentAssignments", "incident_id = ?", uuid.UUID(incidentID))
+	return r.list(ctx, "repository.ListIncidentAssignments", "assignments.incident_id = ?", uuid.UUID(incidentID))
 }
 
 // ListResourceAssignments returns the assignment history of one resource, oldest first.
 func (r *AssignmentRepository) ListResourceAssignments(ctx context.Context, resourceID uuid.UUID) ([]*domain.Assignment, error) {
-	return r.list(ctx, "repository.ListResourceAssignments", "resource_id = ?", resourceID)
+	return r.list(ctx, "repository.ListResourceAssignments", "assignments.resource_id = ?", resourceID)
 }
 
 // ListOperatorAssignments returns the assignment history of one operator, oldest first.
 func (r *AssignmentRepository) ListOperatorAssignments(ctx context.Context, operatorID uuid.UUID) ([]*domain.Assignment, error) {
-	return r.list(ctx, "repository.ListOperatorAssignments", "operator_id = ?", operatorID)
+	return r.list(ctx, "repository.ListOperatorAssignments", "assignments.operator_id = ?", operatorID)
 }
 
 // ListActiveAssignments returns every assignment still waiting for a response or in progress.
 func (r *AssignmentRepository) ListActiveAssignments(ctx context.Context) ([]*domain.Assignment, error) {
-	return r.list(ctx, "repository.ListActiveAssignments", "status IN ?",
+	return r.list(ctx, "repository.ListActiveAssignments", "assignments.status IN ?",
 		[]string{string(domain.AssignmentRequested), string(domain.AssignmentAccepted)})
 }
 
@@ -147,7 +147,7 @@ func (r *AssignmentRepository) list(ctx context.Context, spanName string, condit
 	logger := observability.AddPersistentAttributes(ctx, r.logger, "repository")
 
 	var rows []assignmentRow
-	if err = r.orm.WithContext(ctx).Where(condition, args...).Order("requested_at_utc").Find(&rows).Error; err != nil {
+	if err = r.readQuery(ctx).Where(condition, args...).Order("assignments.requested_at_utc").Find(&rows).Error; err != nil {
 		logger.ErrorContext(ctx, "assignment list failed", "query", spanName, "error", err)
 		return nil, err
 	}
@@ -156,6 +156,16 @@ func (r *AssignmentRepository) list(ctx context.Context, spanName string, condit
 		assignments = append(assignments, rowToAssignment(row))
 	}
 	return assignments, nil
+}
+
+// readQuery is the SELECT shared by every read: all assignment columns plus the agency that owns
+// the resource, taken from the resources table with a JOIN. Column names in WHERE clauses must be
+// prefixed with "assignments." because resources has columns with the same names (id, status).
+func (r *AssignmentRepository) readQuery(ctx context.Context) *gorm.DB {
+	return r.orm.WithContext(ctx).
+		Table("assignments").
+		Select("assignments.*, resources.agency_id AS resource_agency_id").
+		Joins("JOIN resources ON resources.id = assignments.resource_id")
 }
 
 // translateAssignmentError turns the Postgres errors we expect into domain errors.
@@ -178,17 +188,19 @@ func translateAssignmentError(err error) error {
 
 // assignmentRow mirrors the assignments table. Pointer fields are nullable columns.
 type assignmentRow struct {
-	ID          uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
-	IncidentID  uuid.UUID  `gorm:"column:incident_id;type:uuid"`
-	ResourceID  uuid.UUID  `gorm:"column:resource_id;type:uuid"`
-	OperatorID  *uuid.UUID `gorm:"column:operator_id;type:uuid"`
-	Status      string     `gorm:"column:status"`
-	ETA         *time.Time `gorm:"column:eta_utc"`
-	RequestedBy uuid.UUID  `gorm:"column:requested_by;type:uuid"`
-	RequestedAt time.Time  `gorm:"column:requested_at_utc"`
-	RespondedBy *uuid.UUID `gorm:"column:responded_by;type:uuid"`
-	RespondedAt *time.Time `gorm:"column:responded_at_utc"`
-	EndedAt     *time.Time `gorm:"column:ended_at_utc"`
+	ID         uuid.UUID `gorm:"column:id;type:uuid;primaryKey"`
+	IncidentID uuid.UUID `gorm:"column:incident_id;type:uuid"`
+	ResourceID uuid.UUID `gorm:"column:resource_id;type:uuid"`
+	// Read-only (the "->" tag): filled by readQuery's JOIN, never written to the assignments table.
+	ResourceAgencyID uuid.UUID  `gorm:"column:resource_agency_id;->"`
+	OperatorID       *uuid.UUID `gorm:"column:operator_id;type:uuid"`
+	Status           string     `gorm:"column:status"`
+	ETA              *time.Time `gorm:"column:eta_utc"`
+	RequestedBy      uuid.UUID  `gorm:"column:requested_by;type:uuid"`
+	RequestedAt      time.Time  `gorm:"column:requested_at_utc"`
+	RespondedBy      *uuid.UUID `gorm:"column:responded_by;type:uuid"`
+	RespondedAt      *time.Time `gorm:"column:responded_at_utc"`
+	EndedAt          *time.Time `gorm:"column:ended_at_utc"`
 }
 
 func (assignmentRow) TableName() string {
@@ -213,17 +225,18 @@ func assignmentToRow(a *domain.Assignment) assignmentRow {
 
 func rowToAssignment(row assignmentRow) *domain.Assignment {
 	return &domain.Assignment{
-		ID:          domain.AssignmentID(row.ID),
-		IncidentID:  domain.IncidentID(row.IncidentID),
-		ResourceID:  row.ResourceID,
-		OperatorID:  row.OperatorID,
-		Status:      domain.AssignmentStatus(row.Status),
-		ETA:         utcOrNil(row.ETA),
-		RequestedBy: row.RequestedBy,
-		RequestedAt: row.RequestedAt.UTC(),
-		RespondedBy: row.RespondedBy,
-		RespondedAt: utcOrNil(row.RespondedAt),
-		EndedAt:     utcOrNil(row.EndedAt),
+		ID:               domain.AssignmentID(row.ID),
+		IncidentID:       domain.IncidentID(row.IncidentID),
+		ResourceID:       row.ResourceID,
+		ResourceAgencyID: row.ResourceAgencyID,
+		OperatorID:       row.OperatorID,
+		Status:           domain.AssignmentStatus(row.Status),
+		ETA:              utcOrNil(row.ETA),
+		RequestedBy:      row.RequestedBy,
+		RequestedAt:      row.RequestedAt.UTC(),
+		RespondedBy:      row.RespondedBy,
+		RespondedAt:      utcOrNil(row.RespondedAt),
+		EndedAt:          utcOrNil(row.EndedAt),
 	}
 }
 

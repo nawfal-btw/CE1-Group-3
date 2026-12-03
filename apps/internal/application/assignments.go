@@ -36,17 +36,18 @@ type AcceptAssignmentCommand struct {
 }
 
 type Assignment struct {
-	ID          uuid.UUID
-	IncidentID  uuid.UUID
-	ResourceID  uuid.UUID
-	OperatorID  *uuid.UUID
-	Status      string
-	ETA         *time.Time
-	RequestedBy uuid.UUID
-	RequestedAt time.Time
-	RespondedBy *uuid.UUID
-	RespondedAt *time.Time
-	EndedAt     *time.Time
+	ID               uuid.UUID
+	IncidentID       uuid.UUID
+	ResourceID       uuid.UUID
+	ResourceAgencyID uuid.UUID
+	OperatorID       *uuid.UUID
+	Status           string
+	ETA              *time.Time
+	RequestedBy      uuid.UUID
+	RequestedAt      time.Time
+	RespondedBy      *uuid.UUID
+	RespondedAt      *time.Time
+	EndedAt          *time.Time
 }
 
 type AssignmentService struct {
@@ -75,6 +76,10 @@ func (s AssignmentService) RequestAssignment(ctx context.Context, identity Ident
 	defer func() { observability.EndSpan(span, err) }()
 	logger := observability.AddPersistentAttributes(ctx, s.logger, "application")
 
+	if err = authorize(identity, ActionRequestAssignment); err != nil {
+		logger.WarnContext(ctx, "assignment request denied", "error", err)
+		return nil, err
+	}
 	assignment, err := domain.RequestAssignment(domain.IncidentID(input.IncidentID), input.ResourceID, input.OperatorID, identity.SubjectID, s.now())
 	if err != nil {
 		logger.WarnContext(ctx, "assignment request invalid", "error", err)
@@ -84,7 +89,12 @@ func (s AssignmentService) RequestAssignment(ctx context.Context, identity Ident
 		return nil, err
 	}
 	logger.InfoContext(ctx, "assignment requested", "assignment_id", assignment.ID, "incident_id", input.IncidentID, "resource_id", input.ResourceID)
-	return fromDomainAssignment(assignment), nil
+	// Read it back so the response includes what the database adds (the resource's agency).
+	stored, err := s.loadAssignment(ctx, uuid.UUID(assignment.ID))
+	if err != nil {
+		return nil, err
+	}
+	return fromDomainAssignment(stored), nil
 }
 
 func (s AssignmentService) GetAssignment(ctx context.Context, identity Identity, id uuid.UUID) (result *Assignment, err error) {
@@ -98,28 +108,30 @@ func (s AssignmentService) GetAssignment(ctx context.Context, identity Identity,
 	return fromDomainAssignment(assignment), nil
 }
 
-// AcceptAssignment is called by the responder: the resource's agency agrees to send it.
+// AcceptAssignment: an operator of the resource's agency agrees to send it.
 func (s AssignmentService) AcceptAssignment(ctx context.Context, identity Identity, input AcceptAssignmentCommand) (*Assignment, error) {
-	return s.changeStatus(ctx, "application.AcceptAssignment", input.ID, func(a domain.Assignment, now time.Time) (domain.Assignment, error) {
+	return s.changeStatus(ctx, "application.AcceptAssignment", identity, ActionRespondToAssignment, true, input.ID, func(a domain.Assignment, now time.Time) (domain.Assignment, error) {
 		return a.Accept(identity.SubjectID, input.ETA, now)
 	})
 }
 
-// RejectAssignment is called by the responder: the resource's agency refuses to send it.
+// RejectAssignment: an operator of the resource's agency refuses to send it.
 func (s AssignmentService) RejectAssignment(ctx context.Context, identity Identity, id uuid.UUID) (*Assignment, error) {
-	return s.changeStatus(ctx, "application.RejectAssignment", id, func(a domain.Assignment, now time.Time) (domain.Assignment, error) {
+	return s.changeStatus(ctx, "application.RejectAssignment", identity, ActionRespondToAssignment, true, id, func(a domain.Assignment, now time.Time) (domain.Assignment, error) {
 		return a.Reject(identity.SubjectID, now)
 	})
 }
 
+// CancelAssignment: the dispatcher withdraws the request, before or after it was accepted.
 func (s AssignmentService) CancelAssignment(ctx context.Context, identity Identity, id uuid.UUID) (*Assignment, error) {
-	return s.changeStatus(ctx, "application.CancelAssignment", id, func(a domain.Assignment, now time.Time) (domain.Assignment, error) {
+	return s.changeStatus(ctx, "application.CancelAssignment", identity, ActionCancelAssignment, false, id, func(a domain.Assignment, now time.Time) (domain.Assignment, error) {
 		return a.Cancel(now)
 	})
 }
 
+// CompleteAssignment: an operator of the resource's agency reports the work is done.
 func (s AssignmentService) CompleteAssignment(ctx context.Context, identity Identity, id uuid.UUID) (*Assignment, error) {
-	return s.changeStatus(ctx, "application.CompleteAssignment", id, func(a domain.Assignment, now time.Time) (domain.Assignment, error) {
+	return s.changeStatus(ctx, "application.CompleteAssignment", identity, ActionCompleteAssignment, true, id, func(a domain.Assignment, now time.Time) (domain.Assignment, error) {
 		return a.Complete(now)
 	})
 }
@@ -149,15 +161,29 @@ func (s AssignmentService) ListAssignments(ctx context.Context, identity Identit
 }
 
 // changeStatus is shared by accept, reject, cancel and complete. They only differ in which
-// domain method they call (the change function); loading and saving are the same.
-func (s AssignmentService) changeStatus(ctx context.Context, spanName string, id uuid.UUID, change func(domain.Assignment, time.Time) (domain.Assignment, error)) (result *Assignment, err error) {
+// action they need permission for and which domain method they call (the change function).
+//
+// Steps: check the role -> load -> (if ownAgencyOnly) check the resource belongs to the user's
+// agency -> apply the domain rule -> save only if nobody changed the assignment meanwhile.
+func (s AssignmentService) changeStatus(ctx context.Context, spanName string, identity Identity, action Action, ownAgencyOnly bool,
+	id uuid.UUID, change func(domain.Assignment, time.Time) (domain.Assignment, error)) (result *Assignment, err error) {
 	ctx, span := s.tracer.Start(ctx, spanName)
 	defer func() { observability.EndSpan(span, err) }()
 	logger := observability.AddPersistentAttributes(ctx, s.logger, "application")
 
+	if err = authorize(identity, action); err != nil {
+		logger.WarnContext(ctx, "assignment status change denied", "assignment_id", id, "error", err)
+		return nil, err
+	}
 	current, err := s.loadAssignment(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	if ownAgencyOnly {
+		if err = requireOwnAgency(identity, current.ResourceAgencyID, action); err != nil {
+			logger.WarnContext(ctx, "assignment status change denied", "assignment_id", id, "error", err)
+			return nil, err
+		}
 	}
 	updated, err := change(*current, s.now())
 	if err != nil {
@@ -205,16 +231,17 @@ func (s AssignmentService) list(ctx context.Context, spanName string, load func(
 
 func fromDomainAssignment(a *domain.Assignment) *Assignment {
 	return &Assignment{
-		ID:          uuid.UUID(a.ID),
-		IncidentID:  uuid.UUID(a.IncidentID),
-		ResourceID:  a.ResourceID,
-		OperatorID:  a.OperatorID,
-		Status:      string(a.Status),
-		ETA:         a.ETA,
-		RequestedBy: a.RequestedBy,
-		RequestedAt: a.RequestedAt,
-		RespondedBy: a.RespondedBy,
-		RespondedAt: a.RespondedAt,
-		EndedAt:     a.EndedAt,
+		ID:               uuid.UUID(a.ID),
+		IncidentID:       uuid.UUID(a.IncidentID),
+		ResourceID:       a.ResourceID,
+		ResourceAgencyID: a.ResourceAgencyID,
+		OperatorID:       a.OperatorID,
+		Status:           string(a.Status),
+		ETA:              a.ETA,
+		RequestedBy:      a.RequestedBy,
+		RequestedAt:      a.RequestedAt,
+		RespondedBy:      a.RespondedBy,
+		RespondedAt:      a.RespondedAt,
+		EndedAt:          a.EndedAt,
 	}
 }

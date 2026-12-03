@@ -22,7 +22,7 @@ Project emergency_resource_coordination {
 }
 
 // -----------------------------------------------------
-// PEOPLE: users and roles
+// PEOPLE: users (roles come from the identity provider)
 // -----------------------------------------------------
 
 Table users {
@@ -38,26 +38,14 @@ Table users {
   created_at_utc  timestamptz [not null, default: `now()`]
 
   Note: '''
-  [PROPOSED] Everyone who uses the application or is sent to incidents: dispatchers, call takers,
-  responders and administrators. One person = one row = one id, whatever roles they have.
-  What a person does is stored in user_roles, not in separate tables per type.
+  Everyone who works with the application: dispatchers, operators, responders and administrators. (migration 000006)
+  One person = one row = one id; users.id is the ID the authentication layer gives the person.
+  Roles are NOT stored in the database: they come from Keycloak realm roles
+  ('dispatcher', 'operator', 'responder', 'administrator') with every request, see domain.Role.
+  This table holds what Keycloak does not know, above all agency_id, which decides
+  which resources an operator may accept, reject and complete.
   '''
-}
-
-Table user_roles {
-  user_id uuid [not null]
-  role    text [not null, note: "'dispatcher' | 'call_taker' | 'responder' | 'operator' | 'site_admin' | 'sys_admin'. Same list as domain.Role in internal/domain/users.go; the migration adds a CHECK with these values."]
-
-  indexes {
-    (user_id, role) [pk]
-  }
-
-  Note: '''
-  [PROPOSED] The roles of each user. A user can have several roles (e.g. dispatcher and call_taker),
-  so this is a separate table with one row per (user, role) instead of a single role column.
-  Authorization checks read this table: e.g. only a 'responder' of the resource's agency may accept an assignment.
-  '''
-}
+}}
 
 // -----------------------------------------------------
 // AGENCIES AND RESOURCES
@@ -128,7 +116,7 @@ Table assignments {
   id               uuid        [pk, default: `gen_random_uuid()`]
   incident_id      uuid        [not null]
   resource_id      uuid        [not null]
-  operator_id      uuid        [note: "The user (role 'operator') crewing the resource on this assignment, if known"]
+  operator_id      uuid        [note: 'The user crewing the resource on this assignment, if known']
   status           text        [not null, default: 'requested', note: "'requested' | 'accepted' | 'rejected' | 'cancelled' | 'completed'"]
   eta_utc          timestamptz [note: 'Estimated time of arrival, given by the responder']
   requested_by     uuid        [not null, note: 'The dispatcher who asked for the resource']
@@ -202,7 +190,6 @@ Table calls {
 
 // People
 Ref: users.agency_id > agencies.id
-Ref: user_roles.user_id > users.id [delete: cascade]
 
 // Resources
 Ref: resources.agency_id > agencies.id
@@ -235,7 +222,6 @@ DiagramView "Complete Model" {
 DiagramView "People & Roles" {
   Tables {
     users
-    user_roles
     agencies
   }
 }

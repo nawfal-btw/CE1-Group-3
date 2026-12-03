@@ -75,6 +75,10 @@ func (s IncidentService) PostIncident(ctx context.Context, identity Identity, in
 	ctx, span := s.tracer.Start(ctx, "application.PostIncident")
 	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
 
+	if err = authorize(identity, ActionCreateIncident); err != nil {
+		s.logger.WarnContext(ctx, "incident creation denied", "error", err)
+		return nil, err
+	}
 	createIncidentDom := toCreateIncidentDom(input)
 	incident, err := domain.PostIncident(createIncidentDom)
 	if err != nil {
@@ -94,6 +98,10 @@ func (s IncidentService) PatchIncident(ctx context.Context, identity Identity, i
 	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
 
 	logger := observability.AddPersistentAttributes(ctx, s.logger, "application")
+	if err = authorize(identity, patchAction(input)); err != nil {
+		logger.WarnContext(ctx, "incident patch denied", "incident_id", input.ID, "error", err)
+		return nil, err
+	}
 	incident, found, err := s.incidentRepository.GetIncident(ctx, domain.IncidentID(input.ID))
 	if err != nil {
 		logger.WarnContext(ctx, "incident not available for patch", "incident_id", input.ID, "error", err)
@@ -143,6 +151,17 @@ func (s IncidentService) GetIncident(ctx context.Context, identity Identity, id 
 		return nil, domainErr
 	}
 	return fromDomainIncident(incident), nil
+}
+
+// patchAction says which permission a patch needs: changing only the description is allowed to
+// more roles (dispatcher and operator) than changing any other field (dispatcher only).
+func patchAction(input PatchIncidentCommand) Action {
+	location := input.Location
+	if input.Type.Set || input.Status.Set || input.Priority.Set ||
+		location.Latitude.Set || location.Longitude.Set || location.Address.Set || location.LocationDescription.Set {
+		return ActionEditIncident
+	}
+	return ActionEditIncidentDescription
 }
 
 func outcomeFromError(err error) string {
