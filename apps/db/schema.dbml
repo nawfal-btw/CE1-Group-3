@@ -1,6 +1,20 @@
-// Emergency Resource Coordination
-// Keep table definitions and relationships in this one file.
-// DiagramView definitions provide different visual perspectives.
+// Emergency Resource Coordination — data model
+//
+// Paste this file into https://dbdiagram.io to see the diagram.
+// The real database is created by the SQL files in db/migrations; this model must match them.
+// Tables or columns marked [PROPOSED] do not exist in the migrations yet.
+//
+// Conventions (same as the migrations and the Go code):
+// - Table names are plural: incidents, users, ...
+// - Every primary key is called id and is a uuid (the Go code generates it with uuid.New()).
+// - A foreign key is called <singular table>_id, e.g. agency_id -> agencies.id.
+//   When one row points to the same table more than once, the column name says the role:
+//   assignments.requested_by and assignments.responded_by both point to users.id.
+// - Timestamps are timestamptz and end in _utc.
+// - canon_id is the identifier shared with other systems (interoperability);
+//   internal_id is the identifier in the source system that sent the data.
+// - Fixed lists of values are text columns with a CHECK constraint in the migration;
+//   the allowed values are listed in the column note.
 
 Project emergency_resource_coordination {
   database_type: 'PostgreSQL'
@@ -8,268 +22,239 @@ Project emergency_resource_coordination {
 }
 
 // -----------------------------------------------------
-// INCIDENT
-// -----------------------------------------------------
-
-Table incident {
-  incident_id bigint [pk, not null]
-  incident_type text [not null]
-  incident_status text [not null]
-  incident_priority text [not null]
-  incident_location_ref bigint
-  incident_internal_id text
-  caller_ref bigint [note: 'Person who originally reported the incident']
-  incident_creator bigint
-}
-
-// An incident represents an emergency event that requires attention and potentially
-// the coordination of emergency services and resources.
-
-// -----------------------------------------------------
-// CALL
-// -----------------------------------------------------
-
-Table call {
-  call_id bigint [pk, not null]
-  call_internal_id text [note: 'Original call identifier in the source system']
-  incident_id bigint [note: 'Optional reference to the incident reported during the call']
-  caller_ref bigint [note: 'Person who makes the call']
-  call_taker_ref bigint [note: 'Operator who receives and handles the call']
-  call_type_primary text [not null]
-  call_direction text [not null, note: 'Call direction: incoming, outgoing or internal']
-  call_start_time timestamp [not null]
-  call_answer_time timestamp
-  call_state text [not null]
-  call_back_info text
-  location_ref bigint
-}
-
-// A call represents a communication event between a caller and the emergency services.
-// It may be associated with an incident and handled by a call taker.
-
-// -----------------------------------------------------
-// CALLER
-// -----------------------------------------------------
-
-Table caller {
-  caller_id bigint [pk, not null]
-  caller_canon_id text [unique]
-  caller_name text
-  caller_contact_info text
-  caller_location_ref bigint
-}
-
-// A caller is the person who initiates an emergency call to report an incident,
-// request assistance or provide information to the emergency services.
-
-
-// -----------------------------------------------------
-// CALL TAKER
-// -----------------------------------------------------
-
-Table call_taker {
-  call_taker_id bigint [pk, not null]
-  call_taker_canon_id text [unique]
-  call_taker_name text
-  call_taker_contact_info text
-  agency_ref bigint
-  user_ref bigint [unique]
-}
-
-// A call taker is the emergency services operator responsible for receiving,
-// answering and handling incoming calls, collecting relevant information
-// and creating or updating incident records.
-
-// -----------------------------------------------------
-// ASSIGNMENT
-// -----------------------------------------------------
-
-Table assignment {
-  assignment_id bigint [pk, not null]
-  incident_id bigint [not null]
-  resource_ref bigint
-  dispatch_ref bigint
-  responder_ref bigint
-  location_ref bigint
-  eta timestamp
-}
-
-// An assignment represents the allocation of a resource or responder
-// to an incident, including the relevant location and estimated arrival time.
-
-// -----------------------------------------------------
-// RESOURCE
-// -----------------------------------------------------
-
-Table resource {
-  resource_id bigint [pk, not null]
-  resource_canon_id text [unique]
-  resource_type_canon text
-  resource_name text
-  resource_status text
-  resource_type_internal text
-  resource_attribute text
-  responder_ref bigint
-  agency_ref bigint
-  location_ref bigint
-  vehicle_ref bigint
-}
-
-// A resource represents an asset available to emergency services,
-// such as equipment, vehicles or personnel, that can be assigned to incidents.
-
-// -----------------------------------------------------
-// AGENCY
-// -----------------------------------------------------
-
-Table agency {
-  agency_id bigint [pk, not null]
-  agency_canon_id text [unique]
-  agency_name text [not null]
-  agency_contact_info text
-  agency_type text
-}
-
-// An agency represents an organization responsible for providing emergency services,
-// such as the police, fire department or ambulance service.
-
-// -----------------------------------------------------
-// RESPONDER
-// -----------------------------------------------------
-
-Table responder {
-  responder_id bigint [pk, not null]
-  responder_canon_id text [unique]
-  responder_contact_info text
-  responder_role_canon text
-  agency_ref bigint
-  user_ref bigint [unique]
-}
-
-// A responder is an emergency service professional who is deployed to an incident
-// to provide assistance, such as a police officer, firefighter or paramedic.
-
-// -----------------------------------------------------
-// DISPATCHER
-// -----------------------------------------------------
-
-Table dispatcher {
-  dispatcher_id bigint [pk, not null]
-  dispatcher_canon_id text [unique]
-  agency_ref bigint
-  user_ref bigint
-}
-
-// A dispatcher is the operator responsible for coordinating emergency resources
-// and assigning responders to incidents based on their availability and needs.
-
-// -----------------------------------------------------
-// LOCATION
-// -----------------------------------------------------
-
-Table location {
-  location_id bigint [pk, not null]
-  location_canon_id text [unique]
-  location_gis text
-  cross_street text
-  intersecting_street text
-  location_description text
-  cell_tower_sector_id text
-}
-
-// A location represents a geographical place relevant to an emergency event,
-// such as the incident site, caller location or resource position.
-
-// -----------------------------------------------------
-// USERS
+// PEOPLE: users and roles
 // -----------------------------------------------------
 
 Table users {
-  user_id bigint [pk, not null]
-  role_id text
-  role_name text
-  created_at timestamp
-  email text [unique]
-  password text [note: 'Store a password hash, never plaintext']
-  name text
-  phone text
-  other text
+  id            uuid        [pk, default: `gen_random_uuid()`]
+  canon_id      text        [unique]
+  agency_id     uuid        [not null, note: 'Agency the person works for']
+  name          text        [not null]
+  email         text        [unique]
+  phone         text
+  password_hash text        [note: 'Hash only (e.g. bcrypt/argon2), never the plain password']
+  availability  text        [not null, default: 'available', note: "'available' | 'unavailable' (API: POST /site-admin/agency/operators/{id}/availability)"]
+  archived_at_utc timestamptz [note: 'Set when archived (API: /archive); NULL = active. Rows are never deleted.']
+  created_at_utc  timestamptz [not null, default: `now()`]
+
+  Note: '''
+  [PROPOSED] Everyone who uses the application or is sent to incidents: dispatchers, call takers,
+  responders and administrators. One person = one row = one id, whatever roles they have.
+  What a person does is stored in user_roles, not in separate tables per type.
+  '''
 }
 
-// A user represents an account that can access the Emergency Resource Coordination
-// application. Users may be associated with operational roles such as responders,
-// call takers or dispatchers.
+Table user_roles {
+  user_id uuid [not null]
+  role    text [not null, note: "'dispatcher' | 'call_taker' | 'responder' | 'site_admin' | 'sys_admin'"]
+
+  indexes {
+    (user_id, role) [pk]
+  }
+
+  Note: '''
+  [PROPOSED] The roles of each user. A user can have several roles (e.g. dispatcher and call_taker),
+  so this is a separate table with one row per (user, role) instead of a single role column.
+  Authorization checks read this table: e.g. only a 'responder' of the resource's agency may accept an assignment.
+  '''
+}
+
+// -----------------------------------------------------
+// AGENCIES AND RESOURCES
+// -----------------------------------------------------
+
+Table agencies {
+  id             uuid         [pk, default: `gen_random_uuid()`]
+  canon_id       text         [unique]
+  name           varchar(100) [not null]
+  agency_type    text         [note: "e.g. 'fire', 'ems', 'police'"]
+  contact_info   jsonb
+  created_at_utc timestamptz  [not null, default: `now()`]
+
+  Note: 'Organisations that own resources and employ users. (migration 000002)'
+}
+
+Table resources {
+  id             uuid        [pk, default: `gen_random_uuid()`]
+  canon_id       text        [unique]
+  agency_id      uuid        [not null]
+  name           text        [not null, note: "e.g. 'Ambulance 12'"]
+  type_canon     text        [not null, note: "Canonical type, e.g. 'ambulance'"]
+  type_internal  text        [note: "Type as named in the agency's own system"]
+  status         text        [not null, default: 'available', note: "'available' | 'out_of_service'. Being busy on an incident is NOT stored here: it comes from an active row in assignments."]
+  attributes     jsonb       [note: 'Extra details, e.g. capacity or equipment']
+  home_latitude  "double precision"
+  home_longitude "double precision"
+  archived_at_utc timestamptz [note: '[PROPOSED] Set when archived (API: /archive); NULL = active']
+  created_at_utc timestamptz [not null, default: `now()`]
+  updated_at_utc timestamptz [not null, default: `now()`]
+
+  Note: '''
+  Units an agency can send to an incident, e.g. an ambulance or a fire truck. (migration 000003)
+  home_latitude/home_longitude: where it is stationed; both set or both NULL.
+  '''
+}
+
+// -----------------------------------------------------
+// INCIDENTS AND ASSIGNMENTS
+// -----------------------------------------------------
+
+Table incidents {
+  id                   uuid       [pk]
+  internal_id          text       [note: '[PROPOSED] Identifier in the source system']
+  type                 smallint   [note: 'Code from the catalogue in internal/domain/rules.go']
+  status               smallint
+  priority             smallint   [note: 'Code from the catalogue in internal/domain/rules.go']
+  latitude             "double precision"
+  longitude            "double precision"
+  address              text
+  proximate_landmarks  jsonb
+  location_description text
+  description          text
+  created_by           uuid       [note: '[PROPOSED] The user (call taker or dispatcher) who created the incident']
+  created_at_utc       timestamptz [default: `now()`]
+  updated_at_utc       timestamptz
+  closed_at_utc        timestamptz
+  version              text       [not null, default: '']
+
+  Note: '''
+  An emergency event that needs coordination of services and resources. (migrations 000001, 000005)
+  The location is stored in the incident itself: each incident has its own location, shared with no other row.
+  The first caller is not stored here: it is the caller of the oldest call (calls ordered by start_time_utc).
+  '''
+}
+
+Table assignments {
+  id               uuid        [pk, default: `gen_random_uuid()`]
+  incident_id      uuid        [not null]
+  resource_id      uuid        [not null]
+  operator_id      uuid        [note: 'The user crewing the resource on this assignment, if known']
+  status           text        [not null, default: 'requested', note: "'requested' | 'accepted' | 'rejected' | 'cancelled' | 'completed'"]
+  eta_utc          timestamptz [note: 'Estimated time of arrival, given by the responder']
+  requested_by     uuid        [not null, note: 'The dispatcher who asked for the resource']
+  requested_at_utc timestamptz [not null, default: `now()`]
+  responded_by     uuid        [note: 'The responder who accepted or rejected the request']
+  responded_at_utc timestamptz
+  ended_at_utc     timestamptz [note: 'Set when the status is rejected, cancelled or completed']
+
+  indexes {
+    incident_id
+    resource_id
+  }
+
+  Note: '''
+  A request to send one resource to one incident. Rows are never deleted. (migration 000004)
+
+  Lifecycle (enforced in internal/domain/assignments.go):
+    requested -> accepted | rejected | cancelled
+    accepted  -> completed | cancelled
+
+  A resource can have at most one active (requested or accepted) assignment at a time.
+  The migration enforces this with a partial unique index, which DBML cannot show:
+    CREATE UNIQUE INDEX ... ON assignments (resource_id) WHERE status IN ('requested', 'accepted')
+  '''
+}
+
+// -----------------------------------------------------
+// CALLS AND CALLERS
+// -----------------------------------------------------
+
+Table callers {
+  id                   uuid  [pk, default: `gen_random_uuid()`]
+  canon_id             text  [unique]
+  name                 text
+  contact_info         jsonb
+  latitude             "double precision"
+  longitude            "double precision"
+  address              text
+  location_description text
+
+  Note: '''
+  [PROPOSED] A member of the public who calls the emergency services.
+  Not a user: callers never log in to the application, so they are a separate table.
+  '''
+}
+
+Table calls {
+  id                   uuid        [pk, default: `gen_random_uuid()`]
+  internal_id          text        [note: 'Call identifier in the source system (e.g. the phone platform)']
+  incident_id          uuid        [note: 'NULL when the call did not lead to an incident']
+  caller_id            uuid
+  call_taker_id        uuid        [note: "The user (role 'call_taker') who answered"]
+  type_primary         text        [not null]
+  direction            text        [not null, note: "'incoming' | 'outgoing' | 'internal'"]
+  state                text        [not null]
+  callback_info        text
+  latitude             "double precision" [note: 'Where the caller was during this call']
+  longitude            "double precision"
+  location_description text
+  cell_tower_sector_id text
+  start_time_utc       timestamptz [not null]
+  answer_time_utc      timestamptz
+  end_time_utc         timestamptz
+
+  Note: '[PROPOSED] One communication between a caller and a call taker. An incident can have many calls.'
+}
 
 // -----------------------------------------------------
 // RELATIONSHIPS
 // -----------------------------------------------------
 
-Ref: incident.incident_location_ref > location.location_id
+// People
+Ref: users.agency_id > agencies.id
+Ref: user_roles.user_id > users.id [delete: cascade]
 
-// Ref: incident.caller_ref > caller.caller_id
-// I think this relationship doesnt have any sense if there can be more than one call per incident.
-// maybe it would be usefull to have the first caller? like to have it close.
+// Resources
+Ref: resources.agency_id > agencies.id
 
+// Incidents
+Ref: incidents.created_by > users.id
 
-Ref: call.incident_id > incident.incident_id
-Ref: call.caller_ref > caller.caller_id
-Ref: call.call_taker_ref > call_taker.call_taker_id
-Ref: call.location_ref > location.location_id
+// Assignments: one row points to users three times, once per role
+Ref: assignments.incident_id > incidents.id
+Ref: assignments.resource_id > resources.id
+Ref: assignments.requested_by > users.id
+Ref: assignments.responded_by > users.id
+Ref: assignments.operator_id > users.id
 
-Ref: assignment.incident_id > incident.incident_id
-Ref: assignment.resource_ref > resource.resource_id
-Ref: assignment.dispatch_ref > dispatcher.dispatcher_id
-Ref: assignment.responder_ref > responder.responder_id
-Ref: assignment.location_ref > location.location_id
-
-Ref: resource.responder_ref > responder.responder_id
-Ref: resource.agency_ref > agency.agency_id
-Ref: resource.location_ref > location.location_id
-
-Ref: responder.agency_ref > agency.agency_id
-Ref: responder.user_ref - users.user_id
-
-Ref: dispatcher.agency_ref > agency.agency_id
-Ref: dispatcher.user_ref > users.user_id
-
-Ref: call_taker.agency_ref > agency.agency_id
-Ref: call_taker.user_ref - users.user_id
-
-Ref: caller.caller_location_ref > location.location_id
+// Calls
+Ref: calls.incident_id > incidents.id
+Ref: calls.caller_id > callers.id
+Ref: calls.call_taker_id > users.id
 
 // -----------------------------------------------------
 // DIAGRAM VIEWS
 // -----------------------------------------------------
 
-// VIEW 1: Full schema
 DiagramView "Complete Model" {
   Tables {
     *
   }
 }
 
-// VIEW 2: Calls, incidents and people
+DiagramView "People & Roles" {
+  Tables {
+    users
+    user_roles
+    agencies
+  }
+}
+
 DiagramView "Calls & Incidents" {
   Tables {
-    call
-    incident
-    caller
-    call_taker
+    calls
+    callers
+    incidents
     users
-    agency
   }
 }
 
-// VIEW 3: Assignments and resources
 DiagramView "Assignments & Resources" {
   Tables {
-    assignment
-    incident
-    resource
-    responder
-    dispatcher
-    agency
+    assignments
+    incidents
+    resources
+    agencies
+    users
   }
 }
-
-Ref: "resource"."resource_id" ?-? "resource"."resource_canon_id"
