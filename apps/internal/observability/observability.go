@@ -4,6 +4,9 @@ package observability
 import (
 	"context"
 	"log/slog"
+
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type RequestMetadata struct {
@@ -35,4 +38,11 @@ func AddPersistentAttributes(ctx context.Context, logger *slog.Logger, layer str
 		"http_method", metadata.Method,
 		"http_endpoint", metadata.Endpoint,
 	)
+}
+func EndSpan(span trace.Span, err error) {
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+	}
+	span.End()
 }

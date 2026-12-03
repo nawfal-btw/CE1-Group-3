@@ -11,7 +11,6 @@ import (
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
 	repository "github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
 	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -85,7 +84,7 @@ func NewIncidentService(incidentRepository *repository.IncidentRepository, logge
 func (s IncidentService) PostIncident(ctx context.Context, identity Identity, input CreateIncidentCommand) (result *Incident, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.PostIncident")
 	defer func(start time.Time) {
-		endSpan(span, err)
+		observability.EndSpan(span, err)
 		s.recordLatency(ctx, "post_incident", start)
 		s.recordChange(ctx, "post_incident", outcomeFromError(err))
 	}(time.Now())
@@ -94,7 +93,7 @@ func (s IncidentService) PostIncident(ctx context.Context, identity Identity, in
 
 	domainCtx, domainSpan := s.tracer.Start(ctx, "domain.PostIncident")
 	incident, domainErr := domain.PostIncident(toIncidentPatch(input))
-	endSpan(domainSpan, domainErr)
+	observability.EndSpan(domainSpan, domainErr)
 	if domainErr != nil {
 		s.logger = observability.AddPersistentAttributes(domainCtx, s.logger, "domain")
 		s.logger.WarnContext(domainCtx, "incident validation failed", "error", domainErr)
@@ -111,7 +110,7 @@ func (s IncidentService) PostIncident(ctx context.Context, identity Identity, in
 func (s IncidentService) PatchIncident(ctx context.Context, identity Identity, id uuid.UUID, input CreateIncidentCommand) (result *Incident, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.PatchIncident")
 	defer func(start time.Time) {
-		endSpan(span, err)
+		observability.EndSpan(span, err)
 		s.recordLatency(ctx, "patch_incident", start)
 		s.recordChange(ctx, "patch_incident", outcomeFromError(err))
 	}(time.Now())
@@ -128,7 +127,7 @@ func (s IncidentService) PatchIncident(ctx context.Context, identity Identity, i
 	}
 	domainCtx, domainSpan := s.tracer.Start(ctx, "domain.PatchIncident")
 	incident, domainErr := domain.PatchIncident(toIncidentPatch(input), incident)
-	endSpan(domainSpan, domainErr)
+	observability.EndSpan(domainSpan, domainErr)
 	if domainErr != nil {
 		observability.AddPersistentAttributes(domainCtx, s.logger, "domain").WarnContext(domainCtx, "incident validation failed", "incident_id", id, "error", domainErr)
 		return nil, domainErr
@@ -148,7 +147,7 @@ func (s IncidentService) PatchIncident(ctx context.Context, identity Identity, i
 func (s IncidentService) GetIncident(ctx context.Context, identity Identity, id uuid.UUID) (result *Incident, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.GetIncident")
 	defer func(start time.Time) {
-		endSpan(span, err)
+		observability.EndSpan(span, err)
 		s.recordLatency(ctx, "get_incident", start)
 	}(time.Now())
 
@@ -165,8 +164,8 @@ func (s IncidentService) GetIncident(ctx context.Context, identity Identity, id 
 	}
 	domainCtx, domainSpan := s.tracer.Start(ctx, "domain.GetIncident")
 	incident, domainErr := domain.GetIncident(incident)
-	
-	endSpan(domainSpan, domainErr)
+
+	observability.EndSpan(domainSpan, domainErr)
 	if domainErr != nil {
 		observability.AddPersistentAttributes(domainCtx, s.logger, "domain").ErrorContext(domainCtx, "stored incident failed validation", "incident_id", id, "error", domainErr)
 		return nil, domainErr
@@ -194,14 +193,6 @@ func outcomeFromError(err error) string {
 		return "denied"
 	}
 	return "failed"
-}
-
-func endSpan(span trace.Span, err error) {
-	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-	}
-	span.End()
 }
 
 func toIncidentPatch(input CreateIncidentCommand) domain.IncidentPatch {
