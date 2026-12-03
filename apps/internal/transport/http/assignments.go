@@ -73,8 +73,8 @@ func (h AssignmentHandler) requestAssignment(w http.ResponseWriter, r *http.Requ
 		if err != nil {
 			return 0, nil, fmt.Errorf("%w: %v", errBadRequest, err)
 		}
-		var request requestAssignmentReq
-		if err := decodeJSON(r, &request); err != nil {
+		request, err := decodeJSON[requestAssignmentReq](r)
+		if err != nil {
 			return 0, nil, fmt.Errorf("%w: invalid JSON body: %v", errBadRequest, err)
 		}
 		assignment, err := h.assignmentService.RequestAssignment(ctx, identity, application.RequestAssignmentCommand{
@@ -109,9 +109,9 @@ func (h AssignmentHandler) acceptAssignment(w http.ResponseWriter, r *http.Reque
 		if err != nil {
 			return 0, nil, fmt.Errorf("%w: %v", errBadRequest, err)
 		}
-		var request acceptAssignmentReq
 		// io.EOF means the body was empty, which is allowed: accepting without an ETA.
-		if err := decodeJSON(r, &request); err != nil && !errors.Is(err, io.EOF) {
+		request, err := decodeJSON[acceptAssignmentReq](r)
+		if err != nil && !errors.Is(err, io.EOF) {
 			return 0, nil, fmt.Errorf("%w: invalid JSON body: %v", errBadRequest, err)
 		}
 		assignment, err := h.assignmentService.AcceptAssignment(ctx, identity, application.AcceptAssignmentCommand{ID: id, ETA: request.ETA})
@@ -192,9 +192,9 @@ func (h AssignmentHandler) listBy(w http.ResponseWriter, r *http.Request, spanNa
 // authenticated identity, run the endpoint-specific work and write the JSON response or error.
 func (h AssignmentHandler) serve(w http.ResponseWriter, r *http.Request, spanName string,
 	work func(ctx context.Context, identity application.Identity) (status int, body any, err error)) {
-	ctx, span := startRequest(h.tracer, r, spanName)
+	ctx, span := observability.AddMetadataToReq(r, h.tracer, spanName)
 	var err error
-	defer func() { endSpan(span, err) }()
+	defer func() { observability.EndSpan(span, err) }()
 	r = r.WithContext(ctx)
 	logger := observability.AddPersistentAttributes(ctx, h.logger, "transport")
 
@@ -214,14 +214,14 @@ func (h AssignmentHandler) serve(w http.ResponseWriter, r *http.Request, spanNam
 }
 
 // writeAssignmentError maps an error to an HTTP status code and a JSON body {"error": "..."}.
+// The specific domain errors wrap the generic ones (e.g. ErrAssignmentNotFound wraps ErrNotFound),
+// so checking the generic error covers every entity.
 func writeAssignmentError(w http.ResponseWriter, err error) {
 	var status int
 	switch {
-	case errors.Is(err, errBadRequest), errors.Is(err, application.ErrInvalidAssignment):
+	case errors.Is(err, errBadRequest), errors.Is(err, application.ErrInvalidEntry):
 		status = http.StatusBadRequest // 400: the request itself is wrong
-	case errors.Is(err, application.ErrAssignmentNotFound),
-		errors.Is(err, application.ErrIncidentNotFound),
-		errors.Is(err, application.ErrResourceNotFound):
+	case errors.Is(err, application.ErrNotFound):
 		status = http.StatusNotFound // 404: the assignment, incident or resource does not exist
 	case errors.Is(err, application.ErrAssignmentConflict), errors.Is(err, application.ErrResourceBusy):
 		status = http.StatusConflict // 409: valid request, but not possible in the current state
@@ -229,10 +229,10 @@ func writeAssignmentError(w http.ResponseWriter, err error) {
 		status = http.StatusForbidden // 403: known user, action not allowed
 	default:
 		// 500: our fault. Internal details are logged, not sent to the client.
-		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: http.StatusText(http.StatusInternalServerError)})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": http.StatusText(http.StatusInternalServerError)})
 		return
 	}
-	writeJSON(w, status, errorResponse{Error: err.Error()})
+	writeJSON(w, status, map[string]string{"error": err.Error()})
 }
 
 func toAssignmentResponse(a *application.Assignment) assignmentResponse {

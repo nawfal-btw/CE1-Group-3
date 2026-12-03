@@ -7,11 +7,10 @@ import (
 	"github.com/google/uuid"
 )
 
-var ErrInvalidIncident = errors.New("invalid incident")
-
-// ErrIncidentNotFound is returned when no incident exists with the requested ID.
-// It lives in the domain so every layer can recognise it without importing the repository.
-var ErrIncidentNotFound = errors.New("incident not found")
+// Incident errors wrap the generic ones in helpers.go, so errors.Is(err, ErrInvalidEntry) and
+// errors.Is(err, ErrNotFound) also match them.
+var ErrInvalidIncident = fmt.Errorf("%w: incident", ErrInvalidEntry)
+var ErrIncidentNotFound = fmt.Errorf("incident %w", ErrNotFound)
 
 type (
 	IncidentID       uuid.UUID
@@ -19,14 +18,6 @@ type (
 	IncidentPriority int8
 	IncidentStatus   int8
 )
-
-// Option separates an omitted property from a property explicitly set to its zero value.
-// A nil Value denotes the property's zero value. Set=false means the property is
-// uninitialized on an Incident or must not be applied by a patch.
-type Option[T any] struct {
-	Value *T
-	Set   bool
-}
 
 type Incident struct {
 	ID          IncidentID
@@ -37,9 +28,15 @@ type Incident struct {
 	Description Option[string]
 }
 
-type IncidentPatch struct {
+type PatchIncidentDom struct {
+	ID          uuid.UUID
 	Type        Option[IncidentType]
-	Status      Option[IncidentStatus]
+	Priority    Option[IncidentPriority]
+	Location    Location
+	Description Option[string]
+}
+type CreateIncidentDom struct {
+	Type        Option[IncidentType]
 	Priority    Option[IncidentPriority]
 	Location    Location
 	Description Option[string]
@@ -82,22 +79,22 @@ func ValidateIncident(incident *Incident) error {
 	return nil
 }
 
-func PostIncident(patch IncidentPatch) (*Incident, error) {
+func PostIncident(patch CreateIncidentDom) (*Incident, error) {
 	incident := &Incident{
 		ID:          IncidentID(uuid.New()),
 		Type:        patch.Type,
-		Status:      patch.Status,
 		Priority:    patch.Priority,
 		Location:    patch.Location,
 		Description: patch.Description,
 	}
+	// function to progress status
 	if err := ValidateIncident(incident); err != nil {
 		return nil, err
 	}
 	return incident, nil
 }
 
-func PatchIncident(patch IncidentPatch, incident *Incident) (*Incident, error) {
+func PatchIncident(patch PatchIncidentDom, incident *Incident) (*Incident, error) {
 	if err := ValidateIncident(incident); err != nil {
 		return nil, err
 	}
@@ -106,9 +103,6 @@ func PatchIncident(patch IncidentPatch, incident *Incident) (*Incident, error) {
 	patched := *incident
 	if patch.Type.Set {
 		patched.Type = patch.Type
-	}
-	if patch.Status.Set {
-		patched.Status = patch.Status
 	}
 	if patch.Priority.Set {
 		patched.Priority = patch.Priority

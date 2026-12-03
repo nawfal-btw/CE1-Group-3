@@ -22,7 +22,7 @@ func TestIsValidPriority(t *testing.T) {
 
 func TestPostIncidentRejectsUnknownType(t *testing.T) {
 	unknown := IncidentType(999)
-	_, err := PostIncident(IncidentPatch{Type: Option[IncidentType]{Value: &unknown, Set: true}})
+	_, err := PostIncident(CreateIncidentDom{Type: Option[IncidentType]{Value: &unknown, Set: true}})
 	if err == nil {
 		t.Fatal("expected an error for an unknown incident type")
 	}

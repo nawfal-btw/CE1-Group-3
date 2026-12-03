@@ -10,37 +10,21 @@ import (
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
 	repository "github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
-	"go.opentelemetry.io/otel/metric/noop"
 	"go.opentelemetry.io/otel/trace"
 )
-
-var ErrInvalidIncident = domain.ErrInvalidIncident
-var ErrIncidentNotFound = domain.ErrIncidentNotFound
-var ErrUnauthorized = errors.New("unauthorized")
-
-type Identity struct {
-	SubjectID uuid.UUID
-	Roles     []string
-}
 
 type Option[T any] struct {
 	Value *T
 	Set   bool
 }
 
-// CreateIncidentCommand is what a client may send when creating an incident.
-// Status is not included: a new incident starts without one.
 type CreateIncidentCommand struct {
 	Type        Option[int16]
 	Priority    Option[int8]
 	Location    Location
 	Description Option[string]
 }
-
-// PatchIncidentCommand changes an existing incident. ID comes from the URL, not from the body.
 type PatchIncidentCommand struct {
 	ID          uuid.UUID
 	Type        Option[int16]
@@ -66,132 +50,99 @@ type Location struct {
 	LocationDescription Option[string]
 }
 
+type IncidentRepository interface {
+	PostIncident(context.Context, *domain.Incident) error
+	PatchIncident(context.Context, *domain.Incident) (bool, error)
+	GetIncident(context.Context, domain.IncidentID) (*domain.Incident, bool, error)
+}
+
 type IncidentService struct {
 	incidentRepository *repository.IncidentRepository
 	logger             *slog.Logger
 	tracer             trace.Tracer
-	latency            metric.Float64Histogram
-	changes            metric.Int64Counter
+	metric             metric.Meter
 }
 
-// NewIncidentService creates the service and its metric instruments.
-// If meter is nil, metrics are recorded nowhere (useful until metrics export is set up).
-func NewIncidentService(incidentRepository *repository.IncidentRepository, logger *slog.Logger, tracer trace.Tracer, meter metric.Meter) (*IncidentService, error) {
-	if meter == nil {
-		meter = noop.NewMeterProvider().Meter("incident-api")
-	}
-	latency, err := meter.Float64Histogram("incident_use_case_duration_seconds", metric.WithUnit("s"))
-	if err != nil {
-		return nil, err
-	}
-	changes, err := meter.Int64Counter("incident_change_total")
-	if err != nil {
-		return nil, err
-	}
+func NewIncidentService(incidentRepository *repository.IncidentRepository, logger *slog.Logger, tracer trace.Tracer, meter metric.Meter) *IncidentService {
 	return &IncidentService{
 		incidentRepository: incidentRepository,
 		logger:             logger.With("layer", "application"),
 		tracer:             tracer,
-		latency:            latency,
-		changes:            changes,
-	}, nil
+		metric:             meter}
 }
 
 func (s IncidentService) PostIncident(ctx context.Context, identity Identity, input CreateIncidentCommand) (result *Incident, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.PostIncident")
-	defer func(start time.Time) {
-		endSpan(span, err)
-		s.recordLatency(ctx, "post_incident", start)
-		s.recordChange(ctx, "post_incident", outcomeFromError(err))
-	}(time.Now())
+	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
 
-	logger := observability.AddPersistentAttributes(ctx, s.logger, "application")
-	domainCtx, domainSpan := s.tracer.Start(ctx, "domain.PostIncident")
-	incident, domainErr := domain.PostIncident(createCommandToPatch(input))
-	endSpan(domainSpan, domainErr)
-	if domainErr != nil {
-		observability.AddPersistentAttributes(domainCtx, s.logger, "domain").WarnContext(domainCtx, "incident validation failed", "error", domainErr)
-		return nil, domainErr
-	}
-	if err = s.incidentRepository.PostIncident(ctx, incident); err != nil {
-		logger.ErrorContext(ctx, "incident storage failed", "incident_id", incident.ID, "error", err)
+	createIncidentDom := toCreateIncidentDom(input)
+	incident, err := domain.PostIncident(createIncidentDom)
+	if err != nil {
+		s.logger.WarnContext(ctx, "incident validation failed", "error", err)
 		return nil, err
 	}
-	logger.InfoContext(ctx, "incident posted", "incident_id", incident.ID)
+	if err = s.incidentRepository.PostIncident(ctx, incident); err != nil {
+		s.logger.ErrorContext(ctx, "incident storage failed", "incident_id", incident.ID, "error", err)
+		return nil, err
+	}
+	s.logger.InfoContext(ctx, "incident posted", "incident_id", incident.ID)
 	return fromDomainIncident(incident), nil
 }
 
 func (s IncidentService) PatchIncident(ctx context.Context, identity Identity, input PatchIncidentCommand) (result *Incident, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.PatchIncident")
-	defer func(start time.Time) {
-		endSpan(span, err)
-		s.recordLatency(ctx, "patch_incident", start)
-		s.recordChange(ctx, "patch_incident", outcomeFromError(err))
-	}(time.Now())
+	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
 
-	id := input.ID
 	logger := observability.AddPersistentAttributes(ctx, s.logger, "application")
-	incident, found, err := s.incidentRepository.GetIncident(ctx, domain.IncidentID(id))
+	incident, found, err := s.incidentRepository.GetIncident(ctx, domain.IncidentID(input.ID))
 	if err != nil {
-		logger.WarnContext(ctx, "incident not available for patch", "incident_id", id, "error", err)
+		logger.WarnContext(ctx, "incident not available for patch", "incident_id", input.ID, "error", err)
 		return nil, err
 	}
 	if !found {
-		logger.WarnContext(ctx, "incident not available for patch", "incident_id", id)
-		return nil, ErrIncidentNotFound
+		logger.WarnContext(ctx, "incident not available for patch", "incident_id", input.ID)
+		return nil, ErrNotFound
 	}
-	domainCtx, domainSpan := s.tracer.Start(ctx, "domain.PatchIncident")
-	incident, domainErr := domain.PatchIncident(patchCommandToPatch(input), incident)
-	endSpan(domainSpan, domainErr)
-	if domainErr != nil {
-		observability.AddPersistentAttributes(domainCtx, s.logger, "domain").WarnContext(domainCtx, "incident validation failed", "incident_id", id, "error", domainErr)
-		return nil, domainErr
+	patchIncidentDom := toPatchIncidentDom(input)
+	incident, err = domain.PatchIncident(patchIncidentDom, incident)
+	if err != nil {
+		return nil, err
 	}
 	if found, err = s.incidentRepository.PatchIncident(ctx, incident); err != nil {
-		logger.ErrorContext(ctx, "incident update failed", "incident_id", id, "error", err)
+		logger.ErrorContext(ctx, "incident update failed", "incident_id", incident.ID, "error", err)
 		return nil, err
 	}
 	if !found {
-		logger.WarnContext(ctx, "incident update did not find incident", "incident_id", id)
-		return nil, ErrIncidentNotFound
+		logger.WarnContext(ctx, "incident update did not find incident", "incident_id", incident.ID)
+		return nil, ErrNotFound
 	}
-	logger.InfoContext(ctx, "incident patched", "incident_id", id)
+	logger.InfoContext(ctx, "incident patched", "incident_id", incident.ID)
 	return fromDomainIncident(incident), nil
 }
 
 func (s IncidentService) GetIncident(ctx context.Context, identity Identity, id uuid.UUID) (result *Incident, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.GetIncident")
-	defer func(start time.Time) {
-		endSpan(span, err)
-		s.recordLatency(ctx, "get_incident", start)
-	}(time.Now())
+	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
 
 	logger := observability.AddPersistentAttributes(ctx, s.logger, "application")
 	incident, found, err := s.incidentRepository.GetIncident(ctx, domain.IncidentID(id))
 	if err != nil {
-		logger.WarnContext(ctx, "incident lookup failed", "incident_id", id, "error", err)
+		logger.WarnContext(ctx, "incident not found", "incident_id", id, "error", err)
 		return nil, err
 	}
 	if !found {
 		logger.WarnContext(ctx, "incident not found", "incident_id", id)
-		return nil, ErrIncidentNotFound
+		return nil, ErrNotFound
 	}
 	domainCtx, domainSpan := s.tracer.Start(ctx, "domain.GetIncident")
 	incident, domainErr := domain.GetIncident(incident)
-	endSpan(domainSpan, domainErr)
+
+	observability.EndSpan(domainSpan, domainErr)
 	if domainErr != nil {
 		observability.AddPersistentAttributes(domainCtx, s.logger, "domain").ErrorContext(domainCtx, "stored incident failed validation", "incident_id", id, "error", domainErr)
 		return nil, domainErr
 	}
 	return fromDomainIncident(incident), nil
-}
-
-func (s IncidentService) recordLatency(ctx context.Context, operation string, start time.Time) {
-	s.latency.Record(ctx, time.Since(start).Seconds(), metric.WithAttributes(attribute.String("operation", operation)))
-}
-
-func (s IncidentService) recordChange(ctx context.Context, operation, outcome string) {
-	s.changes.Add(ctx, 1, metric.WithAttributes(attribute.String("operation", operation), attribute.String("outcome", outcome)))
 }
 
 func outcomeFromError(err error) string {
@@ -204,39 +155,30 @@ func outcomeFromError(err error) string {
 	return "failed"
 }
 
-func endSpan(span trace.Span, err error) {
-	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-	}
-	span.End()
-}
-
-func createCommandToPatch(input CreateIncidentCommand) domain.IncidentPatch {
-	return domain.IncidentPatch{
+func toPatchIncidentDom(input PatchIncidentCommand) domain.PatchIncidentDom {
+	return domain.PatchIncidentDom{
 		Type:        toDomainOption(input.Type, func(value int16) domain.IncidentType { return domain.IncidentType(value) }),
 		Priority:    toDomainOption(input.Priority, func(value int8) domain.IncidentPriority { return domain.IncidentPriority(value) }),
 		Description: toDomainOption(input.Description, func(value string) string { return value }),
-		Location:    toDomainLocation(input.Location),
+		Location: domain.Location{
+			Latitude:            toDomainOption(input.Location.Latitude, func(value float64) float64 { return value }),
+			Longitude:           toDomainOption(input.Location.Longitude, func(value float64) float64 { return value }),
+			Address:             toDomainOption(input.Location.Address, func(value string) string { return value }),
+			LocationDescription: toDomainOption(input.Location.LocationDescription, func(value string) string { return value }),
+		},
 	}
 }
-
-func patchCommandToPatch(input PatchIncidentCommand) domain.IncidentPatch {
-	return domain.IncidentPatch{
+func toCreateIncidentDom(input CreateIncidentCommand) domain.CreateIncidentDom {
+	return domain.CreateIncidentDom{
 		Type:        toDomainOption(input.Type, func(value int16) domain.IncidentType { return domain.IncidentType(value) }),
-		Status:      toDomainOption(input.Status, func(value int8) domain.IncidentStatus { return domain.IncidentStatus(value) }),
 		Priority:    toDomainOption(input.Priority, func(value int8) domain.IncidentPriority { return domain.IncidentPriority(value) }),
 		Description: toDomainOption(input.Description, func(value string) string { return value }),
-		Location:    toDomainLocation(input.Location),
-	}
-}
-
-func toDomainLocation(location Location) domain.Location {
-	return domain.Location{
-		Latitude:            toDomainOption(location.Latitude, func(value float64) float64 { return value }),
-		Longitude:           toDomainOption(location.Longitude, func(value float64) float64 { return value }),
-		Address:             toDomainOption(location.Address, func(value string) string { return value }),
-		LocationDescription: toDomainOption(location.LocationDescription, func(value string) string { return value }),
+		Location: domain.Location{
+			Latitude:            toDomainOption(input.Location.Latitude, func(value float64) float64 { return value }),
+			Longitude:           toDomainOption(input.Location.Longitude, func(value float64) float64 { return value }),
+			Address:             toDomainOption(input.Location.Address, func(value string) string { return value }),
+			LocationDescription: toDomainOption(input.Location.LocationDescription, func(value string) string { return value }),
+		},
 	}
 }
 

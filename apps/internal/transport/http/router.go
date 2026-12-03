@@ -155,7 +155,7 @@ func (h Handler) authMiddleware(next http.Handler) http.Handler {
 		r = placeholderAuthenticate(r) // TODO(auth team): replace with real authentication.
 		identity, ok := identityFromContext(r)
 		if !ok {
-			writeJSON(w, http.StatusUnauthorized, errorResponse{Error: "authentication required"})
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 			return
 		}
 		ctx := observability.WithUserID(r.Context(), identity.SubjectID.String())

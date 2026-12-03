@@ -87,10 +87,7 @@ func setupHandler(db *sql.DB, logger *slog.Logger, tracer trace.Tracer) (*transp
 	if err != nil {
 		return nil, err
 	}
-	incidentService, err := application.NewIncidentService(incidentRepository, logger, tracer, otel.Meter("incident-api"))
-	if err != nil {
-		return nil, err
-	}
+	incidentService := application.NewIncidentService(incidentRepository, logger, tracer, otel.Meter("incident-api"))
 	incidentHandler := transport.NewIncidentHandler(incidentService, logger, tracer)
 
 	assignmentRepository, err := repository.NewAssignmentRepository(db, logger, tracer)

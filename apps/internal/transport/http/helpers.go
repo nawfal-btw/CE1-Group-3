@@ -1,30 +1,59 @@
 package http
 
 import (
-	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 
 	"github.com/google/uuid"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
-	"go.opentelemetry.io/otel/trace"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
 )
 
-// startRequest starts the span for one endpoint and stores the route pattern and trace ID in
-// the request metadata, so every log line written while handling the request includes them.
-// Any handler can use it; IncidentHandler.addMetadataToRequest does the same for incidents.
-func startRequest(tracer trace.Tracer, r *http.Request, spanName string) (context.Context, trace.Span) {
-	ctx, span := tracer.Start(r.Context(), spanName)
+// Option records whether a JSON property was present. A JSON null value is
+// represented by Set=true and Value=nil.
+type Option[T any] struct {
+	Value *T
+	Set   bool
+}
 
-	metadata := observability.GetMetadataFromContext(ctx)
-	metadata.Endpoint = r.Pattern
-	metadata.TraceID = trace.SpanContextFromContext(ctx).TraceID().String()
-	ctx = observability.AddMetadataToContext(ctx, metadata)
+func (field *Option[T]) UnmarshalJSON(data []byte) error {
+	field.Set = true
+	if string(data) == "null" {
+		field.Value = nil
+		return nil
+	}
+	var value T
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	field.Value = &value
+	return nil
+}
 
-	return ctx, span
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func decodeJSON[T any](r *http.Request) (T, error) {
+	defer r.Body.Close()
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+
+	var request T
+	if err := decoder.Decode(&request); err != nil {
+		return request, err
+	}
+	return request, nil
+}
+
+func toAppOpt[T any](field Option[T]) application.Option[T] {
+	return application.Option[T]{Value: field.Value, Set: field.Set}
 }
 
 // pathUUID reads a {name} wildcard from the URL (see router.go) and parses it as a UUID.
+// name must match the wildcard exactly, including case: "incidentId", not "incidentID".
 func pathUUID(r *http.Request, name string) (uuid.UUID, error) {
 	id, err := uuid.Parse(r.PathValue(name))
 	if err != nil {

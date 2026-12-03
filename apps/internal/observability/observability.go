@@ -4,6 +4,10 @@ package observability
 import (
 	"context"
 	"log/slog"
+	"net/http"
+
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type RequestMetadata struct {
@@ -47,4 +51,25 @@ func AddPersistentAttributes(ctx context.Context, logger *slog.Logger, layer str
 		"http_method", metadata.Method,
 		"http_endpoint", metadata.Endpoint,
 	)
+}
+
+// EndSpan records err on the span (if any) and ends it.
+func EndSpan(span trace.Span, err error) {
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+	}
+	span.End()
+}
+
+// AddMetadataToReq starts the span for one endpoint and stores the route pattern and trace ID in
+// the request metadata, so every log line written while handling the request includes them.
+func AddMetadataToReq(r *http.Request, tracer trace.Tracer, spanName string) (context.Context, trace.Span) {
+	ctx, span := tracer.Start(r.Context(), spanName)
+	metadata := GetMetadataFromContext(ctx)
+	metadata.Endpoint = r.Pattern
+	metadata.TraceID = trace.SpanContextFromContext(ctx).TraceID().String()
+	ctx = AddMetadataToContext(ctx, metadata)
+
+	return ctx, span
 }

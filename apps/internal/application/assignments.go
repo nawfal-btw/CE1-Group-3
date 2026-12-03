@@ -72,7 +72,7 @@ func NewAssignmentService(
 // RequestAssignment asks for a resource to be sent to an incident. The identity is the dispatcher.
 func (s AssignmentService) RequestAssignment(ctx context.Context, identity Identity, input RequestAssignmentCommand) (result *Assignment, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.RequestAssignment")
-	defer func() { endSpan(span, err) }()
+	defer func() { observability.EndSpan(span, err) }()
 	logger := observability.AddPersistentAttributes(ctx, s.logger, "application")
 
 	assignment, err := domain.RequestAssignment(domain.IncidentID(input.IncidentID), input.ResourceID, input.OperatorID, identity.SubjectID, s.now())
@@ -89,7 +89,7 @@ func (s AssignmentService) RequestAssignment(ctx context.Context, identity Ident
 
 func (s AssignmentService) GetAssignment(ctx context.Context, identity Identity, id uuid.UUID) (result *Assignment, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.GetAssignment")
-	defer func() { endSpan(span, err) }()
+	defer func() { observability.EndSpan(span, err) }()
 
 	assignment, err := s.loadAssignment(ctx, id)
 	if err != nil {
@@ -152,7 +152,7 @@ func (s AssignmentService) ListAssignments(ctx context.Context, identity Identit
 // domain method they call (the change function); loading and saving are the same.
 func (s AssignmentService) changeStatus(ctx context.Context, spanName string, id uuid.UUID, change func(domain.Assignment, time.Time) (domain.Assignment, error)) (result *Assignment, err error) {
 	ctx, span := s.tracer.Start(ctx, spanName)
-	defer func() { endSpan(span, err) }()
+	defer func() { observability.EndSpan(span, err) }()
 	logger := observability.AddPersistentAttributes(ctx, s.logger, "application")
 
 	current, err := s.loadAssignment(ctx, id)
@@ -190,7 +190,7 @@ func (s AssignmentService) loadAssignment(ctx context.Context, id uuid.UUID) (*d
 
 func (s AssignmentService) list(ctx context.Context, spanName string, load func(context.Context) ([]*domain.Assignment, error)) (result []*Assignment, err error) {
 	ctx, span := s.tracer.Start(ctx, spanName)
-	defer func() { endSpan(span, err) }()
+	defer func() { observability.EndSpan(span, err) }()
 
 	assignments, err := load(ctx)
 	if err != nil {

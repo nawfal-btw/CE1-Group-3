@@ -10,17 +10,17 @@ import (
 	"github.com/google/uuid"
 )
 
+// Assignment errors wrap the generic ones in helpers.go, so errors.Is(err, ErrInvalidEntry) and
+// errors.Is(err, ErrNotFound) also match them.
 var (
-	ErrInvalidAssignment = errors.New("invalid assignment")
-	// ErrAssignmentNotFound is returned when no assignment exists with the requested ID.
-	ErrAssignmentNotFound = errors.New("assignment not found")
+	ErrInvalidAssignment  = fmt.Errorf("%w: assignment", ErrInvalidEntry)
+	ErrAssignmentNotFound = fmt.Errorf("assignment %w", ErrNotFound)
+	ErrResourceNotFound   = fmt.Errorf("resource %w", ErrNotFound)
 	// ErrAssignmentConflict is returned when the requested status change is not allowed from the
 	// assignment's current status, e.g. completing an assignment that was never accepted.
 	ErrAssignmentConflict = errors.New("assignment status change not allowed")
 	// ErrResourceBusy is returned when the resource already has an active assignment.
 	ErrResourceBusy = errors.New("resource already has an active assignment")
-	// ErrResourceNotFound is returned when an assignment refers to a resource that does not exist.
-	ErrResourceNotFound = errors.New("resource not found")
 )
 
 type AssignmentID uuid.UUID
