@@ -6,7 +6,7 @@ import (
 	application "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
 )
 
-// incidentOptionsResponse is the JSON shape of GET /v1/incident/options, e.g.
+// incidentOptionsResponse is the JSON shape of GET /api/v1/ops/incidents/options, e.g.
 // {"version":1,"types":[{"code":1,"label":"Type 1"}],"priorities":[...]}
 type incidentOptionsResponse struct {
 	Version    int                   `json:"version"`
@@ -19,8 +19,8 @@ type optionEntryResponse struct {
 	Label string `json:"label"`
 }
 
-// GetIncidentOptions returns the values the client may offer in the incident form.
-func (h IncidentHandler) GetIncidentOptions(w http.ResponseWriter, r *http.Request) {
+// getIncidentOptions returns the values the client may offer in the incident form.
+func (h IncidentHandler) getIncidentOptions(w http.ResponseWriter, r *http.Request) {
 	options := h.incidentService.GetIncidentOptions()
 	writeJSON(w, http.StatusOK, incidentOptionsResponse{
 		Version:    options.Version,

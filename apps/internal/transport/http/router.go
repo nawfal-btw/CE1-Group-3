@@ -12,44 +12,154 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-type AuxHandler struct {
-}
-
 type Handler struct {
-	incidentHandler   IncidentHandler
-	assignmentHandler AssignmentHandler
-	responseHandler   ResponseHandler
+	agencyHandler     *AgencyHandler
+	assignmentHandler *AssignmentHandler
+	incidentHandler   *IncidentHandler
+	operatorHandler   *OperatorHandler
+	resourceHandler   *ResourceHandler
+	siteAdminHandler  *SiteAdminHandler
+	sysAdminHandler   *SysAdminHandler
 	logger            *slog.Logger
 	tracer            trace.Tracer
 	traceContext      propagation.TextMapPropagator
 }
 
-func NewHandler(logger *slog.Logger, tracer trace.Tracer, traceContext propagation.TextMapPropagator, incidentHandler IncidentHandler) *Handler {
-	return &Handler{logger: logger, tracer: tracer, traceContext: traceContext, incidentHandler: incidentHandler}
+func NewHandler(
+	agencyHandler *AgencyHandler,
+	assignmentHandler *AssignmentHandler,
+	incidentHandler *IncidentHandler,
+	operatorHandler *OperatorHandler,
+	resourceHandler *ResourceHandler,
+	siteAdminHandler *SiteAdminHandler,
+	sysAdminHandler *SysAdminHandler,
+	logger *slog.Logger,
+	tracer trace.Tracer,
+	traceContext propagation.TextMapPropagator) *Handler {
+	return &Handler{
+		agencyHandler:     agencyHandler,
+		assignmentHandler: assignmentHandler,
+		incidentHandler:   incidentHandler,
+		operatorHandler:   operatorHandler,
+		resourceHandler:   resourceHandler,
+		siteAdminHandler:  siteAdminHandler,
+		sysAdminHandler:   sysAdminHandler,
+		logger:            logger,
+		tracer:            tracer,
+		traceContext:      traceContext}
 }
 
 func (h Handler) Routes() http.Handler {
 	mux := http.NewServeMux()
-	// The literal path wins over the {id} wildcard below, so "options" is never parsed as an ID.
-	mux.HandleFunc("GET /v1/incident/options", h.incidentHandler.GetIncidentOptions)
-	mux.HandleFunc("GET /v1/incident/{id}", h.incidentHandler.GetIncident)
-	mux.HandleFunc("POST /v1/incident", h.incidentHandler.PostIncident)
-	mux.HandleFunc("PATCH /v1/incident/{id}", h.incidentHandler.PatchIncident)
 
-	// mux.HandleFunc("GET /v1/checkhealth", h.auxHandler.checkhealth)
+	mux.HandleFunc("GET /api/v1/me", h.getCurrentUser)
+	mux.HandleFunc("GET /api/v1/health", h.checkHealth)
+	operationRoutes(mux, h)
+	siteAdminRoutes(mux, h)
+	sysAdminRoutes(mux, h)
+
 	return h.middleware(mux)
+}
+
+func operationRoutes(mux *http.ServeMux, h Handler) {
+	// Incidents
+	// The literal path "options" wins over the {incidentId} wildcard, so it is never parsed as an ID.
+	mux.HandleFunc("GET /api/v1/ops/incidents/options", h.incidentHandler.getIncidentOptions)
+	mux.HandleFunc("GET /api/v1/ops/incidents", h.incidentHandler.listIncidents)
+	mux.HandleFunc("POST /api/v1/ops/incidents", h.incidentHandler.createIncident)
+
+	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentId}", h.incidentHandler.getIncident)
+	mux.HandleFunc("PATCH /api/v1/ops/incidents/{incidentId}", h.incidentHandler.patchIncident)
+
+	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/resolve", h.incidentHandler.resolveIncident)
+	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/cancel", h.incidentHandler.cancelIncident)
+	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/close", h.incidentHandler.closeIncident)
+
+	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentId}/assignments", h.assignmentHandler.listIncidentAssignments)
+	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/assignments", h.assignmentHandler.requestAssignment)
+
+	// Assignments
+	mux.HandleFunc("GET /api/v1/ops/assignments", h.assignmentHandler.listAssignments)
+	mux.HandleFunc("GET /api/v1/ops/assignments/{assignmentId}", h.assignmentHandler.getAssignment)
+
+	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/accept", h.assignmentHandler.acceptAssignment)
+	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/reject", h.assignmentHandler.rejectAssignment)
+	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/cancel", h.assignmentHandler.cancelAssignment)
+	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/complete", h.assignmentHandler.completeAssignment)
+
+	// Operational agency views
+	mux.HandleFunc("GET /api/v1/ops/agencies", h.agencyHandler.listVisibleAgencies)
+	mux.HandleFunc("GET /api/v1/ops/agencies/{agencyId}", h.agencyHandler.getOperationalAgency)
+
+	mux.HandleFunc("GET /api/v1/ops/agencies/{agencyId}/resources", h.resourceHandler.listAgencyResources)
+	mux.HandleFunc("GET /api/v1/ops/agencies/{agencyId}/operators", h.operatorHandler.listAgencyOperators)
+
+	// Operational resource views
+	mux.HandleFunc("GET /api/v1/ops/resources", h.resourceHandler.listVisibleResources)
+	mux.HandleFunc("GET /api/v1/ops/resources/{resourceId}", h.resourceHandler.getOperationalResource)
+	mux.HandleFunc("GET /api/v1/ops/resources/{resourceId}/assignments", h.assignmentHandler.listResourceAssignments)
+
+	// Operational operator views
+	mux.HandleFunc("GET /api/v1/ops/operators", h.operatorHandler.listVisibleOperators)
+	mux.HandleFunc("GET /api/v1/ops/operators/{operatorId}", h.operatorHandler.getOperationalOperator)
+	mux.HandleFunc("GET /api/v1/ops/operators/{operatorId}/assignments", h.assignmentHandler.listOperatorAssignments)
+}
+
+func siteAdminRoutes(mux *http.ServeMux, h Handler) {
+	// The singular /agency represents the site administrator's own agency.
+	mux.HandleFunc("GET /api/v1/site-admin/agency", h.siteAdminHandler.getAgencyProfile)
+	mux.HandleFunc("PATCH /api/v1/site-admin/agency", h.siteAdminHandler.patchAgencyProfile)
+
+	// Agency resources
+	mux.HandleFunc("GET /api/v1/site-admin/agency/resources", h.siteAdminHandler.listResources)
+	mux.HandleFunc("POST /api/v1/site-admin/agency/resources", h.siteAdminHandler.createResource)
+
+	mux.HandleFunc("GET /api/v1/site-admin/agency/resources/{resourceId}", h.siteAdminHandler.getResource)
+	mux.HandleFunc("PATCH /api/v1/site-admin/agency/resources/{resourceId}", h.siteAdminHandler.patchResource)
+	mux.HandleFunc("POST /api/v1/site-admin/agency/resources/{resourceId}/availability", h.siteAdminHandler.setResourceAvailability)
+	mux.HandleFunc("POST /api/v1/site-admin/agency/resources/{resourceId}/archive", h.siteAdminHandler.archiveResource)
+	mux.HandleFunc("POST /api/v1/site-admin/agency/resources/{resourceId}/restore", h.siteAdminHandler.restoreResource)
+
+	// Agency operators
+	mux.HandleFunc("GET /api/v1/site-admin/agency/operators", h.siteAdminHandler.listOperators)
+	mux.HandleFunc("POST /api/v1/site-admin/agency/operators", h.siteAdminHandler.createOperator)
+
+	mux.HandleFunc("GET /api/v1/site-admin/agency/operators/{operatorId}", h.siteAdminHandler.getOperator)
+	mux.HandleFunc("PATCH /api/v1/site-admin/agency/operators/{operatorId}", h.siteAdminHandler.patchOperator)
+	mux.HandleFunc("POST /api/v1/site-admin/agency/operators/{operatorId}/availability", h.siteAdminHandler.setOperatorAvailability)
+	mux.HandleFunc("POST /api/v1/site-admin/agency/operators/{operatorId}/archive", h.siteAdminHandler.archiveOperator)
+	mux.HandleFunc("POST /api/v1/site-admin/agency/operators/{operatorId}/restore", h.siteAdminHandler.restoreOperator)
+}
+
+func sysAdminRoutes(mux *http.ServeMux, h Handler) {
+	mux.HandleFunc("GET /api/v1/sys-admin", h.sysAdminHandler.getOverview)
+}
+
+func (h Handler) getCurrentUser(w http.ResponseWriter, r *http.Request) {
+}
+
+func (h Handler) checkHealth(w http.ResponseWriter, r *http.Request) {
+}
+
+func (h SysAdminHandler) getOverview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Handler) middleware(next http.Handler) http.Handler {
 	return h.tracingMiddleware(h.authMiddleware(next))
 }
 
-// authMiddleware is a pass-through for now: it forwards every request unchanged.
-// Incident handlers already authenticate each request themselves (AuthenticateIncident).
-// TODO(auth team): add request-wide authentication here and stop calling next on failure.
+// authMiddleware rejects requests without an authenticated identity and adds the user ID
+// to the request metadata, so every log line after this point includes it.
 func (h Handler) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r)
+		r = placeholderAuthenticate(r) // TODO(auth team): replace with real authentication.
+		identity, ok := identityFromContext(r)
+		if !ok {
+			writeJSON(w, http.StatusUnauthorized, errorResponse{Error: "authentication required"})
+			return
+		}
+		ctx := observability.WithUserID(r.Context(), identity.SubjectID.String())
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 

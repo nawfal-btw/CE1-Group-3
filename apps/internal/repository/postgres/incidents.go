@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 
@@ -10,69 +11,84 @@ import (
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
+	gormpostgres "gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
-// ErrIncidentNotFound is the domain's not-found error, re-exported for callers of this package.
-var ErrIncidentNotFound = domain.ErrIncidentNotFound
-
-type IncidentRepo struct {
-	db     *gorm.DB
+// IncidentRepository stores incidents in PostgreSQL.
+// db is the shared connection pool created in main; orm is a GORM session built on top of
+// that same pool, so both use the same connections and the same configuration.
+type IncidentRepository struct {
+	db     *sql.DB
+	orm    *gorm.DB
 	logger *slog.Logger
 	tracer trace.Tracer
 }
 
-func NewIncidentRepo(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer) *IncidentRepo {
-	return &IncidentRepo{db: db, logger: logger, tracer: tracer}
+func NewIncidentRepository(db *sql.DB, logger *slog.Logger, tracer trace.Tracer) (*IncidentRepository, error) {
+	// Conn: db tells GORM to reuse the existing *sql.DB instead of opening its own connections.
+	orm, err := gorm.Open(gormpostgres.New(gormpostgres.Config{Conn: db}), &gorm.Config{})
+	if err != nil {
+		return nil, err
+	}
+	return &IncidentRepository{
+		db:     db,
+		orm:    orm,
+		logger: logger.With("layer", "repository"),
+		tracer: tracer,
+	}, nil
 }
 
-func (r *IncidentRepo) PostIncident(ctx context.Context, incident *domain.Incident) (err error) {
+func (r *IncidentRepository) PostIncident(ctx context.Context, incident *domain.Incident) (err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.PostIncident")
 	defer func() { endSpan(span, err) }()
 	logger := observability.AddPersistentAttributes(ctx, r.logger, "repository")
 	row := incidentToRow(incident)
-	if err = r.db.WithContext(ctx).Create(&row).Error; err != nil {
+	if err = r.orm.WithContext(ctx).Create(&row).Error; err != nil {
 		logger.ErrorContext(ctx, "incident insert failed", "incident_id", incident.ID, "error", err)
 	}
 	return err
 }
 
-func (r *IncidentRepo) PatchIncident(ctx context.Context, incident *domain.Incident) (err error) {
+// PatchIncident overwrites every column of an existing incident.
+// found is false when no incident has that ID; err is only set for real database failures.
+func (r *IncidentRepository) PatchIncident(ctx context.Context, incident *domain.Incident) (found bool, err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.PatchIncident")
 	defer func() { endSpan(span, err) }()
 	logger := observability.AddPersistentAttributes(ctx, r.logger, "repository")
 	row := incidentToRow(incident)
-	result := r.db.WithContext(ctx).
+	result := r.orm.WithContext(ctx).
 		Model(&incidentRow{ID: row.ID}).
 		Select("*").
 		Omit("id").
 		Updates(row)
 	if result.Error != nil {
 		logger.ErrorContext(ctx, "incident update failed", "incident_id", incident.ID, "error", result.Error)
-		return result.Error
+		return false, result.Error
 	}
 	if result.RowsAffected == 0 {
 		logger.WarnContext(ctx, "incident update did not find incident", "incident_id", incident.ID)
-		return ErrIncidentNotFound
+		return false, nil
 	}
-	return nil
+	return true, nil
 }
 
-func (r *IncidentRepo) GetIncident(ctx context.Context, id domain.IncidentID) (incident *domain.Incident, err error) {
+// GetIncident loads one incident. found is false when no incident has that ID.
+func (r *IncidentRepository) GetIncident(ctx context.Context, id domain.IncidentID) (incident *domain.Incident, found bool, err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.GetIncident")
 	defer func() { endSpan(span, err) }()
 	logger := observability.AddPersistentAttributes(ctx, r.logger, "repository")
 	var row incidentRow
-	err = r.db.WithContext(ctx).First(&row, "id = ?", uuid.UUID(id)).Error
+	err = r.orm.WithContext(ctx).First(&row, "id = ?", uuid.UUID(id)).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		logger.WarnContext(ctx, "incident not found", "incident_id", id)
-		return nil, ErrIncidentNotFound
+		return nil, false, nil
 	}
 	if err != nil {
 		logger.ErrorContext(ctx, "incident lookup failed", "incident_id", id, "error", err)
-		return nil, err
+		return nil, false, err
 	}
-	return rowToIncident(row), nil
+	return rowToIncident(row), true, nil
 }
 
 func endSpan(span trace.Span, err error) {

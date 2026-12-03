@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -11,23 +12,24 @@ import (
 	"os"
 	"time"
 
-	applayer "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
-	transport "github.com/nawfal-btw/CE1-Group-3/apps/internal/transport/http"
 	"go.opentelemetry.io/otel"
-	gormpostgres "gorm.io/driver/postgres"
-	"gorm.io/gorm"
+	"go.opentelemetry.io/otel/trace"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+	application "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
+	repository "github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
+	transport "github.com/nawfal-btw/CE1-Group-3/apps/internal/transport/http"
 )
 
 type config struct {
 	port int
 	env  string
-	// databaseURL is the Postgres connection string, e.g.
-	// postgres://user:password@localhost:5432/dbname?sslmode=disable
-	databaseURL string
+	db   struct {
+		dsn string
+	}
 }
 
-type application struct {
+type app struct {
 	handler *transport.Handler
 	logger  *slog.Logger
 	config  config
@@ -37,40 +39,32 @@ func main() {
 	var config config
 	flag.IntVar(&config.port, "port", 4000, "API server port")
 	flag.StringVar(&config.env, "environment", "development", "Environment[dev, staging, prod]")
-	// The Kubernetes deployment passes -pgsock; locally DATABASE_URL is used if the flag is omitted.
-	flag.StringVar(&config.databaseURL, "pgsock", os.Getenv("DATABASE_URL"), "Postgres connection string")
+	// Both flags fill the same field: -db-dsn for local use, -pgsock because the Kubernetes
+	// deployment (k8s/api-deployment.yaml) passes it. Without flags, the environment is used.
+	flag.StringVar(&config.db.dsn, "db-dsn", defaultDSN(), "PostgreSQL DSN")
+	flag.StringVar(&config.db.dsn, "pgsock", defaultDSN(), "PostgreSQL DSN (same as -db-dsn)")
 	flag.Parse()
 
 	// should use real attributes not `nil`
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	tracer := otel.Tracer("incident-api")
-	meter := otel.Meter("incident-api")
-
-	// 1. Database connection.
-	db, err := openDB(config.databaseURL)
+	// Concrete persistence and authorization adapters are composed here once
+	// their infrastructure configuration is available.
+	db, err := setupDB(config)
 	if err != nil {
-		logger.Error("cannot connect to database", "error", err)
+		logger.Error(err.Error())
 		os.Exit(1)
 	}
-	logger.Info("database connection established")
+	defer db.Close()
 
-	// 2. Wire the incident use case: repository -> service -> HTTP handler.
-	incidentRepo := postgres.NewIncidentRepo(db, logger, tracer)
-
-	// TODO(auth team): replace the placeholder authorizer and authenticator with real ones.
-	incidentService, err := applayer.NewIncidentService(incidentRepo, applayer.PlaceholderAuthorizer{}, logger, tracer, meter)
+	handler, err := setupHandler(db, logger, tracer)
 	if err != nil {
-		logger.Error("cannot create incident service", "error", err)
+		logger.Error(err.Error())
 		os.Exit(1)
 	}
-	incidentHandler := transport.NewIncidentHandler(incidentService, transport.PlaceholderAuthenticator{}, logger, tracer)
 
-	// 3. Router with all handlers.
-	handler := transport.NewHandler(logger, tracer, otel.GetTextMapPropagator(), incidentHandler)
-
-	app := &application{
+	app := &app{
 		handler: handler,
-		logger:  logger,
 		config:  config,
 	}
 	server := &http.Server{
@@ -88,24 +82,82 @@ func main() {
 
 }
 
-// openDB opens a GORM connection to Postgres and checks that the database actually answers,
-// so a wrong address or password stops the program at startup instead of at the first request.
-func openDB(databaseURL string) (*gorm.DB, error) {
-	if databaseURL == "" {
-		return nil, fmt.Errorf("no database address: set DATABASE_URL or pass -pgsock")
-	}
-	db, err := gorm.Open(gormpostgres.Open(databaseURL), &gorm.Config{})
+func setupHandler(db *sql.DB, logger *slog.Logger, tracer trace.Tracer) (*transport.Handler, error) {
+	incidentRepository, err := repository.NewIncidentRepository(db, logger, tracer)
 	if err != nil {
 		return nil, err
 	}
-	sqlDB, err := db.DB()
+	incidentService, err := application.NewIncidentService(incidentRepository, logger, tracer, otel.Meter("incident-api"))
+	if err != nil {
+		return nil, err
+	}
+	incidentHandler := transport.NewIncidentHandler(incidentService, logger, tracer)
+
+	assignmentRepository := repository.NewAssignmentRepository(db, logger, tracer)
+	assignmentService := application.NewAssignmentService(assignmentRepository, logger, tracer)
+	assignmentHandler := transport.NewAssignmentHandler(assignmentService, logger, tracer)
+
+	agencyRepository := repository.NewAgencyRepository(db, logger, tracer)
+	agencyService := application.NewAgencyService(agencyRepository, logger, tracer)
+	agencyHandler := transport.NewAgencyHandler(agencyService, logger, tracer)
+
+	operatorRepository := repository.NewOperatorRepository(db, logger, tracer)
+	operatorService := application.NewOperatorService(operatorRepository, logger, tracer)
+	operatorHandler := transport.NewOperatorHandler(operatorService, logger, tracer)
+
+	resourceRepository := repository.NewResourceRepository(db, logger, tracer)
+	resourceService := application.NewResourceService(resourceRepository, logger, tracer)
+	resourceHandler := transport.NewResourceHandler(resourceService, logger, tracer)
+
+	siteRepository := repository.NewSiteRepository(db, logger, tracer)
+	siteService := application.NewSiteService(siteRepository, logger, tracer)
+	siteAdminHandler := transport.NewSiteAdminHandler(siteService, logger, tracer)
+
+	systemRepository := repository.NewSystemRepository(db, logger, tracer)
+	systemService := application.NewSystemService(systemRepository, logger, tracer)
+	sysAdminHandler := transport.NewSysAdminHandler(systemService, logger, tracer)
+
+	handler := transport.NewHandler(
+		agencyHandler,
+		assignmentHandler,
+		incidentHandler,
+		operatorHandler,
+		resourceHandler,
+		siteAdminHandler,
+		sysAdminHandler,
+		logger,
+		tracer,
+		otel.GetTextMapPropagator(),
+	)
+
+	return handler, nil
+}
+
+// defaultDSN reads the database address from the environment.
+// DEATHSTAR_DB_DSN wins; DATABASE_URL is what compose.yaml sets.
+func defaultDSN() string {
+	if dsn := os.Getenv("DEATHSTAR_DB_DSN"); dsn != "" {
+		return dsn
+	}
+	return os.Getenv("DATABASE_URL")
+}
+
+func setupDB(cfg config) (*sql.DB, error) {
+	if cfg.db.dsn == "" {
+		return nil, fmt.Errorf("no database address: set DEATHSTAR_DB_DSN or DATABASE_URL, or pass -db-dsn")
+	}
+	db, err := sql.Open("pgx", cfg.db.dsn)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := sqlDB.PingContext(ctx); err != nil {
+
+	err = db.PingContext(ctx)
+	if err != nil {
+		db.Close()
 		return nil, err
 	}
 	return db, nil
+
 }

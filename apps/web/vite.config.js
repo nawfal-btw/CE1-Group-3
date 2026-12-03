@@ -5,9 +5,9 @@ export default defineConfig({
   plugins: [react()],
   server: {
     // The browser only talks to Vite (port 5173). Vite forwards every request starting with
-    // /v1 to the Go API, so the browser never makes a cross-origin (CORS) request.
+    // /api to the Go API, so the browser never makes a cross-origin (CORS) request.
     proxy: {
-      '/v1': {
+      '/api': {
         target: process.env.API_URL || 'http://localhost:4000',
         changeOrigin: true,
       },

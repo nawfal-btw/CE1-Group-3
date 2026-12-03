@@ -14,6 +14,12 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+type IncidentHandler struct {
+	incidentService *application.IncidentService
+	logger          *slog.Logger
+	tracer          trace.Tracer
+}
+
 // Field records whether a JSON property was present. A JSON null value is
 // represented by Set=true and Value=nil.
 type Field[T any] struct {
@@ -21,19 +27,19 @@ type Field[T any] struct {
 	Set   bool
 }
 
-type incidentRequest struct {
+type createIncidentReq struct {
 	Type        Field[int16]    `json:"type"`
-	Status      Field[int8]     `json:"status"`
 	Priority    Field[int8]     `json:"priority"`
 	Description Field[string]   `json:"description"`
 	Location    locationRequest `json:"location"`
 }
 
-type locationRequest struct {
-	Latitude            Field[float64] `json:"latitude"`
-	Longitude           Field[float64] `json:"longitude"`
-	Address             Field[string]  `json:"address"`
-	LocationDescription Field[string]  `json:"locationDescription"`
+type patchIncidentReq struct {
+	Type        Field[int16]    `json:"type"`
+	Status      Field[int8]     `json:"status"`
+	Priority    Field[int8]     `json:"priority"`
+	Description Field[string]   `json:"description"`
+	Location    locationRequest `json:"location"`
 }
 
 type incidentResponse struct {
@@ -45,6 +51,12 @@ type incidentResponse struct {
 	Description *string          `json:"description"`
 }
 
+type locationRequest struct {
+	Latitude            Field[float64] `json:"latitude"`
+	Longitude           Field[float64] `json:"longitude"`
+	Address             Field[string]  `json:"address"`
+	LocationDescription Field[string]  `json:"locationDescription"`
+}
 type locationResponse struct {
 	Latitude            *float64 `json:"latitude"`
 	Longitude           *float64 `json:"longitude"`
@@ -52,11 +64,12 @@ type locationResponse struct {
 	LocationDescription *string  `json:"locationDescription"`
 }
 
-type IncidentHandler struct {
-	incidentService application.IncidentService
-	authorizer      IncidentAuthorizer
-	logger          *slog.Logger
-	tracer          trace.Tracer
+func NewIncidentHandler(incidentService *application.IncidentService, logger *slog.Logger, tracer trace.Tracer) *IncidentHandler {
+	return &IncidentHandler{
+		incidentService: incidentService,
+		logger:          logger.With("layer", "transport"),
+		tracer:          tracer,
+	}
 }
 
 func (field *Field[T]) UnmarshalJSON(data []byte) error {
@@ -73,28 +86,25 @@ func (field *Field[T]) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func NewIncidentHandler(service application.IncidentService, authenticator IncidentAuthorizer, logger *slog.Logger, tracer trace.Tracer) IncidentHandler {
-	return IncidentHandler{incidentService: service, authorizer: authenticator, logger: logger, tracer: tracer}
-}
-
-func (h IncidentHandler) PostIncident(w http.ResponseWriter, r *http.Request) {
-	ctx, span, logger := h.startRequest(r, "transport.PostIncident")
+func (h IncidentHandler) createIncident(w http.ResponseWriter, r *http.Request) {
+	ctx, span := h.addMetadataToRequest(r, "transport.CreateIncident")
 	var err error
 	defer func() { endSpan(span, err) }()
 	r = r.WithContext(ctx)
-	identity, ok := h.authenticateIncident(w, r)
+	logger := observability.AddPersistentAttributes(ctx, h.logger, "transport")
+	identity, ok := identityFromContext(r)
 	if !ok {
+		err = errors.New("authenticated identity missing from request context")
+		writeError(w, err)
 		return
 	}
-	ctx = observability.WithUserID(ctx, identity.SubjectID.String())
-	r = r.WithContext(ctx)
-	logger = observability.AddPersistentAttributes(ctx, h.logger, "transport")
-	input, ok := decodeIncidentInput(w, r)
-	if !ok {
-		logger.WarnContext(ctx, "incident request body rejected")
+	var request createIncidentReq
+	if err = decodeJSON(r, &request); err != nil {
+		writeBadRequest(w, "invalid JSON body: "+err.Error())
+		logger.WarnContext(ctx, "incident request body rejected", "error", err)
 		return
 	}
-	incident, err := h.incidentService.PostIncident(ctx, identity, input)
+	incident, err := h.incidentService.PostIncident(ctx, identity, toCreateIncidentCommand(request))
 	if err != nil {
 		logger.WarnContext(ctx, "incident post request failed", "error", err)
 		writeError(w, err)
@@ -103,29 +113,31 @@ func (h IncidentHandler) PostIncident(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, toIncidentResponse(incident))
 }
 
-func (h IncidentHandler) PatchIncident(w http.ResponseWriter, r *http.Request) {
-	ctx, span, logger := h.startRequest(r, "transport.PatchIncident")
+func (h IncidentHandler) patchIncident(w http.ResponseWriter, r *http.Request) {
+	ctx, span := h.addMetadataToRequest(r, "transport.PatchIncident")
 	var err error
 	defer func() { endSpan(span, err) }()
 	r = r.WithContext(ctx)
-	identity, ok := h.authenticateIncident(w, r)
+	logger := observability.AddPersistentAttributes(ctx, h.logger, "transport")
+	identity, ok := identityFromContext(r)
 	if !ok {
+		err = errors.New("authenticated identity missing from request context")
+		writeError(w, err)
 		return
 	}
-	ctx = observability.WithUserID(ctx, identity.SubjectID.String())
-	r = r.WithContext(ctx)
-	logger = observability.AddPersistentAttributes(ctx, h.logger, "transport")
-	id, ok := parseIncidentID(w, r)
-	if !ok {
+	id, err := parseIncidentID(r)
+	if err != nil {
+		writeBadRequest(w, "invalid incident id: must be a UUID")
 		logger.WarnContext(ctx, "incident patch request has invalid ID")
 		return
 	}
-	input, ok := decodeIncidentInput(w, r)
-	if !ok {
-		logger.WarnContext(ctx, "incident patch request body rejected", "incident_id", id)
+	var request patchIncidentReq
+	if err = decodeJSON(r, &request); err != nil {
+		writeBadRequest(w, "invalid JSON body: "+err.Error())
+		logger.WarnContext(ctx, "incident patch request body rejected", "incident_id", id, "error", err)
 		return
 	}
-	incident, err := h.incidentService.PatchIncident(ctx, identity, id, input)
+	incident, err := h.incidentService.PatchIncident(ctx, identity, toPatchIncidentCommand(id, request))
 	if err != nil {
 		logger.WarnContext(ctx, "incident patch request failed", "incident_id", id, "error", err)
 		writeError(w, err)
@@ -134,20 +146,21 @@ func (h IncidentHandler) PatchIncident(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toIncidentResponse(incident))
 }
 
-func (h IncidentHandler) GetIncident(w http.ResponseWriter, r *http.Request) {
-	ctx, span, logger := h.startRequest(r, "transport.GetIncident")
+func (h IncidentHandler) getIncident(w http.ResponseWriter, r *http.Request) {
+	ctx, span := h.addMetadataToRequest(r, "transport.GetIncident")
 	var err error
 	defer func() { endSpan(span, err) }()
 	r = r.WithContext(ctx)
-	identity, ok := h.authenticateIncident(w, r)
+	logger := observability.AddPersistentAttributes(ctx, h.logger, "transport")
+	identity, ok := identityFromContext(r)
 	if !ok {
+		err = errors.New("authenticated identity missing from request context")
+		writeError(w, err)
 		return
 	}
-	ctx = observability.WithUserID(ctx, identity.SubjectID.String())
-	r = r.WithContext(ctx)
-	logger = observability.AddPersistentAttributes(ctx, h.logger, "transport")
-	id, ok := parseIncidentID(w, r)
-	if !ok {
+	id, err := parseIncidentID(r)
+	if err != nil {
+		writeBadRequest(w, "invalid incident id: must be a UUID")
 		logger.WarnContext(ctx, "incident get request has invalid ID")
 		return
 	}
@@ -160,29 +173,32 @@ func (h IncidentHandler) GetIncident(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toIncidentResponse(incident))
 }
 
-func (h IncidentHandler) authenticateIncident(w http.ResponseWriter, r *http.Request) (application.Identity, bool) {
-	identity, err := h.authorizer.AuthenticateIncident(r)
-	if err != nil {
-		observability.AddPersistentAttributes(r.Context(), h.logger, "transport").WarnContext(r.Context(), "incident authentication failed", "error", err)
-		http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
-		return application.Identity{}, false
-	}
-	return identity, true
+func (h IncidentHandler) listIncidents(w http.ResponseWriter, r *http.Request) {
 }
 
-type contextKey struct{}
+func (h IncidentHandler) resolveIncident(w http.ResponseWriter, r *http.Request) {
+}
 
-func (h IncidentHandler) startRequest(r *http.Request, spanName string) (context.Context, trace.Span, *slog.Logger) {
-	ctx := r.Context()
-	ctx, span := h.tracer.Start(ctx, spanName)
+func (h IncidentHandler) cancelIncident(w http.ResponseWriter, r *http.Request) {
+}
+
+func (h IncidentHandler) closeIncident(w http.ResponseWriter, r *http.Request) {
+}
+
+func (h IncidentHandler) getIncidentTimeline(w http.ResponseWriter, r *http.Request) {
+}
+
+// addMetadataToRequest starts the span for this endpoint and stores the route pattern and
+// trace ID in the request metadata, so every log line below this point includes them.
+func (h IncidentHandler) addMetadataToRequest(r *http.Request, spanName string) (context.Context, trace.Span) {
+	ctx, span := h.tracer.Start(r.Context(), spanName)
 
 	metadata := observability.GetMetadataFromContext(ctx)
 	metadata.Endpoint = r.Pattern
 	metadata.TraceID = trace.SpanContextFromContext(ctx).TraceID().String()
-
 	ctx = observability.AddMetadataToContext(ctx, metadata)
 
-	return ctx, span, observability.AddPersistentAttributes(ctx, h.logger, "transport")
+	return ctx, span
 }
 
 func endSpan(span trace.Span, err error) {
@@ -193,40 +209,45 @@ func endSpan(span trace.Span, err error) {
 	span.End()
 }
 
-func decodeIncidentInput(w http.ResponseWriter, r *http.Request) (application.IncidentInput, bool) {
+// decodeJSON reads the request body into target and rejects fields the API does not know.
+func decodeJSON(r *http.Request, target any) error {
 	defer r.Body.Close()
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
-	var request incidentRequest
-	if err := decoder.Decode(&request); err != nil {
-		// The client sent a body we cannot read: that is the client's mistake (400), not ours (500).
-		http.Error(w, "invalid JSON body: "+err.Error(), http.StatusBadRequest)
-		return application.IncidentInput{}, false
-	}
-	return toIncidentInput(request), true
+	return decoder.Decode(target)
 }
 
-func parseIncidentID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
-	id, err := uuid.Parse(r.PathValue("id"))
-	if err != nil {
-		http.Error(w, "invalid incident id: must be a UUID", http.StatusBadRequest)
-		return uuid.Nil, false
-	}
-	return id, true
+func parseIncidentID(r *http.Request) (uuid.UUID, error) {
+	// The name must match the wildcard in router.go: /incidents/{incidentId}.
+	return uuid.Parse(r.PathValue("incidentId"))
 }
 
-func toIncidentInput(request incidentRequest) application.IncidentInput {
-	return application.IncidentInput{
+func toCreateIncidentCommand(request createIncidentReq) application.CreateIncidentCommand {
+	return application.CreateIncidentCommand{
+		Type:        toApplicationField(request.Type),
+		Priority:    toApplicationField(request.Priority),
+		Description: toApplicationField(request.Description),
+		Location:    toApplicationLocation(request.Location),
+	}
+}
+
+func toPatchIncidentCommand(id uuid.UUID, request patchIncidentReq) application.PatchIncidentCommand {
+	return application.PatchIncidentCommand{
+		ID:          id,
 		Type:        toApplicationField(request.Type),
 		Status:      toApplicationField(request.Status),
 		Priority:    toApplicationField(request.Priority),
 		Description: toApplicationField(request.Description),
-		Location: application.LocationInput{
-			Latitude:            toApplicationField(request.Location.Latitude),
-			Longitude:           toApplicationField(request.Location.Longitude),
-			Address:             toApplicationField(request.Location.Address),
-			LocationDescription: toApplicationField(request.Location.LocationDescription),
-		},
+		Location:    toApplicationLocation(request.Location),
+	}
+}
+
+func toApplicationLocation(location locationRequest) application.Location {
+	return application.Location{
+		Latitude:            toApplicationField(location.Latitude),
+		Longitude:           toApplicationField(location.Longitude),
+		Address:             toApplicationField(location.Address),
+		LocationDescription: toApplicationField(location.LocationDescription),
 	}
 }
 
@@ -256,18 +277,26 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 
-// writeError maps an application error to an HTTP status code.
+// writeError maps an application error to an HTTP status code and a JSON body {"error": "..."}.
 func writeError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, application.ErrInvalidIncident):
-		http.Error(w, err.Error(), http.StatusBadRequest) // 400: the data broke a domain rule
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()}) // 400: the data broke a domain rule
 	case errors.Is(err, application.ErrIncidentNotFound):
-		http.Error(w, err.Error(), http.StatusNotFound) // 404: no incident with that ID
+		writeJSON(w, http.StatusNotFound, errorResponse{Error: err.Error()}) // 404: no incident with that ID
 	case errors.Is(err, application.ErrUnauthorized):
-		http.Error(w, err.Error(), http.StatusForbidden) // 403: known user, action not allowed
+		writeJSON(w, http.StatusForbidden, errorResponse{Error: err.Error()}) // 403: known user, action not allowed
 	default:
 		// 500: our fault. Do not send internal details (e.g. database errors) to the client;
 		// they are already logged by the layer where they happened.
-		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: http.StatusText(http.StatusInternalServerError)})
 	}
+}
+
+func writeBadRequest(w http.ResponseWriter, message string) {
+	writeJSON(w, http.StatusBadRequest, errorResponse{Error: message})
+}
+
+type errorResponse struct {
+	Error string `json:"error"`
 }

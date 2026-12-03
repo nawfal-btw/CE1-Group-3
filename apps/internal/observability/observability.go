@@ -14,12 +14,16 @@ type RequestMetadata struct {
 	Endpoint  string
 }
 
+// contextKey is private to this package, so only these functions can read or write the metadata.
+// Every layer must go through them instead of calling context.WithValue itself.
 type contextKey struct{}
 
 func AddMetadataToContext(ctx context.Context, metadata RequestMetadata) context.Context {
 	return context.WithValue(ctx, contextKey{}, metadata)
 }
 
+// GetMetadataFromContext returns the request metadata, or an empty value if there is none
+// (for example in a background job), so callers never panic.
 func GetMetadataFromContext(ctx context.Context) RequestMetadata {
 	metadata, _ := ctx.Value(contextKey{}).(RequestMetadata)
 	return metadata
