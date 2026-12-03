@@ -4,6 +4,7 @@ package http
 
 import (
 	"log/slog"
+	"net/http"
 
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
 	"go.opentelemetry.io/otel/trace"
@@ -21,4 +22,13 @@ func NewResourceHandler(resourceService *application.ResourceService, logger *sl
 		logger:          logger.With("layer", "transport"),
 		tracer:          tracer,
 	}
+}
+
+func (h ResourceHandler) listAgencyResources(w http.ResponseWriter, r *http.Request) {
+}
+
+func (h ResourceHandler) listVisibleResources(w http.ResponseWriter, r *http.Request) {
+}
+
+func (h ResourceHandler) getOperationalResource(w http.ResponseWriter, r *http.Request) {
 }

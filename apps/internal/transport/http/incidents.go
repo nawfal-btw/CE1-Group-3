@@ -16,25 +16,31 @@ import (
 
 // Field records whether a JSON property was present. A JSON null value is
 // represented by Set=true and Value=nil.
+type IncidentHandler struct {
+	incidentService *application.IncidentService
+	logger          *slog.Logger
+	tracer          trace.Tracer
+}
+
 type Field[T any] struct {
 	Value *T
 	Set   bool
 }
 
-type incidentRequest struct {
+type createIncidentReq struct {
 	Type        Field[int16]    `json:"type"`
-	Status      Field[int8]     `json:"status"`
+	Priority    Field[int8]     `json:"priority"`
+	Description Field[string]   `json:"description"`
+	Location    locationRequest `json:"location"`
+}
+type patchIncidentReq struct {
+	ID uuid.UUID
+	Type        Field[int16]    `json:"type"`
 	Priority    Field[int8]     `json:"priority"`
 	Description Field[string]   `json:"description"`
 	Location    locationRequest `json:"location"`
 }
 
-type locationRequest struct {
-	Latitude            Field[float64] `json:"latitude"`
-	Longitude           Field[float64] `json:"longitude"`
-	Address             Field[string]  `json:"address"`
-	LocationDescription Field[string]  `json:"locationDescription"`
-}
 
 type incidentResponse struct {
 	ID          uuid.UUID        `json:"id"`
@@ -45,17 +51,17 @@ type incidentResponse struct {
 	Description *string          `json:"description"`
 }
 
+type locationRequest struct {
+	Latitude            Field[float64] `json:"latitude"`
+	Longitude           Field[float64] `json:"longitude"`
+	Address             Field[string]  `json:"address"`
+	LocationDescription Field[string]  `json:"locationDescription"`
+}
 type locationResponse struct {
 	Latitude            *float64 `json:"latitude"`
 	Longitude           *float64 `json:"longitude"`
 	Address             *string  `json:"address"`
 	LocationDescription *string  `json:"locationDescription"`
-}
-
-type IncidentHandler struct {
-	incidentService *application.IncidentService
-	logger          *slog.Logger
-	tracer          trace.Tracer
 }
 
 type contextKey struct{}
@@ -165,6 +171,21 @@ func (h IncidentHandler) getIncident(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toIncidentResponse(incident))
 }
 
+func (h IncidentHandler) listIncidents(w http.ResponseWriter, r *http.Request) {
+}
+
+func (h IncidentHandler) resolveIncident(w http.ResponseWriter, r *http.Request) {
+}
+
+func (h IncidentHandler) cancelIncident(w http.ResponseWriter, r *http.Request) {
+}
+
+func (h IncidentHandler) closeIncident(w http.ResponseWriter, r *http.Request) {
+}
+
+func (h IncidentHandler) getIncidentTimeline(w http.ResponseWriter, r *http.Request) {
+}
+
 func (h IncidentHandler) addMetadataToRequest(r *http.Request, spanName string) (context.Context, trace.Span) {
 	ctx := r.Context()
 	ctx, span := h.tracer.Start(ctx, spanName)
@@ -185,13 +206,13 @@ func endSpan(span trace.Span, err error) {
 	span.End()
 }
 
-func decodeIncidentInput(r *http.Request) (application.IncidentInput, error) {
+func decodeIncidentInput(r *http.Request) (application.CreateIncidentCommand, error) {
 	defer r.Body.Close()
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
-	var request incidentRequest
+	var request createIncidentReq
 	if err := decoder.Decode(&request); err != nil {
-		return application.IncidentInput{}, err
+		return application.CreateIncidentCommand{}, err
 	}
 	return toIncidentInput(request), nil
 }
@@ -204,13 +225,13 @@ func parseIncidentID(r *http.Request) (uuid.UUID, error) {
 	return id, nil
 }
 
-func toIncidentInput(request incidentRequest) application.IncidentInput {
-	return application.IncidentInput{
+func toIncidentInput(request createIncidentReq) application.CreateIncidentCommand {
+	return application.CreateIncidentCommand{
 		Type:        toApplicationField(request.Type),
 		Status:      toApplicationField(request.Status),
 		Priority:    toApplicationField(request.Priority),
 		Description: toApplicationField(request.Description),
-		Location: application.LocationInput{
+		Location: application.Location{
 			Latitude:            toApplicationField(request.Location.Latitude),
 			Longitude:           toApplicationField(request.Location.Longitude),
 			Address:             toApplicationField(request.Location.Address),

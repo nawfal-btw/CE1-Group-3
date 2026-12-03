@@ -30,11 +30,18 @@ type Option[T any] struct {
 	Set   bool
 }
 
-type IncidentInput struct {
+type CreateIncidentCommand struct {
+	Type        Option[int16]
+	Priority    Option[int8]
+	Location    Location
+	Description Option[string]
+}
+type PatchIncidentCommand struct {
+	ID          uuid.UUID
 	Type        Option[int16]
 	Status      Option[int8]
 	Priority    Option[int8]
-	Location    LocationInput
+	Location    Location
 	Description Option[string]
 }
 
@@ -43,11 +50,11 @@ type Incident struct {
 	Type        Option[int16]
 	Status      Option[int8]
 	Priority    Option[int8]
-	Location    LocationInput
+	Location    Location
 	Description Option[string]
 }
 
-type LocationInput struct {
+type Location struct {
 	Latitude            Option[float64]
 	Longitude           Option[float64]
 	Address             Option[string]
@@ -75,7 +82,7 @@ func NewIncidentService(incidentRepository *repository.IncidentRepository, logge
 		metric:             meter}
 }
 
-func (s IncidentService) PostIncident(ctx context.Context, identity Identity, input IncidentInput) (result *Incident, err error) {
+func (s IncidentService) PostIncident(ctx context.Context, identity Identity, input CreateIncidentCommand) (result *Incident, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.PostIncident")
 	defer func(start time.Time) {
 		endSpan(span, err)
@@ -101,7 +108,7 @@ func (s IncidentService) PostIncident(ctx context.Context, identity Identity, in
 	return fromDomainIncident(incident), nil
 }
 
-func (s IncidentService) PatchIncident(ctx context.Context, identity Identity, id uuid.UUID, input IncidentInput) (result *Incident, err error) {
+func (s IncidentService) PatchIncident(ctx context.Context, identity Identity, id uuid.UUID, input CreateIncidentCommand) (result *Incident, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.PatchIncident")
 	defer func(start time.Time) {
 		endSpan(span, err)
@@ -158,6 +165,7 @@ func (s IncidentService) GetIncident(ctx context.Context, identity Identity, id 
 	}
 	domainCtx, domainSpan := s.tracer.Start(ctx, "domain.GetIncident")
 	incident, domainErr := domain.GetIncident(incident)
+	
 	endSpan(domainSpan, domainErr)
 	if domainErr != nil {
 		observability.AddPersistentAttributes(domainCtx, s.logger, "domain").ErrorContext(domainCtx, "stored incident failed validation", "incident_id", id, "error", domainErr)
@@ -196,7 +204,7 @@ func endSpan(span trace.Span, err error) {
 	span.End()
 }
 
-func toIncidentPatch(input IncidentInput) domain.IncidentPatch {
+func toIncidentPatch(input CreateIncidentCommand) domain.IncidentPatch {
 	return domain.IncidentPatch{
 		Type:        toDomainOption(input.Type, func(value int16) domain.IncidentType { return domain.IncidentType(value) }),
 		Status:      toDomainOption(input.Status, func(value int8) domain.IncidentStatus { return domain.IncidentStatus(value) }),
@@ -227,7 +235,7 @@ func fromDomainIncident(incident *domain.Incident) *Incident {
 		Status:      fromDomainOption(incident.Status, func(value domain.IncidentStatus) int8 { return int8(value) }),
 		Priority:    fromDomainOption(incident.Priority, func(value domain.IncidentPriority) int8 { return int8(value) }),
 		Description: fromDomainOption(incident.Description, func(value string) string { return value }),
-		Location: LocationInput{
+		Location: Location{
 			Latitude:            fromDomainOption(incident.Location.Latitude, func(value float64) float64 { return value }),
 			Longitude:           fromDomainOption(incident.Location.Longitude, func(value float64) float64 { return value }),
 			Address:             fromDomainOption(incident.Location.Address, func(value string) string { return value }),

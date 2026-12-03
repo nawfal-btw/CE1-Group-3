@@ -123,12 +123,17 @@ All routes are authenticated.
 
 Handler
 
+### Dependendy Injection Structure
+
+All objects have a dependency injection chain Handler -> Service -> Repository
+Each method on these structs should be named the same h.xyz, s.xyz, r.xyz for respective endpoints
+
 - IncidentHandler
   - IncidentService
     - IncidentRepository
 - ResourceHandler
-  - ResourceService (potentially dependency on AllocationHandler or service: releasing resource)
+  - ResourceService
     - ResourceRepository
-- AllocationHandler
-  - AllocationService
-    - AllocationRepository
+- AssignmentHandler
+  - AssignmentService
+    - AssignmentRepository

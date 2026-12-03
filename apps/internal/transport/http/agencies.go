@@ -4,6 +4,7 @@ package http
 
 import (
 	"log/slog"
+	"net/http"
 
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
 	"go.opentelemetry.io/otel/trace"
@@ -25,4 +26,10 @@ func NewAgencyHandler(
 		logger:        logger.With("layer", "transport"),
 		tracer:        tracer,
 	}
+}
+
+func (h AgencyHandler) listVisibleAgencies(w http.ResponseWriter, r *http.Request) {
+}
+
+func (h AgencyHandler) getOperationalAgency(w http.ResponseWriter, r *http.Request) {
 }

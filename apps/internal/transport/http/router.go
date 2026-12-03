@@ -54,7 +54,7 @@ func (h Handler) Routes() http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/v1/me", h.getCurrentUser)
-	mux.HandleFunc("GET /api/v1/me", h.checkHealth)
+	mux.HandleFunc("GET /api/v1/health", h.checkHealth)
 	operationRoutes(mux, h)
 	siteAdminRoutes(mux, h)
 	sysAdminRoutes(mux, h)
@@ -76,8 +76,6 @@ func operationRoutes(mux *http.ServeMux, h Handler) {
 
 	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentId}/assignments", h.assignmentHandler.listIncidentAssignments)
 	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/assignments", h.assignmentHandler.requestAssignment)
-
-	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentId}/timeline", h.incidentHandler.getIncidentTimeline)
 
 	// Assignments
 	mux.HandleFunc("GET /api/v1/ops/assignments", h.assignmentHandler.listAssignments)
@@ -133,7 +131,16 @@ func siteAdminRoutes(mux *http.ServeMux, h Handler) {
 }
 
 func sysAdminRoutes(mux *http.ServeMux, h Handler) {
+	mux.HandleFunc("GET /api/v1/sys-admin", h.sysAdminHandler.getOverview)
+}
 
+func (h Handler) getCurrentUser(w http.ResponseWriter, r *http.Request) {
+}
+
+func (h Handler) checkHealth(w http.ResponseWriter, r *http.Request) {
+}
+
+func (h SysAdminHandler) getOverview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Handler) middleware(next http.Handler) http.Handler {

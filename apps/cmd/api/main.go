@@ -84,18 +84,44 @@ func setupHandler(db *sql.DB, logger *slog.Logger, tracer trace.Tracer) (*transp
 	incidentService := application.NewIncidentService(incidentRepository, logger, tracer, nil)
 	incidentHandler := transport.NewIncidentHandler(incidentService, logger, tracer)
 
+	assignmentRepository := repository.NewAssignmentRepository(db, logger, tracer)
+	assignmentService := application.NewAssignmentService(assignmentRepository, logger, tracer)
+	assignmentHandler := transport.NewAssignmentHandler(assignmentService, logger, tracer)
+
+	agencyRepository := repository.NewAgencyRepository(db, logger, tracer)
+	agencyService := application.NewAgencyService(agencyRepository, logger, tracer)
+	agencyHandler := transport.NewAgencyHandler(agencyService, logger, tracer)
+
+	operatorRepository := repository.NewOperatorRepository(db, logger, tracer)
+	operatorService := application.NewOperatorService(operatorRepository, logger, tracer)
+	operatorHandler := transport.NewOperatorHandler(operatorService, logger, tracer)
+
 	resourceRepository := repository.NewResourceRepository(db, logger, tracer)
 	resourceService := application.NewResourceService(resourceRepository, logger, tracer)
 	resourceHandler := transport.NewResourceHandler(resourceService, logger, tracer)
 
-	// responseRepository := repository.NewResponseRepository(db, logger, tracer)
-	// responseService := application.NewResponseService(responseRepository, logger, tracer)
-	// responseHandler := transport.NewResponseHandler(responseService, logger, tracer)
+	siteRepository := repository.NewSiteRepository(db, logger, tracer)
+	siteService := application.NewSiteService(siteRepository, logger, tracer)
+	siteAdminHandler := transport.NewSiteAdminHandler(siteService, logger, tracer)
 
-	handler := transport.NewHandler(incidentHandler, resourceHandler, logger, tracer, otel.GetTextMapPropagator())
+	systemRepository := repository.NewSystemRepository(db, logger, tracer)
+	systemService := application.NewSystemService(systemRepository, logger, tracer)
+	sysAdminHandler := transport.NewSysAdminHandler(systemService, logger, tracer)
+
+	handler := transport.NewHandler(
+		agencyHandler,
+		assignmentHandler,
+		incidentHandler,
+		operatorHandler,
+		resourceHandler,
+		siteAdminHandler,
+		sysAdminHandler,
+		logger,
+		tracer,
+		otel.GetTextMapPropagator(),
+	)
 
 	return handler, nil
-
 }
 func setupDB(cfg config) (*sql.DB, error) {
 	db, err := sql.Open("pgx", cfg.db.dsn)

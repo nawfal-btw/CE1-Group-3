@@ -15,6 +15,9 @@ type AssignmentService struct {
 	tracer               trace.Tracer
 }
 
+func (s AssignmentService) authsdfas() {
+
+}
 func NewAssignmentService(
 	assignmentRepository *repository.AssignmentRepository,
 	logger *slog.Logger,
