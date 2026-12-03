@@ -1,0 +1,275 @@
+// Emergency Resource Coordination
+// Keep table definitions and relationships in this one file.
+// DiagramView definitions provide different visual perspectives.
+
+Project emergency_resource_coordination {
+  database_type: 'PostgreSQL'
+  Note: 'Emergency Resource Coordination relational model'
+}
+
+// -----------------------------------------------------
+// INCIDENT
+// -----------------------------------------------------
+
+Table incident {
+  incident_id bigint [pk, not null]
+  incident_type text [not null]
+  incident_status text [not null]
+  incident_priority text [not null]
+  incident_location_ref bigint
+  incident_internal_id text
+  caller_ref bigint [note: 'Person who originally reported the incident']
+  incident_creator bigint
+}
+
+// An incident represents an emergency event that requires attention and potentially
+// the coordination of emergency services and resources.
+
+// -----------------------------------------------------
+// CALL
+// -----------------------------------------------------
+
+Table call {
+  call_id bigint [pk, not null]
+  call_internal_id text [note: 'Original call identifier in the source system']
+  incident_id bigint [note: 'Optional reference to the incident reported during the call']
+  caller_ref bigint [note: 'Person who makes the call']
+  call_taker_ref bigint [note: 'Operator who receives and handles the call']
+  call_type_primary text [not null]
+  call_direction text [not null, note: 'Call direction: incoming, outgoing or internal']
+  call_start_time timestamp [not null]
+  call_answer_time timestamp
+  call_state text [not null]
+  call_back_info text
+  location_ref bigint
+}
+
+// A call represents a communication event between a caller and the emergency services.
+// It may be associated with an incident and handled by a call taker.
+
+// -----------------------------------------------------
+// CALLER
+// -----------------------------------------------------
+
+Table caller {
+  caller_id bigint [pk, not null]
+  caller_canon_id text [unique]
+  caller_name text
+  caller_contact_info text
+  caller_location_ref bigint
+}
+
+// A caller is the person who initiates an emergency call to report an incident,
+// request assistance or provide information to the emergency services.
+
+
+// -----------------------------------------------------
+// CALL TAKER
+// -----------------------------------------------------
+
+Table call_taker {
+  call_taker_id bigint [pk, not null]
+  call_taker_canon_id text [unique]
+  call_taker_name text
+  call_taker_contact_info text
+  agency_ref bigint
+  user_ref bigint [unique]
+}
+
+// A call taker is the emergency services operator responsible for receiving,
+// answering and handling incoming calls, collecting relevant information
+// and creating or updating incident records.
+
+// -----------------------------------------------------
+// ASSIGNMENT
+// -----------------------------------------------------
+
+Table assignment {
+  assignment_id bigint [pk, not null]
+  incident_id bigint [not null]
+  resource_ref bigint
+  dispatch_ref bigint
+  responder_ref bigint
+  location_ref bigint
+  eta timestamp
+}
+
+// An assignment represents the allocation of a resource or responder
+// to an incident, including the relevant location and estimated arrival time.
+
+// -----------------------------------------------------
+// RESOURCE
+// -----------------------------------------------------
+
+Table resource {
+  resource_id bigint [pk, not null]
+  resource_canon_id text [unique]
+  resource_type_canon text
+  resource_name text
+  resource_status text
+  resource_type_internal text
+  resource_attribute text
+  responder_ref bigint
+  agency_ref bigint
+  location_ref bigint
+  vehicle_ref bigint
+}
+
+// A resource represents an asset available to emergency services,
+// such as equipment, vehicles or personnel, that can be assigned to incidents.
+
+// -----------------------------------------------------
+// AGENCY
+// -----------------------------------------------------
+
+Table agency {
+  agency_id bigint [pk, not null]
+  agency_canon_id text [unique]
+  agency_name text [not null]
+  agency_contact_info text
+  agency_type text
+}
+
+// An agency represents an organization responsible for providing emergency services,
+// such as the police, fire department or ambulance service.
+
+// -----------------------------------------------------
+// RESPONDER
+// -----------------------------------------------------
+
+Table responder {
+  responder_id bigint [pk, not null]
+  responder_canon_id text [unique]
+  responder_contact_info text
+  responder_role_canon text
+  agency_ref bigint
+  user_ref bigint [unique]
+}
+
+// A responder is an emergency service professional who is deployed to an incident
+// to provide assistance, such as a police officer, firefighter or paramedic.
+
+// -----------------------------------------------------
+// DISPATCHER
+// -----------------------------------------------------
+
+Table dispatcher {
+  dispatcher_id bigint [pk, not null]
+  dispatcher_canon_id text [unique]
+  agency_ref bigint
+  user_ref bigint
+}
+
+// A dispatcher is the operator responsible for coordinating emergency resources
+// and assigning responders to incidents based on their availability and needs.
+
+// -----------------------------------------------------
+// LOCATION
+// -----------------------------------------------------
+
+Table location {
+  location_id bigint [pk, not null]
+  location_canon_id text [unique]
+  location_gis text
+  cross_street text
+  intersecting_street text
+  location_description text
+  cell_tower_sector_id text
+}
+
+// A location represents a geographical place relevant to an emergency event,
+// such as the incident site, caller location or resource position.
+
+// -----------------------------------------------------
+// USERS
+// -----------------------------------------------------
+
+Table users {
+  user_id bigint [pk, not null]
+  role_id text
+  role_name text
+  created_at timestamp
+  email text [unique]
+  password text [note: 'Store a password hash, never plaintext']
+  name text
+  phone text
+  other text
+}
+
+// A user represents an account that can access the Emergency Resource Coordination
+// application. Users may be associated with operational roles such as responders,
+// call takers or dispatchers.
+
+// -----------------------------------------------------
+// RELATIONSHIPS
+// -----------------------------------------------------
+
+Ref: incident.incident_location_ref > location.location_id
+
+// Ref: incident.caller_ref > caller.caller_id
+// I think this relationship doesnt have any sense if there can be more than one call per incident.
+// maybe it would be usefull to have the first caller? like to have it close.
+
+
+Ref: call.incident_id > incident.incident_id
+Ref: call.caller_ref > caller.caller_id
+Ref: call.call_taker_ref > call_taker.call_taker_id
+Ref: call.location_ref > location.location_id
+
+Ref: assignment.incident_id > incident.incident_id
+Ref: assignment.resource_ref > resource.resource_id
+Ref: assignment.dispatch_ref > dispatcher.dispatcher_id
+Ref: assignment.responder_ref > responder.responder_id
+Ref: assignment.location_ref > location.location_id
+
+Ref: resource.responder_ref > responder.responder_id
+Ref: resource.agency_ref > agency.agency_id
+Ref: resource.location_ref > location.location_id
+
+Ref: responder.agency_ref > agency.agency_id
+Ref: responder.user_ref - users.user_id
+
+Ref: dispatcher.agency_ref > agency.agency_id
+Ref: dispatcher.user_ref > users.user_id
+
+Ref: call_taker.agency_ref > agency.agency_id
+Ref: call_taker.user_ref - users.user_id
+
+Ref: caller.caller_location_ref > location.location_id
+
+// -----------------------------------------------------
+// DIAGRAM VIEWS
+// -----------------------------------------------------
+
+// VIEW 1: Full schema
+DiagramView "Complete Model" {
+  Tables {
+    *
+  }
+}
+
+// VIEW 2: Calls, incidents and people
+DiagramView "Calls & Incidents" {
+  Tables {
+    call
+    incident
+    caller
+    call_taker
+    users
+    agency
+  }
+}
+
+// VIEW 3: Assignments and resources
+DiagramView "Assignments & Resources" {
+  Tables {
+    assignment
+    incident
+    resource
+    responder
+    dispatcher
+    agency
+  }
+}
+
+Ref: "resource"."resource_id" ?-? "resource"."resource_canon_id"
