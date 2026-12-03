@@ -51,12 +51,3 @@ func toAppOpt[T any](field Option[T]) application.Option[T] {
 	return application.Option[T]{Value: field.Value, Set: field.Set}
 }
 
-func addMetadataToRequest(r *http.Request, tracer trace.Tracer, spanName string) (context.Context, trace.Span) {
-	ctx, span := tracer.Start(r.Context(), spanName)
-	metadata := ctx.Value(contextKey{}).(observability.RequestMetadata)
-	metadata.Endpoint = r.Pattern
-	metadata.TraceID = trace.SpanContextFromContext(ctx).TraceID().String()
-	ctx = context.WithValue(ctx, contextKey{}, metadata)
-
-	return ctx, span
-}

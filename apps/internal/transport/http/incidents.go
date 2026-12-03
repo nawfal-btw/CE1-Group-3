@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	application "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
+	observability "github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -19,16 +20,16 @@ type IncidentHandler struct {
 }
 
 type createIncidentReq struct {
-	Type        Option[int16]    `json:"type"`
-	Priority    Option[int8]     `json:"priority"`
-	Description Option[string]   `json:"description"`
+	Type        Option[int16]   `json:"type"`
+	Priority    Option[int8]    `json:"priority"`
+	Description Option[string]  `json:"description"`
 	Location    locationRequest `json:"location"`
 }
 type patchIncidentReq struct {
 	ID          uuid.UUID       `json:"id"`
-	Type        Option[int16]    `json:"type"`
-	Priority    Option[int8]     `json:"priority"`
-	Description Option[string]   `json:"description"`
+	Type        Option[int16]   `json:"type"`
+	Priority    Option[int8]    `json:"priority"`
+	Description Option[string]  `json:"description"`
 	Location    locationRequest `json:"location"`
 }
 
@@ -65,9 +66,9 @@ func NewIncidentHandler(incidentService *application.IncidentService, logger *sl
 }
 
 func (h IncidentHandler) createIncident(w http.ResponseWriter, r *http.Request) {
-	ctx, span := addMetadataToRequest(r, h.tracer, "transport.CreateIncident")
+	ctx, span := observability.AddMetadataToReq(r, h.tracer, "transport.CreateIncident")
 	var err error
-	defer func() { observability.endSpan(span, err) }()
+	defer func() { observability.EndSpan(span, err) }()
 	r = r.WithContext(ctx)
 	identity, ok := identityFromContext(r)
 	if !ok {
@@ -100,9 +101,9 @@ func (h IncidentHandler) createIncident(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h IncidentHandler) patchIncident(w http.ResponseWriter, r *http.Request) {
-	ctx, span := h.addMetadataToRequest(r, "transport.PatchIncident")
+	ctx, span := observability.AddMetadataToReq(r, h.tracer, "transport.PatchIncident")
 	var err error
-	defer func() { endSpan(span, err) }()
+	defer func() { observability.EndSpan(span, err) }()
 	r = r.WithContext(ctx)
 	identity, ok := identityFromContext(r)
 	if !ok {
@@ -113,7 +114,7 @@ func (h IncidentHandler) patchIncident(w http.ResponseWriter, r *http.Request) {
 	patchIncidentReq, err := decodeJSON[patchIncidentReq](r)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		h.logger.WarnContext(ctx, "incident patch request body rejected", "incident_id", id)
+		h.logger.WarnContext(ctx, "incident patch request body rejected")
 		return
 	}
 	patchIncidentCommand := toPatchIncidentCommand(patchIncidentReq)
@@ -135,9 +136,9 @@ func (h IncidentHandler) patchIncident(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h IncidentHandler) getIncident(w http.ResponseWriter, r *http.Request) {
-	ctx, span := h.addMetadataToRequest(r, "transport.GetIncident")
+	ctx, span := observability.AddMetadataToReq(r, "transport.GetIncident")
 	var err error
-	defer func() { endSpan(span, err) }()
+	defer func() { observability.EndSpan(span, err) }()
 	r = r.WithContext(ctx)
 	identity, ok := identityFromContext(r)
 	if !ok {

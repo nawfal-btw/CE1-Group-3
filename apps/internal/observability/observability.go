@@ -4,6 +4,7 @@ package observability
 import (
 	"context"
 	"log/slog"
+	"net/http"
 
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -45,4 +46,14 @@ func EndSpan(span trace.Span, err error) {
 		span.SetStatus(codes.Error, err.Error())
 	}
 	span.End()
+}
+
+func AddMetadataToReq(r *http.Request, tracer trace.Tracer, spanName string) (context.Context, trace.Span) {
+	ctx, span := tracer.Start(r.Context(), spanName)
+	metadata := ctx.Value(contextKey{}).(RequestMetadata)
+	metadata.Endpoint = r.Pattern
+	metadata.TraceID = trace.SpanContextFromContext(ctx).TraceID().String()
+	ctx = context.WithValue(ctx, contextKey{}, metadata)
+
+	return ctx, span
 }
