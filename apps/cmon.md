@@ -1,11 +1,13 @@
-
 # Application Server
+
 An http request traverses from http -> application -> domain -> repository
 
 ## http
+
 all http request goes Router -> Handler
 
 ## Router
+
 upon receiving request:
 
 - Applies:
@@ -15,6 +17,7 @@ upon receiving request:
 - logs details: succ. authentication
 
 ### API routes
+
 All routes are authenticated.
 
 - `ops` routes support day-to-day emergency coordination.
@@ -23,6 +26,7 @@ All routes are authenticated.
 - Operational visibility is scoped to the requester's dispatch centre, associated agencies, and interoperating agencies.
 - Site-administration visibility is scoped to agencies the administrator is responsible for.
 
+```text
 /api/v1
   GET: Return authenticated user's profile and permissions.
     /me
@@ -113,8 +117,10 @@ All routes are authenticated.
 
   /events
     GET: Open authenticated real-time event stream.
+```
 
 ### Lifecycle rules
+
 Handler
 
 - IncidentHandler
