@@ -93,7 +93,10 @@ func setupHandler(db *sql.DB, logger *slog.Logger, tracer trace.Tracer) (*transp
 	}
 	incidentHandler := transport.NewIncidentHandler(incidentService, logger, tracer)
 
-	assignmentRepository := repository.NewAssignmentRepository(db, logger, tracer)
+	assignmentRepository, err := repository.NewAssignmentRepository(db, logger, tracer)
+	if err != nil {
+		return nil, err
+	}
 	assignmentService := application.NewAssignmentService(assignmentRepository, logger, tracer)
 	assignmentHandler := transport.NewAssignmentHandler(assignmentService, logger, tracer)
 

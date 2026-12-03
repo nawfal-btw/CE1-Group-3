@@ -43,6 +43,35 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
-    
+
+  # Applies every migration in db/migrations that the database does not have yet, then exits.
+  # golang-migrate records the applied version in the schema_migrations table, so running it
+  # again only applies new files.
+  migrate:
+    image: migrate/migrate:v4.18.3
+    volumes:
+      - ./db/migrations:/migrations:ro
+    command:
+      - "-path=/migrations"
+      - "-database=postgres://anakin:skywalker@db:5432/death-star?sslmode=disable"
+      - "up"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  # Web UI to browse and edit the database: http://localhost:8081
+  # Log in with System "PostgreSQL", Server "db", Username "anakin", Password "skywalker",
+  # Database "death-star".
+  adminer:
+    image: adminer:5
+    ports:
+      - "8081:8080"
+    environment:
+      ADMINER_DEFAULT_SERVER: db
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   postgres_data:

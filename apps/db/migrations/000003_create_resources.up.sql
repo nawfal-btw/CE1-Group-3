@@ -1,7 +1,7 @@
 -- Resources are the units an agency can send to an incident, e.g. an ambulance or a fire truck.
 --
 -- status only says whether the agency has the resource in service. Whether it is busy on an
--- incident is NOT stored here: it is derived from having an active row in allocations, so the
+-- incident is NOT stored here: it is derived from having an active row in assignments, so the
 -- two can never disagree.
 CREATE TABLE resources (
     id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
