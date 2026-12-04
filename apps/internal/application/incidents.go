@@ -56,8 +56,8 @@ type IncidentService struct {
 }
 type IncidentRepository interface {
 	GetIncident(context.Context, domain.IncidentID) (*domain.Incident, error)
-	PostIncident(context.Context, *domain.Incident) error
-	PatchIncident(context.Context, *domain.Incident) error
+	PostIncident(context.Context, *domain.Incident) (*domain.Incident, error)
+	PatchIncident(context.Context, *domain.Incident) (*domain.Incident, error)
 }
 
 func NewIncidentService(incidentRepository IncidentRepository, logger *slog.Logger, tracer trace.Tracer, meter metric.Meter) *IncidentService {
@@ -78,11 +78,12 @@ func (s IncidentService) CreateIncident(ctx context.Context, identity Identity, 
 		s.logger.WarnContext(ctx, "incident validation failed", "error", err)
 		return nil, err
 	}
-	if err = s.incidentRepository.PostIncident(ctx, incident); err != nil {
+	incidentDom, err := s.incidentRepository.PostIncident(ctx, incident)
+	if err != nil {
 		s.logger.ErrorContext(ctx, "incident storage failed", "incident_id", incident.ID, "error", err)
 		return nil, err
 	}
-	incidentResponse := fromDomainIncident(incident)
+	incidentResponse := fromDomainIncident(incidentDom)
 	return incidentResponse, nil
 }
 
@@ -92,26 +93,25 @@ func (s IncidentService) PatchIncident(ctx context.Context, identity Identity, p
 
 	// dont give dom incident, just row?
 	incidentIdDom := domain.IncidentID(patchIncidentCmd.ID)
-	incident, err := s.incidentRepository.GetIncident(ctx, incidentIdDom)
+	incidentDom, err := s.incidentRepository.GetIncident(ctx, incidentIdDom)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "incident not found", "incident_id", patchIncidentCmd.ID, "error", err)
 		return nil, err
 	}
 	patchIncidentDom := toPatchIncidentDom(patchIncidentCmd)
 	// using generic domain trace wrapper: bit verbose but should standardize domain tracing
-	incident, domainErr := traceDomain(ctx, s.tracer, "domain.PatchIncident",
+	incidentDom, domainErr := traceDomain(ctx, s.tracer, "domain.PatchIncident",
 		func() (*domain.Incident, error) {
-			return domain.PatchIncident(patchIncidentDom, incident)
+			return domain.PatchIncident(patchIncidentDom, incidentDom)
 		})
 	if domainErr != nil {
-		s.logger.ErrorContext(ctx, "incident not valid", "incident_id", patchIncidentCmd.ID, "error", domainErr)
+		s.logger.With("layer", "domain").ErrorContext(ctx, "incident not valid", "incident_id", patchIncidentCmd.ID, "error", domainErr)
 	}
-
-	if err = s.incidentRepository.PatchIncident(ctx, incident); err != nil {
-		s.logger.ErrorContext(ctx, "incident update failed", "incident_id", incident.ID, "error", err)
+	incidentDom, err = s.incidentRepository.PatchIncident(ctx, incidentDom)
+	if err != nil {
 		return nil, err
 	}
-	return fromDomainIncident(incident), nil
+	return fromDomainIncident(incidentDom), nil
 }
 
 func (s IncidentService) GetIncident(ctx context.Context, identity Identity, id uuid.UUID) (result *IncidentResponse, err error) {
