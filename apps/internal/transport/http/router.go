@@ -3,11 +3,11 @@
 package http
 
 import (
-	"context"
 	"log/slog"
 	"net/http"
 
 	"github.com/google/uuid"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
@@ -144,7 +144,21 @@ func (h SysAdminHandler) getOverview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Handler) middleware(next http.Handler) http.Handler {
-	return h.tracingMiddleware(h.authMiddleware(next))
+	// DEV ONLY: inject a fixed Police identity so local Postman works without real auth.
+	return h.tracingMiddleware(h.devAuthMiddleware(h.authMiddleware(next)))
+}
+
+// devAuthMiddleware puts a fake operator identity in the request context.
+// AgencyID = Police seed row (11111111-...). Remove when real auth is wired.
+func (h Handler) devAuthMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		identity := application.Identity{
+			SubjectID: uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
+			AgencyID:  uuid.MustParse("11111111-1111-1111-1111-111111111111"),
+			Roles:     []string{"operator"},
+		}
+		next.ServeHTTP(w, WithIdentity(r, identity))
+	})
 }
 
 func (h Handler) authMiddleware(next http.Handler) http.Handler {
@@ -154,9 +168,9 @@ func (h Handler) authMiddleware(next http.Handler) http.Handler {
 			writeJSON(w, http.StatusUnauthorized, errorResponse{Error: "authentication required"})
 			return
 		}
-		metadata := r.Context().Value(contextKey{}).(observability.RequestMetadata)
+		metadata, _ := observability.GetMetadataFromContext(r.Context())
 		metadata.UserID = identity.SubjectID.String()
-		ctx := context.WithValue(r.Context(), contextKey{}, metadata)
+		ctx := observability.AddMetadataToContext(r.Context(), metadata)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -173,7 +187,7 @@ func (h Handler) tracingMiddleware(next http.Handler) http.Handler {
 			RequestID: requestID,
 			Method:    r.Method,
 		}
-		ctx = context.WithValue(ctx, contextKey{}, metadata)
+		ctx = observability.AddMetadataToContext(ctx, metadata)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

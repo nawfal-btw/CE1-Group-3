@@ -31,8 +31,9 @@ func NewIncidentRepository(db *sql.DB, logger *slog.Logger, tracer trace.Tracer)
 func (r *IncidentRepository) PostIncident(ctx context.Context, incident *domain.Incident) (err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.PostIncident")
 	defer func() { endSpan(span, err) }()
+	logger := observability.AddPersistentAttributes(ctx, r.logger, "repository")
 	row := incidentToRow(incident)
-	if err = r.db.WithContext(ctx).Create(&row).Error; err != nil {
+	if err = r.orm.WithContext(ctx).Create(&row).Error; err != nil {
 		logger.ErrorContext(ctx, "incident insert failed", "incident_id", incident.ID, "error", err)
 	}
 	return err
@@ -41,9 +42,9 @@ func (r *IncidentRepository) PostIncident(ctx context.Context, incident *domain.
 func (r *IncidentRepository) PatchIncident(ctx context.Context, incident *domain.Incident) (found bool, err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.PatchIncident")
 	defer func() { endSpan(span, err) }()
-	logger := observability.LoggerFor(ctx, r.logger, "repository")
+	logger := observability.AddPersistentAttributes(ctx, r.logger, "repository")
 	row := incidentToRow(incident)
-	result := r.db.WithContext(ctx).
+	result := r.orm.WithContext(ctx).
 		Model(&incidentRow{ID: row.ID}).
 		Select("*").
 		Omit("id").
@@ -62,9 +63,9 @@ func (r *IncidentRepository) PatchIncident(ctx context.Context, incident *domain
 func (r *IncidentRepository) GetIncident(ctx context.Context, id domain.IncidentID) (incident *domain.Incident, found bool, err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.GetIncident")
 	defer func() { endSpan(span, err) }()
-	logger := observability.LoggerFor(ctx, r.logger, "repository")
+	logger := observability.AddPersistentAttributes(ctx, r.logger, "repository")
 	var row incidentRow
-	err = r.db.WithContext(ctx).First(&row, "id = ?", uuid.UUID(id)).Error
+	err = r.orm.WithContext(ctx).First(&row, "id = ?", uuid.UUID(id)).Error
 	if err == gorm.ErrRecordNotFound {
 		logger.WarnContext(ctx, "incident not found", "incident_id", id)
 		return nil, false, nil

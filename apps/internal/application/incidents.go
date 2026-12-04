@@ -20,18 +20,9 @@ var ErrInvalidIncident = domain.ErrInvalidIncident
 var ErrUnauthorized = errors.New("unauthorized")
 var ErrIncidentNotFound = errors.New("incident not found")
 
-type Identity struct {
-	SubjectID uuid.UUID
-	Roles     []string
-}
-
-type Option[T any] struct {
-	Value *T
-	Set   bool
-}
-
 type CreateIncidentCommand struct {
 	Type        Option[int16]
+	Status      Option[int8]
 	Priority    Option[int8]
 	Location    Location
 	Description Option[string]
@@ -72,6 +63,9 @@ type IncidentService struct {
 	logger             *slog.Logger
 	tracer             trace.Tracer
 	metric             metric.Meter
+	latency            metric.Float64Histogram
+	authorize          metric.Int64Counter
+	changes            metric.Int64Counter
 }
 
 func NewIncidentService(incidentRepository *repository.IncidentRepository, logger *slog.Logger, tracer trace.Tracer, meter metric.Meter) *IncidentService {
@@ -165,7 +159,7 @@ func (s IncidentService) GetIncident(ctx context.Context, identity Identity, id 
 	}
 	domainCtx, domainSpan := s.tracer.Start(ctx, "domain.GetIncident")
 	incident, domainErr := domain.GetIncident(incident)
-	
+
 	endSpan(domainSpan, domainErr)
 	if domainErr != nil {
 		observability.AddPersistentAttributes(domainCtx, s.logger, "domain").ErrorContext(domainCtx, "stored incident failed validation", "incident_id", id, "error", domainErr)

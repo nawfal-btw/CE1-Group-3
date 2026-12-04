@@ -18,10 +18,6 @@ type (
 // Option separates an omitted property from a property explicitly set to its zero value.
 // A nil Value denotes the property's zero value. Set=false means the property is
 // uninitialized on an Incident or must not be applied by a patch.
-type Option[T any] struct {
-	Value *T
-	Set   bool
-}
 
 type Incident struct {
 	ID          IncidentID

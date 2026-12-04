@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 	application "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
-	"go.opentelemetry.io/otel/codes"
+
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -34,13 +34,12 @@ type createIncidentReq struct {
 	Location    locationRequest `json:"location"`
 }
 type patchIncidentReq struct {
-	ID uuid.UUID
+	ID          uuid.UUID
 	Type        Field[int16]    `json:"type"`
 	Priority    Field[int8]     `json:"priority"`
 	Description Field[string]   `json:"description"`
 	Location    locationRequest `json:"location"`
 }
-
 
 type incidentResponse struct {
 	ID          uuid.UUID        `json:"id"`
@@ -64,8 +63,6 @@ type locationResponse struct {
 	LocationDescription *string  `json:"locationDescription"`
 }
 
-type contextKey struct{}
-
 func NewIncidentHandler(incidentService *application.IncidentService, logger *slog.Logger, tracer trace.Tracer) *IncidentHandler {
 	return &IncidentHandler{
 		incidentService: incidentService,
@@ -73,20 +70,6 @@ func NewIncidentHandler(incidentService *application.IncidentService, logger *sl
 		tracer:          tracer,
 	}
 }
-func (field *Field[T]) UnmarshalJSON(data []byte) error {
-	field.Set = true
-	if string(data) == "null" {
-		field.Value = nil
-		return nil
-	}
-	var value T
-	if err := json.Unmarshal(data, &value); err != nil {
-		return err
-	}
-	field.Value = &value
-	return nil
-}
-
 func (h IncidentHandler) createIncident(w http.ResponseWriter, r *http.Request) {
 	ctx, span := h.addMetadataToRequest(r, "transport.CreateIncident")
 	var err error
@@ -190,20 +173,12 @@ func (h IncidentHandler) addMetadataToRequest(r *http.Request, spanName string) 
 	ctx := r.Context()
 	ctx, span := h.tracer.Start(ctx, spanName)
 
-	metadata := ctx.Value(contextKey{}).(observability.RequestMetadata)
+	metadata, _ := observability.GetMetadataFromContext(ctx)
 	metadata.Endpoint = r.Pattern
 	metadata.TraceID = trace.SpanContextFromContext(ctx).TraceID().String()
-	ctx = context.WithValue(ctx, contextKey{}, metadata)
+	ctx = observability.AddMetadataToContext(ctx, metadata)
 
 	return ctx, span
-}
-
-func endSpan(span trace.Span, err error) {
-	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-	}
-	span.End()
 }
 
 func decodeIncidentInput(r *http.Request) (application.CreateIncidentCommand, error) {
@@ -228,7 +203,6 @@ func parseIncidentID(r *http.Request) (uuid.UUID, error) {
 func toIncidentInput(request createIncidentReq) application.CreateIncidentCommand {
 	return application.CreateIncidentCommand{
 		Type:        toApplicationField(request.Type),
-		Status:      toApplicationField(request.Status),
 		Priority:    toApplicationField(request.Priority),
 		Description: toApplicationField(request.Description),
 		Location: application.Location{
@@ -258,32 +232,4 @@ func toIncidentResponse(incident *application.Incident) incidentResponse {
 			LocationDescription: incident.Location.LocationDescription.Value,
 		},
 	}
-}
-
-func writeJSON(w http.ResponseWriter, status int, value any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
-}
-
-func writeError(w http.ResponseWriter, err error) {
-	status := http.StatusInternalServerError
-	if errors.Is(err, application.ErrInvalidIncident) {
-		status = http.StatusBadRequest
-	}
-	if errors.Is(err, application.ErrUnauthorized) {
-		status = http.StatusForbidden
-	}
-	if errors.Is(err, application.ErrIncidentNotFound) {
-		status = http.StatusNotFound
-	}
-	writeJSON(w, status, errorResponse{Error: err.Error()})
-}
-
-func writeBadRequest(w http.ResponseWriter, err error) {
-	writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
-}
-
-type errorResponse struct {
-	Error string `json:"error"`
 }

@@ -1,0 +1,3 @@
+DROP TABLE IF EXISTS vehicle_crew;
+DROP TABLE IF EXISTS responders;
+DROP TABLE IF EXISTS vehicles;
