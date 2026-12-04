@@ -4,26 +4,22 @@ import (
 	"context"
 	"log/slog"
 
-	"database/sql"
-
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
 )
 
 type IncidentRepository struct {
-	db     *sql.DB
 	orm    *gorm.DB
 	logger *slog.Logger
 	tracer trace.Tracer
 }
 
-func NewIncidentRepository(db *sql.DB, logger *slog.Logger, tracer trace.Tracer) *IncidentRepository {
+func NewIncidentRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Tracer) *IncidentRepository {
 	return &IncidentRepository{
-		db:     db,
+		orm:    orm,
 		logger: logger.With("layer", "repository"),
 		tracer: tracer}
 }
@@ -32,8 +28,8 @@ func (r *IncidentRepository) PostIncident(ctx context.Context, incident *domain.
 	ctx, span := r.tracer.Start(ctx, "repository.PostIncident")
 	defer func() { endSpan(span, err) }()
 	row := incidentToRow(incident)
-	if err = r.db.WithContext(ctx).Create(&row).Error; err != nil {
-		logger.ErrorContext(ctx, "incident insert failed", "incident_id", incident.ID, "error", err)
+	if err = r.orm.WithContext(ctx).Create(&row).Error; err != nil {
+		r.logger.ErrorContext(ctx, "incident insert failed", "incident_id", incident.ID, "error", err)
 	}
 	return err
 }
@@ -43,7 +39,7 @@ func (r *IncidentRepository) PatchIncident(ctx context.Context, incident *domain
 	defer func() { endSpan(span, err) }()
 	logger := observability.LoggerFor(ctx, r.logger, "repository")
 	row := incidentToRow(incident)
-	result := r.db.WithContext(ctx).
+	result := r.orm.WithContext(ctx).
 		Model(&incidentRow{ID: row.ID}).
 		Select("*").
 		Omit("id").
@@ -64,7 +60,7 @@ func (r *IncidentRepository) GetIncident(ctx context.Context, id domain.Incident
 	defer func() { endSpan(span, err) }()
 	logger := observability.LoggerFor(ctx, r.logger, "repository")
 	var row incidentRow
-	err = r.db.WithContext(ctx).First(&row, "id = ?", uuid.UUID(id)).Error
+	err = r.orm.WithContext(ctx).First(&row, "id = ?", uuid.UUID(id)).Error
 	if err == gorm.ErrRecordNotFound {
 		logger.WarnContext(ctx, "incident not found", "incident_id", id)
 		return nil, false, nil

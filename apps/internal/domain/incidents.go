@@ -77,7 +77,7 @@ func ValidateIncident(incident *Incident) error {
 	return nil
 }
 
-func PostIncident(patch PatchIncidentDom) (*Incident, error) {
+func CreateIncident(patch PatchIncidentDom) (*Incident, error) {
 	incident := &Incident{
 		ID:          IncidentID(uuid.New()),
 		Type:        patch.Type,

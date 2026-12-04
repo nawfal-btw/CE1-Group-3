@@ -3,14 +3,22 @@
 package postgres
 
 import (
-	"database/sql"
-	"go.opentelemetry.io/otel/trace"
 	"log/slog"
+
+	"go.opentelemetry.io/otel/trace"
+	"gorm.io/gorm"
 )
 
 type ResourceRepository struct {
+	orm    *gorm.DB
+	logger *slog.Logger
+	tracer trace.Tracer
 }
 
-func NewResourceRepository(db *sql.DB, logger *slog.Logger, tracer trace.Tracer) *ResourceRepository {
-	return nil
+func NewResourceRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Tracer) *ResourceRepository {
+	return &ResourceRepository{
+		orm:    orm,
+		logger: logger.With("layer", "repository"),
+		tracer: tracer,
+	}
 }

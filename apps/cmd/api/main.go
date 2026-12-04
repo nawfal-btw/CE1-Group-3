@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -15,10 +14,11 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
 	application "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
 	repository "github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
 	transport "github.com/nawfal-btw/CE1-Group-3/apps/internal/transport/http"
+	gormpostgres "gorm.io/driver/postgres"
+	"gorm.io/gorm"
 )
 
 type config struct {
@@ -52,7 +52,12 @@ func main() {
 		logger.Error(err.Error())
 		os.Exit(1)
 	}
-	defer db.Close()
+	sqlDB, err := db.DB()
+	if err != nil {
+		logger.Error(err.Error())
+		os.Exit(1)
+	}
+	defer sqlDB.Close()
 
 	handler, err := setupHandler(db, logger, tracer)
 	if err != nil {
@@ -79,7 +84,7 @@ func main() {
 
 }
 
-func setupHandler(db *sql.DB, logger *slog.Logger, tracer trace.Tracer) (*transport.Handler, error) {
+func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer) (*transport.Handler, error) {
 	incidentRepository := repository.NewIncidentRepository(db, logger, tracer)
 	incidentService := application.NewIncidentService(incidentRepository, logger, tracer, nil)
 	incidentHandler := transport.NewIncidentHandler(incidentService, logger, tracer)
@@ -123,19 +128,24 @@ func setupHandler(db *sql.DB, logger *slog.Logger, tracer trace.Tracer) (*transp
 
 	return handler, nil
 }
-func setupDB(cfg config) (*sql.DB, error) {
-	db, err := sql.Open("pgx", cfg.db.dsn)
+func setupDB(cfg config) (*gorm.DB, error) {
+	db, err := gorm.Open(gormpostgres.Open(cfg.db.dsn), &gorm.Config{})
 	if err != nil {
 		return nil, err
 	}
+
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil, err
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	err = db.PingContext(ctx)
-	if err != nil {
-		db.Close()
+	if err := sqlDB.PingContext(ctx); err != nil {
+		sqlDB.Close()
 		return nil, err
 	}
-	return db, nil
 
+	return db, nil
 }

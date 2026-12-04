@@ -83,16 +83,10 @@ func (h IncidentHandler) createIncident(w http.ResponseWriter, r *http.Request) 
 	}
 	createIncidentCommand := toCreateIncidentCommand(createIncidentReq)
 
-	incident, err := h.incidentService.PostIncident(ctx, identity, createIncidentCommand)
+	incident, err := h.incidentService.CreateIncident(ctx, identity, createIncidentCommand)
 	if err != nil {
+		// More granular errors
 		status := http.StatusInternalServerError
-		if errors.Is(err, application.ErrInvalidEntry) {
-			status = http.StatusBadRequest
-		} else if errors.Is(err, application.ErrUnauthorized) {
-			status = http.StatusForbidden
-		} else if errors.Is(err, application.ErrNotFound) {
-			status = http.StatusNotFound
-		}
 		writeJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
@@ -126,14 +120,8 @@ func (h IncidentHandler) patchIncident(w http.ResponseWriter, r *http.Request) {
 	incident, err := h.incidentService.PatchIncident(ctx, identity, patchIncidentCommand)
 	if err != nil {
 		h.logger.WarnContext(ctx, "incident patch request failed", "incident_id", incidentID, "error", err)
+		// More granular errors
 		status := http.StatusInternalServerError
-		if errors.Is(err, application.ErrInvalidEntry) {
-			status = http.StatusBadRequest
-		} else if errors.Is(err, application.ErrUnauthorized) {
-			status = http.StatusForbidden
-		} else if errors.Is(err, application.ErrNotFound) {
-			status = http.StatusNotFound
-		}
 		writeJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
@@ -160,14 +148,8 @@ func (h IncidentHandler) getIncident(w http.ResponseWriter, r *http.Request) {
 	incident, err := h.incidentService.GetIncident(ctx, identity, id)
 	if err != nil {
 		h.logger.WarnContext(ctx, "incident get request failed", "incident_id", id, "error", err)
+		// more granular errors
 		status := http.StatusInternalServerError
-		if errors.Is(err, application.ErrInvalidEntry) {
-			status = http.StatusBadRequest
-		} else if errors.Is(err, application.ErrUnauthorized) {
-			status = http.StatusForbidden
-		} else if errors.Is(err, application.ErrNotFound) {
-			status = http.StatusNotFound
-		}
 		writeJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
@@ -219,7 +201,7 @@ func toPatchIncidentCommand(id uuid.UUID, request patchIncidentReq) application.
 	}
 }
 
-func toIncidentResponse(incident *application.Incident) incidentResponse {
+func toIncidentResponse(incident *application.IncidentResponse) incidentResponse {
 	return incidentResponse{
 		ID:          incident.ID,
 		Type:        incident.Type.Value,

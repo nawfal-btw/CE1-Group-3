@@ -3,25 +3,25 @@
 package postgres
 
 import (
-	"database/sql"
 	"log/slog"
 
 	"go.opentelemetry.io/otel/trace"
+	"gorm.io/gorm"
 )
 
 type AgencyRepository struct {
-	db     *sql.DB
+	orm    *gorm.DB
 	logger *slog.Logger
 	tracer trace.Tracer
 }
 
 func NewAgencyRepository(
-	db *sql.DB,
+	orm *gorm.DB,
 	logger *slog.Logger,
 	tracer trace.Tracer,
 ) *AgencyRepository {
 	return &AgencyRepository{
-		db:     db,
+		orm:    orm,
 		logger: logger.With("layer", "repository"),
 		tracer: tracer,
 	}

@@ -8,3 +8,4 @@ type Option[T any] struct {
 }
 
 var ErrInvalidEntry = errors.New("invalid entry")
+var ErrNotFound = errors.New("entry not found")
