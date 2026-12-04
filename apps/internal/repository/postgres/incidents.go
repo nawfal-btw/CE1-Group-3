@@ -4,8 +4,6 @@ import (
 	"context"
 	"log/slog"
 
-	"database/sql"
-
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
@@ -15,15 +13,14 @@ import (
 )
 
 type IncidentRepository struct {
-	db     *sql.DB
 	orm    *gorm.DB
 	logger *slog.Logger
 	tracer trace.Tracer
 }
 
-func NewIncidentRepository(db *sql.DB, logger *slog.Logger, tracer trace.Tracer) *IncidentRepository {
+func NewIncidentRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Tracer) *IncidentRepository {
 	return &IncidentRepository{
-		db:     db,
+		orm:    orm,
 		logger: logger.With("layer", "repository"),
 		tracer: tracer}
 }

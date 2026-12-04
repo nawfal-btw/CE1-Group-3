@@ -3,20 +3,20 @@
 package postgres
 
 import (
-	"database/sql"
 	"log/slog"
 
 	"go.opentelemetry.io/otel/trace"
+	"gorm.io/gorm"
 )
 
 type SiteRepository struct {
-	db     *sql.DB
+	db     *gorm.DB
 	logger *slog.Logger
 	tracer trace.Tracer
 }
 
 func NewSiteRepository(
-	db *sql.DB,
+	db *gorm.DB,
 	logger *slog.Logger,
 	tracer trace.Tracer,
 ) *SiteRepository {

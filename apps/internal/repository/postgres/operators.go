@@ -1,25 +1,25 @@
 package postgres
 
 import (
-	"database/sql"
 	"log/slog"
 
 	"go.opentelemetry.io/otel/trace"
+	"gorm.io/gorm"
 )
 
 type OperatorRepository struct {
-	db     *sql.DB
+	orm    *gorm.DB
 	logger *slog.Logger
 	tracer trace.Tracer
 }
 
 func NewOperatorRepository(
-	db *sql.DB,
+	orm *gorm.DB,
 	logger *slog.Logger,
 	tracer trace.Tracer,
 ) *OperatorRepository {
 	return &OperatorRepository{
-		db:     db,
+		orm:    orm,
 		logger: logger.With("layer", "repository"),
 		tracer: tracer,
 	}

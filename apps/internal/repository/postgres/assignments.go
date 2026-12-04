@@ -1,27 +1,27 @@
 package postgres
 
 import (
-	"database/sql"
 	"log/slog"
 
 	"go.opentelemetry.io/otel/trace"
+	"gorm.io/gorm"
 )
 
 // AssignmentRepository persists and retrieves incident-resource assignments.
 type AssignmentRepository struct {
-	db     *sql.DB
+	orm    *gorm.DB
 	logger *slog.Logger
 	tracer trace.Tracer
 }
 
 // NewAssignmentRepository constructs an assignment repository.
 func NewAssignmentRepository(
-	db *sql.DB,
+	orm *gorm.DB,
 	logger *slog.Logger,
 	tracer trace.Tracer,
 ) *AssignmentRepository {
 	return &AssignmentRepository{
-		db:     db,
+		orm:    orm,
 		logger: logger.With("layer", "repository"),
 		tracer: tracer,
 	}

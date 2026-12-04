@@ -10,6 +10,7 @@ import (
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
 	"go.opentelemetry.io/otel/trace"
+	"gorm.io/gorm"
 )
 
 type ResourceRepository struct {
@@ -53,12 +54,16 @@ type crewRow struct {
 }
 
 func NewResourceRepository(
-	db *sql.DB,
+	orm *gorm.DB,
 	logger *slog.Logger,
 	tracer trace.Tracer,
 ) *ResourceRepository {
+	sqlDB, err := orm.DB()
+	if err != nil {
+		panic(err)
+	}
 	return &ResourceRepository{
-		db:     db,
+		db:     sqlDB,
 		logger: logger.With("layer", "repository"),
 		tracer: tracer,
 	}
@@ -103,7 +108,6 @@ func (r *ResourceRepository) ListVisibleByAgency(
 			Rank: responder.Rank,
 		}
 
-		// Vehicle side: always part of general crew
 		vehicle.HandlersAssigned = append(vehicle.HandlersAssigned, ref)
 		responder.AssignedVehicles = append(responder.AssignedVehicles, domain.VehicleRef{
 			ID:   vehicle.ID,

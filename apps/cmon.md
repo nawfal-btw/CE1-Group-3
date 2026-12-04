@@ -1,25 +1,61 @@
 # Application Server
 
-An http request traverses from http -> application -> domain -> repository
+## API
+An http request traverses from
+```
+http -> application -
+  -> domain
+  -> repository
+```
+It traverses backwards from repository -> domain -> application -> http. Note that this is linear whereas forward traversal is not
 
-## http
+Implementation-wise in runs as:
+Server -> Router/Mux -> Handler -> []Handler -> []Service -> []Repository
+[]: denotes the specific types: incident, assignment, resource, etc.
+Domain is invoked within Service, not as a struct method on a dependency, but as free functions. Hence Domain functions should be isolated from all other layers, invoking only the file that specifies eligible values and transitions.
 
-all http request goes Router -> Handler
+### Router/Mux
+upon receiving a request, the mux is wrapped in middleware pre-routing: observability and authentication, and then routes the request the the handler function associated with the endpoint.
 
-## Router
+### Request Propagation through Dependency Injection
+these structs have a dependency injection chain: Handler -> Service -> Repository
+Each method on these structs should be named in a similar manner h.xyz, s.xyz, r.xyz for corresponding struct associated with the different layers for an endpoint. Thus the dependency looks as below
 
-upon receiving request:
+- `Handler` represents all routes and holds all dependencies (transport)
+- `[]Handler` represents the handler for a group of endpoints (transport) 
+- `[]Service` represents that groups related services (application)
+- `[]Repository` represents those services database interactions (repository/postgres)
 
-- Applies:
-  - observability middleware
-  - authentication middleware
-- Routes to specified handler function through mux
-- logs details: succ. authentication
+### Data Transfer Objects
+Each layer has its own representation of the object (incident, assignment, etc.) for multiple reasons: some information is only available later, some is irrelevant to propagate downstream, so on so forth.
+
+Conversion to downstream representation is generally the responsibility of the upstream caller:
+Transport -> Application
+Application -> Domain 
+
+Repository is the exception taking the canonical domain representation and doing the conversion to a DB row itself. It is likewise responsible for returning domain objects for services that require fetching an object (GET, conditionally PATCH)
+
+Hence, transport should import application, application should import domain and repository, and repository should import domain. Repository should be self-contained: taking domain DTO as input and returning domain DTO as output. Hence interaction with Repository can (and should) be done through interfaces at the application layer with domain I/O. Repository functions should then implement the application interface 
+
+Use naming convention:
+- Transport -> {verb}{Object}Req : e.g. createIncidentReq
+- Application -> {Verb}{Object}Cmd : e.g. CreateIncidentCmd
+- Domain -> {Verb}{Object}Dom : e.g. CreateIncidentDom
+Note the casing: uppercase exports the struct/function, lowercase does not. For representations/functions that dont cross packages use lowercase.
+
+Despite sounding like functions these are structs. Endpoints vary in the information they take from the client. A GET request could contain only an ID embedded in the URI, whereas a POST would likely contain the whole object in JSON representation. Unmarshalling into a Go object would therefore also require different DTOs
+
+Only a single return struct should be defined at each layer. Regardless of *POST/PATCH/GET endpoint*, the DTOs during back-traversal should be identical. Variation would be in the amount/representation: hashmap (map{DTO}), array/slice ([]DTO), etc.
+- Transport -> {Object}{Response}
+- Application -> {Object}{Result}
+- Application -> {Object}
+- Repository -> domain.{Object}
+
+When constructing helper functions, consider if the utility they provide is generic like unmarshalling, conversion, and the like. Check if they're already present in helpers.go or add them if not.
+
+When an endpoint is dependent on the user in regards to IAM carry the identity to the application layer. within the Service, ensure that the returned data is scoped according to the user, or denied flat out. This is most prominent during GET/PATCH, but POST request may require the identity nested within the object as well.
 
 ### API routes
-
-All routes are authenticated.
-
 - `ops` routes support day-to-day emergency coordination.
 - `site-admin` routes maintain the administrator's own agency profile.
 - `sys-admin` routes manage system-wide configuration and governance.
@@ -118,22 +154,3 @@ All routes are authenticated.
   /events
     GET: Open authenticated real-time event stream.
 ```
-
-### Lifecycle rules
-
-Handler
-
-### Dependendy Injection Structure
-
-All objects have a dependency injection chain Handler -> Service -> Repository
-Each method on these structs should be named the same h.xyz, s.xyz, r.xyz for respective endpoints
-
-- IncidentHandler
-  - IncidentService
-    - IncidentRepository
-- ResourceHandler
-  - ResourceService
-    - ResourceRepository
-- AssignmentHandler
-  - AssignmentService
-    - AssignmentRepository

@@ -43,7 +43,7 @@ func (s *ResourceService) ListVisibleResources(
 	identity Identity,
 ) (result domain.ListVisibleResourcesResult, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.ListVisibleResources")
-	defer func() { endSpan(span, err) }()
+	defer func() { observability.EndSpan(span, err) }()
 	logger := observability.AddPersistentAttributes(ctx, s.logger, "application")
 	// επιτρέπεται μόνο αν ξέρουμε το agency του που ρωτάει
 	if identity.AgencyID == uuid.Nil {

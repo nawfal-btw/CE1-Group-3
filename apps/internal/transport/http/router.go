@@ -165,7 +165,7 @@ func (h Handler) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		identity, ok := identityFromContext(r)
 		if !ok {
-			writeJSON(w, http.StatusUnauthorized, errorResponse{Error: "authentication required"})
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 			return
 		}
 		metadata, _ := observability.GetMetadataFromContext(r.Context())

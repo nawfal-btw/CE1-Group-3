@@ -6,8 +6,6 @@ import (
 	"github.com/google/uuid"
 )
 
-var ErrInvalidIncident = errors.New("invalid incident")
-
 type (
 	IncidentID       uuid.UUID
 	IncidentType     int16
@@ -28,9 +26,15 @@ type Incident struct {
 	Description Option[string]
 }
 
-type IncidentPatch struct {
+type PatchIncidentDom struct {
+	ID          uuid.UUID
 	Type        Option[IncidentType]
-	Status      Option[IncidentStatus]
+	Priority    Option[IncidentPriority]
+	Location    Location
+	Description Option[string]
+}
+type CreateIncidentDom struct {
+	Type        Option[IncidentType]
 	Priority    Option[IncidentPriority]
 	Location    Location
 	Description Option[string]
@@ -73,22 +77,22 @@ func ValidateIncident(incident *Incident) error {
 	return nil
 }
 
-func PostIncident(patch IncidentPatch) (*Incident, error) {
+func CreateIncident(patch PatchIncidentDom) (*Incident, error) {
 	incident := &Incident{
 		ID:          IncidentID(uuid.New()),
 		Type:        patch.Type,
-		Status:      patch.Status,
 		Priority:    patch.Priority,
 		Location:    patch.Location,
 		Description: patch.Description,
 	}
+	// function to progress status
 	if err := ValidateIncident(incident); err != nil {
 		return nil, err
 	}
 	return incident, nil
 }
 
-func PatchIncident(patch IncidentPatch, incident *Incident) (*Incident, error) {
+func PatchIncident(patch PatchIncidentDom, incident *Incident) (*Incident, error) {
 	if err := ValidateIncident(incident); err != nil {
 		return nil, err
 	}
@@ -97,9 +101,6 @@ func PatchIncident(patch IncidentPatch, incident *Incident) (*Incident, error) {
 	patched := *incident
 	if patch.Type.Set {
 		patched.Type = patch.Type
-	}
-	if patch.Status.Set {
-		patched.Status = patch.Status
 	}
 	if patch.Priority.Set {
 		patched.Priority = patch.Priority

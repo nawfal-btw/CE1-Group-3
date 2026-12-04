@@ -3,7 +3,6 @@
 package http
 
 import (
-	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -81,22 +80,10 @@ type responderResponse struct {
 func (h ResourceHandler) listAgencyResources(w http.ResponseWriter, r *http.Request) {
 }
 
-func (h ResourceHandler) addMetadataToRequest(r *http.Request, spanName string) (context.Context, trace.Span) {
-	ctx := r.Context()
-	ctx, span := h.tracer.Start(ctx, spanName)
-
-	metadata, _ := observability.GetMetadataFromContext(ctx)
-	metadata.Endpoint = r.Pattern
-	metadata.TraceID = trace.SpanContextFromContext(ctx).TraceID().String()
-	ctx = observability.AddMetadataToContext(ctx, metadata)
-
-	return ctx, span
-}
-
 func (h ResourceHandler) listVisibleResources(w http.ResponseWriter, r *http.Request) {
-	ctx, span := h.addMetadataToRequest(r, "transport.ListVisibleResources")
+	ctx, span := observability.AddMetadataToReq(r, h.tracer, "transport.ListVisibleResources")
 	var err error
-	defer func() { endSpan(span, err) }()
+	defer func() { observability.EndSpan(span, err) }()
 	r = r.WithContext(ctx)
 
 	identity, ok := identityFromContext(r)
