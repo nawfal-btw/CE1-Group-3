@@ -56,8 +56,8 @@ type IncidentService struct {
 }
 type IncidentRepository interface {
 	GetIncident(context.Context, domain.IncidentID) (*domain.Incident, error)
-	PostIncident(context.Context, *domain.Incident) (*domain.Incident, error)
-	PatchIncident(context.Context, *domain.Incident) (*domain.Incident, error)
+	CreateIncident(context.Context, *domain.CreateIncidentDom) (*domain.Incident, error)
+	PatchIncident(context.Context, *domain.PatchIncidentDom) (*domain.Incident, error)
 }
 
 func NewIncidentService(incidentRepository IncidentRepository, logger *slog.Logger, tracer trace.Tracer, meter metric.Meter) *IncidentService {
@@ -68,47 +68,30 @@ func NewIncidentService(incidentRepository IncidentRepository, logger *slog.Logg
 		metric:             meter}
 }
 
-func (s IncidentService) CreateIncident(ctx context.Context, identity Identity, createIncidentCmd CreateIncidentCommand) (result *IncidentResponse, err error) {
+func (s IncidentService) CreateIncident(ctx context.Context, identity Identity, createIncidentCmd CreateIncidentCommand) (_ *IncidentResponse, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.CreateIncident")
 	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
 
 	createIncidentDom := toCreateIncidentDom(createIncidentCmd)
-	incident, err := domain.CreateIncident(createIncidentDom)
+
+	incidentDom, err := s.incidentRepository.CreateIncident(ctx, &createIncidentDom)
 	if err != nil {
-		s.logger.WarnContext(ctx, "incident validation failed", "error", err)
-		return nil, err
-	}
-	incidentDom, err := s.incidentRepository.PostIncident(ctx, incident)
-	if err != nil {
-		s.logger.ErrorContext(ctx, "incident storage failed", "incident_id", incident.ID, "error", err)
+		s.logger.ErrorContext(ctx, "incident storage failed", "incident_id", incidentDom.ID, "error", err)
 		return nil, err
 	}
 	incidentResponse := fromDomainIncident(incidentDom)
 	return incidentResponse, nil
+
 }
 
-func (s IncidentService) PatchIncident(ctx context.Context, identity Identity, patchIncidentCmd PatchIncidentCommand) (result *IncidentResponse, err error) {
+func (s IncidentService) PatchIncident(ctx context.Context, identity Identity, patchIncidentCmd PatchIncidentCommand) (_ *IncidentResponse, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.PatchIncident")
 	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
 
-	// dont give dom incident, just row?
-	incidentIdDom := domain.IncidentID(patchIncidentCmd.ID)
-	incidentDom, err := s.incidentRepository.GetIncident(ctx, incidentIdDom)
+	patchIncidentDom := toPatchIncidentDom(patchIncidentCmd)
+	incidentDom, err := s.incidentRepository.PatchIncident(ctx, &patchIncidentDom)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "incident not found", "incident_id", patchIncidentCmd.ID, "error", err)
-		return nil, err
-	}
-	patchIncidentDom := toPatchIncidentDom(patchIncidentCmd)
-	// using generic domain trace wrapper: bit verbose but should standardize domain tracing
-	incidentDom, domainErr := traceDomain(ctx, s.tracer, "domain.PatchIncident",
-		func() (*domain.Incident, error) {
-			return domain.PatchIncident(patchIncidentDom, incidentDom)
-		})
-	if domainErr != nil {
-		s.logger.With("layer", "domain").ErrorContext(ctx, "incident not valid", "incident_id", patchIncidentCmd.ID, "error", domainErr)
-	}
-	incidentDom, err = s.incidentRepository.PatchIncident(ctx, incidentDom)
-	if err != nil {
 		return nil, err
 	}
 	return fromDomainIncident(incidentDom), nil
@@ -158,8 +141,8 @@ func toPatchIncidentDom(input PatchIncidentCommand) domain.PatchIncidentDom {
 		},
 	}
 }
-func toCreateIncidentDom(input CreateIncidentCommand) domain.PatchIncidentDom {
-	return domain.PatchIncidentDom{
+func toCreateIncidentDom(input CreateIncidentCommand) domain.CreateIncidentDom {
+	return domain.CreateIncidentDom{
 		Type:        toDomainOption(input.Type, func(value int16) domain.IncidentType { return domain.IncidentType(value) }),
 		Priority:    toDomainOption(input.Priority, func(value int8) domain.IncidentPriority { return domain.IncidentPriority(value) }),
 		Description: toDomainOption(input.Description, func(value string) string { return value }),

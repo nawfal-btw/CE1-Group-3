@@ -13,10 +13,6 @@ type (
 	IncidentStatus   int8
 )
 
-// Option separates an omitted property from a property explicitly set to its zero value.
-// A nil Value denotes the property's zero value. Set=false means the property is
-// uninitialized on an Incident or must not be applied by a patch.
-
 type Incident struct {
 	ID          IncidentID
 	Type        Option[IncidentType]
@@ -50,34 +46,35 @@ type Location struct {
 // ValidateIncident is the single place for incident field validation. Value-specific
 // rules can be added to the validate functions as the accepted values are defined.
 func ValidateIncident(incident *Incident) error {
+	var err error = nil
 	if incident == nil {
-		return ErrInvalidIncident
+		err = errors.Join(err, ErrInvalidEntry)
 	}
 	if uuid.UUID(incident.ID) == uuid.Nil {
-		return errors.Join(ErrInvalidIncident, errors.New("incident ID is required"))
+		err = errors.Join(err, errors.New("no incident ID"))
 	}
 	if incident.Type.Set && incident.Type.Value != nil {
-		if err := validateIncidentType(*incident.Type.Value); err != nil {
-			return errors.Join(ErrInvalidIncident, err)
+		if typeErr := validateIncidentType(*incident.Type.Value); typeErr != nil {
+			err = errors.Join(err, typeErr)
 		}
 	}
 	if incident.Status.Set && incident.Status.Value != nil {
-		if err := validateIncidentStatus(*incident.Status.Value); err != nil {
-			return errors.Join(ErrInvalidIncident, err)
+		if statusErr := validateIncidentStatus(*incident.Status.Value); statusErr != nil {
+			err = errors.Join(err, statusErr)
 		}
 	}
 	if incident.Priority.Set && incident.Priority.Value != nil {
-		if err := validateIncidentPriority(*incident.Priority.Value); err != nil {
-			return errors.Join(ErrInvalidIncident, err)
+		if prioErr := validateIncidentPriority(*incident.Priority.Value); prioErr != nil {
+			err = errors.Join(err, prioErr)
 		}
 	}
-	if err := validateLocation(incident.Location); err != nil {
-		return errors.Join(ErrInvalidIncident, err)
+	if locErr := validateLocation(incident.Location); locErr != nil {
+		err = errors.Join(err, locErr)
 	}
-	return nil
+	return err
 }
 
-func CreateIncident(patch PatchIncidentDom) (*Incident, error) {
+func CreateIncident(patch *CreateIncidentDom) (*Incident, error) {
 	incident := &Incident{
 		ID:          IncidentID(uuid.New()),
 		Type:        patch.Type,
@@ -97,7 +94,6 @@ func PatchIncident(patch PatchIncidentDom, incident *Incident) (*Incident, error
 		return nil, err
 	}
 
-	// Copies current incident and overrides only set values
 	patched := *incident
 	if patch.Type.Set {
 		patched.Type = patch.Type
