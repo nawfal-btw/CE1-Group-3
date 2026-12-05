@@ -46,19 +46,18 @@ type responderRefResponse struct {
 }
 
 type vehicleResponse struct {
-	ID                uuid.UUID              `json:"id"`
-	AgencyID          uuid.UUID              `json:"agencyId"`
-	Name              string                 `json:"name"`
-	Available         bool                   `json:"available"`
-	OnIncident        bool                   `json:"onIncident"`
-	CurrentIncidentID *uuid.UUID             `json:"currentIncidentId"`
-	Latitude          *float64               `json:"latitude"`
-	Longitude         *float64               `json:"longitude"`
-	Archived          bool                   `json:"archived"`
-	Age               *int16                 `json:"age"`
-	Brand             *string                `json:"brand"`
-	HandlersAssigned  []responderRefResponse `json:"handlersAssigned"`
-	HandlersNow       []responderRefResponse `json:"handlersNow"`
+	ID                  uuid.UUID              `json:"id"`
+	AgencyID            uuid.UUID              `json:"agencyId"`
+	Name                string                 `json:"name"`
+	Available           bool                   `json:"available"`
+	OnIncident          bool                   `json:"onIncident"`
+	CurrentIncidentID   *uuid.UUID             `json:"currentIncidentId"`
+	Latitude            *float64               `json:"latitude"`
+	Longitude           *float64               `json:"longitude"`
+	Archived            bool                   `json:"archived"`
+	RegisteredOperators []responderRefResponse `json:"registered-operators"`
+	CurrentOperators    []responderRefResponse `json:"current-operators"`
+	ResponsibleOperator responderResponse      `json:"responsible-operator"`
 }
 
 type responderResponse struct {
@@ -71,8 +70,6 @@ type responderResponse struct {
 	Latitude          *float64             `json:"latitude"`
 	Longitude         *float64             `json:"longitude"`
 	Archived          bool                 `json:"archived"`
-	Age               *int16               `json:"age"`
-	Rank              *string              `json:"rank"`
 	AssignedVehicles  []vehicleRefResponse `json:"assignedVehicles"`
 	CurrentVehicles   []vehicleRefResponse `json:"currentVehicles"`
 }
@@ -120,19 +117,17 @@ func toResourceResponse(result domain.ListVisibleResourcesResult) resourceListRe
 
 func toVehicleResponse(v domain.Vehicle) vehicleResponse {
 	return vehicleResponse{
-		ID:                uuid.UUID(v.ID),
-		AgencyID:          uuid.UUID(v.AgencyID),
-		Name:              v.Name,
-		Available:         v.Available,
-		OnIncident:        v.OnIncident,
-		CurrentIncidentID: optionUUID(v.CurrentIncidentID),
-		Latitude:          v.Latitude.Value,
-		Longitude:         v.Longitude.Value,
-		Archived:          v.Archived,
-		Age:               v.Age.Value,
-		Brand:             v.Brand.Value,
-		HandlersAssigned:  toResponderRefs(v.HandlersAssigned),
-		HandlersNow:       toResponderRefs(v.HandlersNow),
+		ID:                  uuid.UUID(v.ID),
+		AgencyID:            uuid.UUID(v.AgencyID),
+		Name:                v.Name,
+		Available:           v.Available,
+		OnIncident:          v.OnIncident,
+		CurrentIncidentID:   optionUUID(v.CurrentIncidentID),
+		Latitude:            v.Latitude.Value,
+		Longitude:           v.Longitude.Value,
+		Archived:            v.Archived,
+		RegisteredOperators: toResponderRefs(v.HandlersAssigned),
+		CurrentOperators:    toResponderRefs(v.HandlersNow),
 	}
 }
 
@@ -147,8 +142,6 @@ func toResponderResponse(r domain.Responder) responderResponse {
 		Latitude:          r.Latitude.Value,
 		Longitude:         r.Longitude.Value,
 		Archived:          r.Archived,
-		Age:               r.Age.Value,
-		Rank:              r.Rank.Value,
 		AssignedVehicles:  toVehicleRefs(r.AssignedVehicles),
 		CurrentVehicles:   toVehicleRefs(r.CurrentVehicles),
 	}
