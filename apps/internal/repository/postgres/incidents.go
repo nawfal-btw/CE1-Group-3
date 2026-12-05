@@ -8,7 +8,6 @@ import (
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
-	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -39,18 +38,18 @@ func (r *IncidentRepository) CreateIncident(ctx context.Context, createIncidentD
 
 	row := incidentToRow(incidentDom)
 	if err = r.orm.WithContext(ctx).Create(&row).Error; err != nil {
-		r.logger.ErrorContext(ctx, "incident insert failed", "incident_id", incidentDom.ID, "error", err)
+		r.logger.ErrorContext(ctx, "incident insert failed", "error", err)
 	}
 	incidentDom = rowToIncident(row)
 	return incidentDom, err
 }
 
-func (r *IncidentRepository) PatchIncident(ctx context.Context, patchIncidentDom domain.PatchIncidentDom) (_ *domain.Incident, err error) {
+func (r *IncidentRepository) PatchIncident(ctx context.Context, patchIncidentDom *domain.PatchIncidentDom) (_ *domain.Incident, err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.PatchIncident")
 	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
 
 	// using generic domain trace wrapper: bit verbose but should standardize domain tracing
-	var updatedIncidentDom *domain.Incident
+	var patchedIncidentDom *domain.Incident
 	err = r.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var currentRow incidentRow
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&currentRow, "id = ?", patchIncidentDom.ID).Error; err != nil {
@@ -58,29 +57,30 @@ func (r *IncidentRepository) PatchIncident(ctx context.Context, patchIncidentDom
 		}
 
 		currentIncidentDom := rowToIncident(currentRow)
-		if err := domain.ValidateIncident(currentIncidentDom); err != nil {
-			r.logger.With("layer", "domain").ErrorContext(ctx, "existing incident invalid", "incident_id", patchIncidentDom.ID, "error", err)
+		if domainErr := domain.ValidateIncident(currentIncidentDom); domainErr != nil {
+			r.logger.With("layer", "domain").ErrorContext(ctx, "existing incident invalid", "incident_id", patchIncidentDom.ID, "error", domainErr)
 		}
-		updatedIncidentDom, domainErr := domain.PatchIncident(patchIncidentDom, currentIncidentDom)
+		var domainErr error
+		patchedIncidentDom, domainErr = domain.PatchIncident(patchIncidentDom, currentIncidentDom)
 
 		if domainErr != nil {
 			r.logger.With("layer", "domain").ErrorContext(ctx, "incident not valid", "incident_id", patchIncidentDom.ID, "error", domainErr)
 			return domainErr
 		}
-		updatedRow := incidentToRow(updatedIncidentDom)
-		update := tx.Model(&incidentRow{}).Where("id = ?", currentRow.ID).Select("*").Omit("id").Updates(updatedRow)
+		updatedRow := incidentToRow(patchedIncidentDom)
+		update := tx.Model(&incidentRow{}).Where("id = ?", currentRow.ID).Select("*").Updates(updatedRow)
 		if update.Error != nil {
 			return update.Error
 		}
 		if update.RowsAffected != 1 {
 			return gorm.ErrRecordNotFound
 		}
-		return nil // transaction commits
+		return nil
 	})
-	return updatedIncidentDom, err
+	return patchedIncidentDom, err
 }
 
-func (r *IncidentRepository) GetIncident(ctx context.Context, id domain.IncidentID) (incident *domain.Incident, found bool, err error) {
+func (r *IncidentRepository) GetIncident(ctx context.Context, id domain.IncidentID) (incident *domain.Incident, err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.GetIncident")
 	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
 
@@ -88,21 +88,17 @@ func (r *IncidentRepository) GetIncident(ctx context.Context, id domain.Incident
 	err = r.orm.WithContext(ctx).First(&row, "id = ?", uuid.UUID(id)).Error
 	if err == gorm.ErrRecordNotFound {
 		r.logger.WarnContext(ctx, "incident not found", "incident_id", id)
-		return nil, false, nil
+		return nil, err
 	}
 	if err != nil {
 		r.logger.ErrorContext(ctx, "incident lookup failed", "incident_id", id, "error", err)
-		return nil, false, err
+		return nil, err
 	}
-	return rowToIncident(row), true, nil
-}
-
-func endSpan(span trace.Span, err error) {
-	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+	incidentDom := rowToIncident(row)
+	if err = domain.ValidateIncident(incidentDom); err != nil {
+		r.logger.ErrorContext(ctx, "invalid incident", "incident_id", id, "error", err)
 	}
-	span.End()
+	return incidentDom, err
 }
 
 // incidentRow is deliberately separate from domain.Incident so GORM remains a

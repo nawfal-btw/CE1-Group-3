@@ -21,8 +21,8 @@ type Option[T any] struct {
 type CreateIncidentCommand struct {
 	Type        Option[int16]
 	Priority    Option[int8]
-	Location    Location
 	Description Option[string]
+	Location    Location
 }
 type PatchIncidentCommand struct {
 	ID          uuid.UUID
@@ -76,7 +76,7 @@ func (s IncidentService) CreateIncident(ctx context.Context, identity Identity, 
 
 	incidentDom, err := s.incidentRepository.CreateIncident(ctx, &createIncidentDom)
 	if err != nil {
-		s.logger.ErrorContext(ctx, "incident storage failed", "incident_id", incidentDom.ID, "error", err)
+		s.logger.ErrorContext(ctx, "incident storage failed", "error", err)
 		return nil, err
 	}
 	incidentResponse := fromDomainIncident(incidentDom)

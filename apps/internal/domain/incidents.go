@@ -89,7 +89,7 @@ func CreateIncident(patch *CreateIncidentDom) (*Incident, error) {
 	return incident, nil
 }
 
-func PatchIncident(patch PatchIncidentDom, incident *Incident) (*Incident, error) {
+func PatchIncident(patch *PatchIncidentDom, incident *Incident) (*Incident, error) {
 	if err := ValidateIncident(incident); err != nil {
 		return nil, err
 	}

@@ -168,9 +168,6 @@ func (h IncidentHandler) cancelIncident(w http.ResponseWriter, r *http.Request) 
 func (h IncidentHandler) closeIncident(w http.ResponseWriter, r *http.Request) {
 }
 
-func (h IncidentHandler) getIncidentTimeline(w http.ResponseWriter, r *http.Request) {
-}
-
 // Helpers
 
 func toCreateIncidentCommand(request createIncidentRequest) application.CreateIncidentCommand {
