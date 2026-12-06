@@ -51,35 +51,43 @@ type Location struct {
 
 // ValidateIncident is the single place for incident field validation. Value-specific
 // rules can be added to the validate functions as the accepted values are defined.
+// It collects every problem (errors.Join) instead of stopping at the first one, so the client
+// sees everything that is wrong at once. The result wraps ErrInvalidIncident, so callers can
+// recognise it with errors.Is(err, ErrInvalidEntry).
 func ValidateIncident(incident *Incident) error {
 	if incident == nil {
-		return ErrInvalidIncident
+		// Stop here: every check below reads a field of incident and would panic on nil.
+		return errors.Join(ErrInvalidIncident, ErrNilEntry)
 	}
+	var err error
 	if uuid.UUID(incident.ID) == uuid.Nil {
-		return errors.Join(ErrInvalidIncident, errors.New("incident ID is required"))
+		err = errors.Join(err, errors.New("no incident ID"))
 	}
 	if incident.Type.Set && incident.Type.Value != nil {
-		if err := validateIncidentType(*incident.Type.Value); err != nil {
-			return errors.Join(ErrInvalidIncident, err)
+		if typeErr := validateIncidentType(*incident.Type.Value); typeErr != nil {
+			err = errors.Join(err, typeErr)
 		}
 	}
 	if incident.Status.Set && incident.Status.Value != nil {
-		if err := validateIncidentStatus(*incident.Status.Value); err != nil {
-			return errors.Join(ErrInvalidIncident, err)
+		if statusErr := validateIncidentStatus(*incident.Status.Value); statusErr != nil {
+			err = errors.Join(err, statusErr)
 		}
 	}
 	if incident.Priority.Set && incident.Priority.Value != nil {
-		if err := validateIncidentPriority(*incident.Priority.Value); err != nil {
-			return errors.Join(ErrInvalidIncident, err)
+		if prioErr := validateIncidentPriority(*incident.Priority.Value); prioErr != nil {
+			err = errors.Join(err, prioErr)
 		}
 	}
-	if err := validateLocation(incident.Location); err != nil {
+	if locErr := validateLocation(incident.Location); locErr != nil {
+		err = errors.Join(err, locErr)
+	}
+	if err != nil {
 		return errors.Join(ErrInvalidIncident, err)
 	}
 	return nil
 }
 
-func CreateIncident(patch CreateIncidentDom) (*Incident, error) {
+func CreateIncident(patch *CreateIncidentDom) (*Incident, error) {
 	incident := &Incident{
 		ID:          IncidentID(uuid.New()),
 		Type:        patch.Type,
@@ -94,12 +102,11 @@ func CreateIncident(patch CreateIncidentDom) (*Incident, error) {
 	return incident, nil
 }
 
-func PatchIncident(patch PatchIncidentDom, incident *Incident) (*Incident, error) {
+func PatchIncident(patch *PatchIncidentDom, incident *Incident) (*Incident, error) {
 	if err := ValidateIncident(incident); err != nil {
 		return nil, err
 	}
 
-	// Copies current incident and overrides only set values
 	patched := *incident
 	if patch.Type.Set {
 		patched.Type = patch.Type

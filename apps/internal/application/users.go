@@ -8,7 +8,6 @@ import (
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
-	repository "github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -21,13 +20,18 @@ type User struct {
 	Name       string
 }
 
+// UserRepository is what UserService needs from storage (implemented in repository/postgres).
+type UserRepository interface {
+	GetUser(ctx context.Context, id uuid.UUID) (*domain.User, bool, error)
+}
+
 type UserService struct {
-	userRepository *repository.UserRepository
+	userRepository UserRepository
 	logger         *slog.Logger
 	tracer         trace.Tracer
 }
 
-func NewUserService(userRepository *repository.UserRepository, logger *slog.Logger, tracer trace.Tracer) *UserService {
+func NewUserService(userRepository UserRepository, logger *slog.Logger, tracer trace.Tracer) *UserService {
 	return &UserService{
 		userRepository: userRepository,
 		logger:         logger.With("layer", "application"),

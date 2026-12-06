@@ -11,7 +11,6 @@ import (
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
-	repository "github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -50,15 +49,28 @@ type Assignment struct {
 	EndedAt          *time.Time
 }
 
+// AssignmentRepository is what the service needs from storage. It is defined here, in the
+// application layer, with domain types in and out (see cmon.md); the PostgreSQL implementation
+// in repository/postgres satisfies it, and main.go passes that implementation in.
+type AssignmentRepository interface {
+	RequestAssignment(ctx context.Context, assignment *domain.Assignment) error
+	GetAssignment(ctx context.Context, id domain.AssignmentID) (*domain.Assignment, bool, error)
+	SaveAssignmentStatus(ctx context.Context, assignment *domain.Assignment, previousStatus domain.AssignmentStatus) (bool, error)
+	ListIncidentAssignments(ctx context.Context, incidentID domain.IncidentID) ([]*domain.Assignment, error)
+	ListResourceAssignments(ctx context.Context, resourceID uuid.UUID) ([]*domain.Assignment, error)
+	ListOperatorAssignments(ctx context.Context, operatorID uuid.UUID) ([]*domain.Assignment, error)
+	ListActiveAssignments(ctx context.Context) ([]*domain.Assignment, error)
+}
+
 type AssignmentService struct {
-	assignmentRepository *repository.AssignmentRepository
+	assignmentRepository AssignmentRepository
 	logger               *slog.Logger
 	tracer               trace.Tracer
 	now                  func() time.Time
 }
 
 func NewAssignmentService(
-	assignmentRepository *repository.AssignmentRepository,
+	assignmentRepository AssignmentRepository,
 	logger *slog.Logger,
 	tracer trace.Tracer,
 ) *AssignmentService {

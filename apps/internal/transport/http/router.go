@@ -68,20 +68,20 @@ func (h Handler) Routes() http.Handler {
 
 func operationRoutes(mux *http.ServeMux, h Handler) {
 	// Incidents
-	// The literal path "options" wins over the {incidentId} wildcard, so it is never parsed as an ID.
+	// The literal path "options" wins over the {incidentID} wildcard, so it is never parsed as an ID.
 	mux.HandleFunc("GET /api/v1/ops/incidents/options", h.incidentHandler.getIncidentOptions)
 	mux.HandleFunc("GET /api/v1/ops/incidents", h.incidentHandler.listIncidents)
 	mux.HandleFunc("POST /api/v1/ops/incidents", h.incidentHandler.createIncident)
 
-	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentId}", h.incidentHandler.getIncident)
-	mux.HandleFunc("PATCH /api/v1/ops/incidents/{incidentId}", h.incidentHandler.patchIncident)
+	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentID}", h.incidentHandler.getIncident)
+	mux.HandleFunc("PATCH /api/v1/ops/incidents/{incidentID}", h.incidentHandler.patchIncident)
 
-	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/resolve", h.incidentHandler.resolveIncident)
-	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/cancel", h.incidentHandler.cancelIncident)
-	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/close", h.incidentHandler.closeIncident)
+	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentID}/resolve", h.incidentHandler.resolveIncident)
+	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentID}/cancel", h.incidentHandler.cancelIncident)
+	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentID}/close", h.incidentHandler.closeIncident)
 
-	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentId}/assignments", h.assignmentHandler.listIncidentAssignments)
-	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/assignments", h.assignmentHandler.requestAssignment)
+	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentID}/assignments", h.assignmentHandler.listIncidentAssignments)
+	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentID}/assignments", h.assignmentHandler.requestAssignment)
 
 	// Assignments
 	mux.HandleFunc("GET /api/v1/ops/assignments", h.assignmentHandler.listAssignments)

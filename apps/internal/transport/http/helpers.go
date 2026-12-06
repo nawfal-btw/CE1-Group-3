@@ -54,7 +54,7 @@ func toAppOpt[T any](field Option[T]) application.Option[T] {
 }
 
 // pathUUID reads a {name} wildcard from the URL (see router.go) and parses it as a UUID.
-// name must match the wildcard exactly, including case: "incidentId", not "incidentID".
+// name must match the wildcard in router.go exactly, including case (e.g. "incidentID").
 func pathUUID(r *http.Request, name string) (uuid.UUID, error) {
 	id, err := uuid.Parse(r.PathValue(name))
 	if err != nil {

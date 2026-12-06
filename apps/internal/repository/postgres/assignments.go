@@ -50,7 +50,7 @@ func NewAssignmentRepository(
 // domain.ErrResourceNotFound / domain.ErrIncidentNotFound if either does not exist.
 func (r *AssignmentRepository) RequestAssignment(ctx context.Context, assignment *domain.Assignment) (err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.RequestAssignment")
-	defer func() { endSpan(span, err) }()
+	defer func() { observability.EndSpan(span, err) }()
 	logger := observability.AddPersistentAttributes(ctx, r.logger, "repository")
 
 	row := assignmentToRow(assignment)
@@ -69,7 +69,7 @@ func (r *AssignmentRepository) RequestAssignment(ctx context.Context, assignment
 // GetAssignment loads one assignment. found is false when no assignment has that ID.
 func (r *AssignmentRepository) GetAssignment(ctx context.Context, id domain.AssignmentID) (assignment *domain.Assignment, found bool, err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.GetAssignment")
-	defer func() { endSpan(span, err) }()
+	defer func() { observability.EndSpan(span, err) }()
 	logger := observability.AddPersistentAttributes(ctx, r.logger, "repository")
 
 	var row assignmentRow
@@ -91,7 +91,7 @@ func (r *AssignmentRepository) GetAssignment(ctx context.Context, id domain.Assi
 // no row matches and saved is false, so the second change cannot silently overwrite the first.
 func (r *AssignmentRepository) SaveAssignmentStatus(ctx context.Context, assignment *domain.Assignment, previousStatus domain.AssignmentStatus) (saved bool, err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.SaveAssignmentStatus")
-	defer func() { endSpan(span, err) }()
+	defer func() { observability.EndSpan(span, err) }()
 	logger := observability.AddPersistentAttributes(ctx, r.logger, "repository")
 
 	row := assignmentToRow(assignment)
@@ -136,7 +136,7 @@ func (r *AssignmentRepository) ListActiveAssignments(ctx context.Context) ([]*do
 // list runs one SELECT with the given WHERE condition. All list methods share it.
 func (r *AssignmentRepository) list(ctx context.Context, spanName string, condition string, args ...any) (assignments []*domain.Assignment, err error) {
 	ctx, span := r.tracer.Start(ctx, spanName)
-	defer func() { endSpan(span, err) }()
+	defer func() { observability.EndSpan(span, err) }()
 	logger := observability.AddPersistentAttributes(ctx, r.logger, "repository")
 
 	var rows []assignmentRow

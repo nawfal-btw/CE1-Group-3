@@ -71,7 +71,7 @@ var errBadRequest = errors.New("bad request")
 
 func (h AssignmentHandler) requestAssignment(w http.ResponseWriter, r *http.Request) {
 	h.serve(w, r, "transport.RequestAssignment", func(ctx context.Context, identity application.Identity) (int, any, error) {
-		incidentID, err := pathUUID(r, "incidentId")
+		incidentID, err := pathUUID(r, "incidentID")
 		if err != nil {
 			return 0, nil, fmt.Errorf("%w: %v", errBadRequest, err)
 		}
@@ -147,7 +147,7 @@ func (h AssignmentHandler) listAssignments(w http.ResponseWriter, r *http.Reques
 }
 
 func (h AssignmentHandler) listIncidentAssignments(w http.ResponseWriter, r *http.Request) {
-	h.listBy(w, r, "transport.ListIncidentAssignments", "incidentId", h.assignmentService.ListIncidentAssignments)
+	h.listBy(w, r, "transport.ListIncidentAssignments", "incidentID", h.assignmentService.ListIncidentAssignments)
 }
 
 func (h AssignmentHandler) listResourceAssignments(w http.ResponseWriter, r *http.Request) {

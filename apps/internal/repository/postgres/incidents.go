@@ -4,17 +4,16 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
-	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
-// IncidentRepository stores incidents in PostgreSQL through the single GORM connection
-// opened in main.go (setupDB) and shared by every repository.
 type IncidentRepository struct {
 	orm    *gorm.DB
 	logger *slog.Logger
@@ -25,68 +24,89 @@ func NewIncidentRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Trace
 	return &IncidentRepository{
 		orm:    orm,
 		logger: logger.With("layer", "repository"),
-		tracer: tracer,
-	}
+		tracer: tracer}
 }
 
-func (r *IncidentRepository) PostIncident(ctx context.Context, incident *domain.Incident) (err error) {
+func (r *IncidentRepository) CreateIncident(ctx context.Context, createIncidentDom *domain.CreateIncidentDom) (_ *domain.Incident, err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.PostIncident")
-	defer func() { endSpan(span, err) }()
-	logger := observability.AddPersistentAttributes(ctx, r.logger, "repository")
-	row := incidentToRow(incident)
+	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
+
+	incidentDom, domainErr := domain.CreateIncident(createIncidentDom)
+	if domainErr != nil {
+		r.logger.With("layer", "domain").WarnContext(ctx, "incident validation failed", "error", domainErr)
+		return nil, domainErr
+	}
+
+	row := incidentToRow(incidentDom)
 	if err = r.orm.WithContext(ctx).Create(&row).Error; err != nil {
-		logger.ErrorContext(ctx, "incident insert failed", "incident_id", incident.ID, "error", err)
+		r.logger.ErrorContext(ctx, "incident insert failed", "error", err)
 	}
-	return err
+	incidentDom = rowToIncident(row)
+	return incidentDom, err
 }
 
-// PatchIncident overwrites every column of an existing incident.
-// found is false when no incident has that ID; err is only set for real database failures.
-func (r *IncidentRepository) PatchIncident(ctx context.Context, incident *domain.Incident) (found bool, err error) {
+func (r *IncidentRepository) PatchIncident(ctx context.Context, patchIncidentDom *domain.PatchIncidentDom) (_ *domain.Incident, err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.PatchIncident")
-	defer func() { endSpan(span, err) }()
-	logger := observability.AddPersistentAttributes(ctx, r.logger, "repository")
-	row := incidentToRow(incident)
-	result := r.orm.WithContext(ctx).
-		Model(&incidentRow{ID: row.ID}).
-		Select("*").
-		Omit("id").
-		Updates(row)
-	if result.Error != nil {
-		logger.ErrorContext(ctx, "incident update failed", "incident_id", incident.ID, "error", result.Error)
-		return false, result.Error
-	}
-	if result.RowsAffected == 0 {
-		logger.WarnContext(ctx, "incident update did not find incident", "incident_id", incident.ID)
-		return false, nil
-	}
-	return true, nil
+	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
+
+	// using generic domain trace wrapper: bit verbose but should standardize domain tracing
+	var patchedIncidentDom *domain.Incident
+	err = r.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var currentRow incidentRow
+		// FOR UPDATE locks the row until the transaction ends: a second PATCH of the same
+		// incident waits here, so the two changes cannot overwrite each other.
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&currentRow, "id = ?", patchIncidentDom.ID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return domain.ErrIncidentNotFound
+			}
+			return err
+		}
+
+		currentIncidentDom := rowToIncident(currentRow)
+		if domainErr := domain.ValidateIncident(currentIncidentDom); domainErr != nil {
+			r.logger.With("layer", "domain").ErrorContext(ctx, "existing incident invalid", "incident_id", patchIncidentDom.ID, "error", domainErr)
+		}
+		var domainErr error
+		patchedIncidentDom, domainErr = domain.PatchIncident(patchIncidentDom, currentIncidentDom)
+
+		if domainErr != nil {
+			r.logger.With("layer", "domain").ErrorContext(ctx, "incident not valid", "incident_id", patchIncidentDom.ID, "error", domainErr)
+			return domainErr
+		}
+		updatedRow := incidentToRow(patchedIncidentDom)
+		update := tx.Model(&incidentRow{}).Where("id = ?", currentRow.ID).Select("*").Updates(updatedRow)
+		if update.Error != nil {
+			return update.Error
+		}
+		if update.RowsAffected != 1 {
+			return domain.ErrIncidentNotFound
+		}
+		return nil
+	})
+	return patchedIncidentDom, err
 }
 
-// GetIncident loads one incident. found is false when no incident has that ID.
-func (r *IncidentRepository) GetIncident(ctx context.Context, id domain.IncidentID) (incident *domain.Incident, found bool, err error) {
+func (r *IncidentRepository) GetIncident(ctx context.Context, id domain.IncidentID) (incident *domain.Incident, err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.GetIncident")
-	defer func() { endSpan(span, err) }()
-	logger := observability.AddPersistentAttributes(ctx, r.logger, "repository")
+	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
+
 	var row incidentRow
 	err = r.orm.WithContext(ctx).First(&row, "id = ?", uuid.UUID(id)).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		logger.WarnContext(ctx, "incident not found", "incident_id", id)
-		return nil, false, nil
+		// Return the domain's error, not GORM's: the layers above must not depend on GORM,
+		// and the transport layer maps ErrNotFound to HTTP 404.
+		r.logger.WarnContext(ctx, "incident not found", "incident_id", id)
+		return nil, domain.ErrIncidentNotFound
 	}
 	if err != nil {
-		logger.ErrorContext(ctx, "incident lookup failed", "incident_id", id, "error", err)
-		return nil, false, err
+		r.logger.ErrorContext(ctx, "incident lookup failed", "incident_id", id, "error", err)
+		return nil, err
 	}
-	return rowToIncident(row), true, nil
-}
-
-func endSpan(span trace.Span, err error) {
-	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+	incidentDom := rowToIncident(row)
+	if err = domain.ValidateIncident(incidentDom); err != nil {
+		r.logger.ErrorContext(ctx, "invalid incident", "incident_id", id, "error", err)
 	}
-	span.End()
+	return incidentDom, err
 }
 
 // incidentRow is deliberately separate from domain.Incident so GORM remains a
@@ -110,35 +130,35 @@ func (incidentRow) TableName() string {
 func incidentToRow(incident *domain.Incident) incidentRow {
 	return incidentRow{
 		ID:                  uuid.UUID(incident.ID),
-		Type:                domainOptionToColumnValue(incident.Type, func(value domain.IncidentType) int16 { return int16(value) }),
-		Status:              domainOptionToColumnValue(incident.Status, func(value domain.IncidentStatus) int8 { return int8(value) }),
-		Priority:            domainOptionToColumnValue(incident.Priority, func(value domain.IncidentPriority) int8 { return int8(value) }),
-		Latitude:            domainOptionToColumnValue(incident.Location.Latitude, func(value float64) float64 { return value }),
-		Longitude:           domainOptionToColumnValue(incident.Location.Longitude, func(value float64) float64 { return value }),
-		Address:             domainOptionToColumnValue(incident.Location.Address, func(value string) string { return value }),
-		LocationDescription: domainOptionToColumnValue(incident.Location.LocationDescription, func(value string) string { return value }),
-		Description:         domainOptionToColumnValue(incident.Description, func(value string) string { return value }),
+		Type:                domOptToColVal(incident.Type, func(value domain.IncidentType) int16 { return int16(value) }),
+		Status:              domOptToColVal(incident.Status, func(value domain.IncidentStatus) int8 { return int8(value) }),
+		Priority:            domOptToColVal(incident.Priority, func(value domain.IncidentPriority) int8 { return int8(value) }),
+		Latitude:            domOptToColVal(incident.Location.Latitude, func(value float64) float64 { return value }),
+		Longitude:           domOptToColVal(incident.Location.Longitude, func(value float64) float64 { return value }),
+		Address:             domOptToColVal(incident.Location.Address, func(value string) string { return value }),
+		LocationDescription: domOptToColVal(incident.Location.LocationDescription, func(value string) string { return value }),
+		Description:         domOptToColVal(incident.Description, func(value string) string { return value }),
 	}
 }
 
 func rowToIncident(row incidentRow) *domain.Incident {
 	return &domain.Incident{
 		ID:          domain.IncidentID(row.ID),
-		Type:        columnValueToDomainOption(row.Type, func(value int16) domain.IncidentType { return domain.IncidentType(value) }),
-		Status:      columnValueToDomainOption(row.Status, func(value int8) domain.IncidentStatus { return domain.IncidentStatus(value) }),
-		Priority:    columnValueToDomainOption(row.Priority, func(value int8) domain.IncidentPriority { return domain.IncidentPriority(value) }),
-		Description: columnValueToDomainOption(row.Description, func(value string) string { return value }),
+		Type:        colValToDomOpt(row.Type, func(value int16) domain.IncidentType { return domain.IncidentType(value) }),
+		Status:      colValToDomOpt(row.Status, func(value int8) domain.IncidentStatus { return domain.IncidentStatus(value) }),
+		Priority:    colValToDomOpt(row.Priority, func(value int8) domain.IncidentPriority { return domain.IncidentPriority(value) }),
+		Description: colValToDomOpt(row.Description, func(value string) string { return value }),
 		Location: domain.Location{
-			Latitude:            columnValueToDomainOption(row.Latitude, func(value float64) float64 { return value }),
-			Longitude:           columnValueToDomainOption(row.Longitude, func(value float64) float64 { return value }),
-			Address:             columnValueToDomainOption(row.Address, func(value string) string { return value }),
-			LocationDescription: columnValueToDomainOption(row.LocationDescription, func(value string) string { return value }),
+			Latitude:            colValToDomOpt(row.Latitude, func(value float64) float64 { return value }),
+			Longitude:           colValToDomOpt(row.Longitude, func(value float64) float64 { return value }),
+			Address:             colValToDomOpt(row.Address, func(value string) string { return value }),
+			LocationDescription: colValToDomOpt(row.LocationDescription, func(value string) string { return value }),
 		},
 	}
 }
 
-// domainOptionToColumnValue maps an unset or zero-value domain option to SQL NULL.
-func domainOptionToColumnValue[Domain, Column any](option domain.Option[Domain], convert func(Domain) Column) *Column {
+// domOptToColVal maps an unset or zero-value domain option to SQL NULL.
+func domOptToColVal[Domain, Column any](option domain.Option[Domain], convert func(Domain) Column) *Column {
 	if !option.Set || option.Value == nil {
 		return nil
 	}
@@ -146,8 +166,8 @@ func domainOptionToColumnValue[Domain, Column any](option domain.Option[Domain],
 	return &value
 }
 
-// columnValueToDomainOption maps SQL NULL to an unset domain option.
-func columnValueToDomainOption[Column, Domain any](value *Column, convert func(Column) Domain) domain.Option[Domain] {
+// colValToDomOpt maps SQL NULL to an unset domain option.
+func colValToDomOpt[Column, Domain any](value *Column, convert func(Column) Domain) domain.Option[Domain] {
 	if value == nil {
 		return domain.Option[Domain]{}
 	}

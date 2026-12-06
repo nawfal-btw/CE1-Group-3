@@ -1,10 +1,13 @@
 package application
 
 import (
+	"context"
 	"errors"
 
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // The generic errors are the domain's own values (not new errors.New calls), so errors.Is
@@ -30,4 +33,13 @@ func (i Identity) HasRole(role domain.Role) bool {
 		}
 	}
 	return false
+}
+
+func traceDomain[T any](ctx context.Context, tracer trace.Tracer, name string, call func() (T, error),
+) (T, error) {
+	_, span := tracer.Start(ctx, name)
+
+	result, err := call()
+	observability.EndSpan(span, err)
+	return result, err
 }

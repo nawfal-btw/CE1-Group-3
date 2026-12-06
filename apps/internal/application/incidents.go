@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
-	repository "github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -22,8 +21,8 @@ type Option[T any] struct {
 type CreateIncidentCommand struct {
 	Type        Option[int16]
 	Priority    Option[int8]
-	Location    Location
 	Description Option[string]
+	Location    Location
 }
 type PatchIncidentCommand struct {
 	ID          uuid.UUID
@@ -50,13 +49,18 @@ type Location struct {
 }
 
 type IncidentService struct {
-	incidentRepository *repository.IncidentRepository
+	incidentRepository IncidentRepository
 	logger             *slog.Logger
 	tracer             trace.Tracer
 	metric             metric.Meter
 }
+type IncidentRepository interface {
+	GetIncident(context.Context, domain.IncidentID) (*domain.Incident, error)
+	CreateIncident(context.Context, *domain.CreateIncidentDom) (*domain.Incident, error)
+	PatchIncident(context.Context, *domain.PatchIncidentDom) (*domain.Incident, error)
+}
 
-func NewIncidentService(incidentRepository *repository.IncidentRepository, logger *slog.Logger, tracer trace.Tracer, meter metric.Meter) *IncidentService {
+func NewIncidentService(incidentRepository IncidentRepository, logger *slog.Logger, tracer trace.Tracer, meter metric.Meter) *IncidentService {
 	return &IncidentService{
 		incidentRepository: incidentRepository,
 		logger:             logger.With("layer", "application"),
@@ -64,7 +68,7 @@ func NewIncidentService(incidentRepository *repository.IncidentRepository, logge
 		metric:             meter}
 }
 
-func (s IncidentService) CreateIncident(ctx context.Context, identity Identity, createIncidentCmd CreateIncidentCommand) (result *IncidentResponse, err error) {
+func (s IncidentService) CreateIncident(ctx context.Context, identity Identity, createIncidentCmd CreateIncidentCommand) (_ *IncidentResponse, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.CreateIncident")
 	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
 
@@ -72,74 +76,51 @@ func (s IncidentService) CreateIncident(ctx context.Context, identity Identity, 
 		s.logger.WarnContext(ctx, "incident creation denied", "error", err)
 		return nil, err
 	}
+
 	createIncidentDom := toCreateIncidentDom(createIncidentCmd)
-	incident, err := domain.CreateIncident(createIncidentDom)
+
+	incidentDom, err := s.incidentRepository.CreateIncident(ctx, &createIncidentDom)
 	if err != nil {
-		s.logger.WarnContext(ctx, "incident validation failed", "error", err)
+		s.logger.ErrorContext(ctx, "incident storage failed", "error", err)
 		return nil, err
 	}
-	if err = s.incidentRepository.PostIncident(ctx, incident); err != nil {
-		s.logger.ErrorContext(ctx, "incident storage failed", "incident_id", incident.ID, "error", err)
-		return nil, err
-	}
-	incidentResponse := fromDomainIncident(incident)
+	incidentResponse := fromDomainIncident(incidentDom)
 	return incidentResponse, nil
+
 }
 
-func (s IncidentService) PatchIncident(ctx context.Context, identity Identity, patchIncidentCmd PatchIncidentCommand) (result *IncidentResponse, err error) {
+func (s IncidentService) PatchIncident(ctx context.Context, identity Identity, patchIncidentCmd PatchIncidentCommand) (_ *IncidentResponse, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.PatchIncident")
 	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
 
-	logger := observability.AddPersistentAttributes(ctx, s.logger, "application")
 	if err = authorize(identity, patchAction(patchIncidentCmd)); err != nil {
-		logger.WarnContext(ctx, "incident patch denied", "incident_id", patchIncidentCmd.ID, "error", err)
-		return nil, err
-	}
-	incident, found, err := s.incidentRepository.GetIncident(ctx, domain.IncidentID(patchIncidentCmd.ID))
-	if err != nil {
-		logger.ErrorContext(ctx, "incident lookup failed", "incident_id", patchIncidentCmd.ID, "error", err)
-		return nil, err
-	}
-	if !found {
-		logger.WarnContext(ctx, "incident not found", "incident_id", patchIncidentCmd.ID)
-		return nil, domain.ErrIncidentNotFound
-	}
-	patchIncidentDom := toPatchIncidentDom(patchIncidentCmd)
-	incident, err = domain.PatchIncident(patchIncidentDom, incident)
-	if err != nil {
+		s.logger.WarnContext(ctx, "incident patch denied", "incident_id", patchIncidentCmd.ID, "error", err)
 		return nil, err
 	}
 
-	if found, err = s.incidentRepository.PatchIncident(ctx, incident); err != nil {
-		logger.ErrorContext(ctx, "incident update failed", "incident_id", incident.ID, "error", err)
+	patchIncidentDom := toPatchIncidentDom(patchIncidentCmd)
+	incidentDom, err := s.incidentRepository.PatchIncident(ctx, &patchIncidentDom)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "incident not found", "incident_id", patchIncidentCmd.ID, "error", err)
 		return nil, err
 	}
-	if !found {
-		logger.WarnContext(ctx, "incident update did not find incident", "incident_id", incident.ID)
-		return nil, ErrNotFound
-	}
-	logger.InfoContext(ctx, "incident patched", "incident_id", incident.ID)
-	return fromDomainIncident(incident), nil
+	return fromDomainIncident(incidentDom), nil
 }
 
 func (s IncidentService) GetIncident(ctx context.Context, identity Identity, id uuid.UUID) (result *IncidentResponse, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.GetIncident")
 	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
 
-	logger := observability.AddPersistentAttributes(ctx, s.logger, "application")
-	incident, found, err := s.incidentRepository.GetIncident(ctx, domain.IncidentID(id))
+	incident, err := s.incidentRepository.GetIncident(ctx, domain.IncidentID(id))
 	if err != nil {
-		logger.WarnContext(ctx, "incident not found", "incident_id", id, "error", err)
+		s.logger.WarnContext(ctx, "incident not found", "incident_id", id, "error", err)
 		return nil, err
 	}
-	if !found {
-		logger.WarnContext(ctx, "incident not found", "incident_id", id)
-		return nil, ErrNotFound
-	}
+	// keep tracing out of domain
 	domainCtx, domainSpan := s.tracer.Start(ctx, "domain.GetIncident")
 	incident, domainErr := domain.GetIncident(incident)
-
 	observability.EndSpan(domainSpan, domainErr)
+
 	if domainErr != nil {
 		observability.AddPersistentAttributes(domainCtx, s.logger, "domain").ErrorContext(domainCtx, "stored incident failed validation", "incident_id", id, "error", domainErr)
 		return nil, domainErr
@@ -170,6 +151,7 @@ func outcomeFromError(err error) string {
 
 func toPatchIncidentDom(input PatchIncidentCommand) domain.PatchIncidentDom {
 	return domain.PatchIncidentDom{
+		ID:          input.ID, // the repository looks the incident up by this ID
 		Type:        toDomainOption(input.Type, func(value int16) domain.IncidentType { return domain.IncidentType(value) }),
 		Priority:    toDomainOption(input.Priority, func(value int8) domain.IncidentPriority { return domain.IncidentPriority(value) }),
 		Description: toDomainOption(input.Description, func(value string) string { return value }),
