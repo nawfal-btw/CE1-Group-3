@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"log/slog"
 
@@ -11,32 +10,23 @@ import (
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
-	gormpostgres "gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
-// IncidentRepository stores incidents in PostgreSQL.
-// db is the shared connection pool created in main; orm is a GORM session built on top of
-// that same pool, so both use the same connections and the same configuration.
+// IncidentRepository stores incidents in PostgreSQL through the single GORM connection
+// opened in main.go (setupDB) and shared by every repository.
 type IncidentRepository struct {
-	db     *sql.DB
 	orm    *gorm.DB
 	logger *slog.Logger
 	tracer trace.Tracer
 }
 
-func NewIncidentRepository(db *sql.DB, logger *slog.Logger, tracer trace.Tracer) (*IncidentRepository, error) {
-	// Conn: db tells GORM to reuse the existing *sql.DB instead of opening its own connections.
-	orm, err := gorm.Open(gormpostgres.New(gormpostgres.Config{Conn: db}), &gorm.Config{})
-	if err != nil {
-		return nil, err
-	}
+func NewIncidentRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Tracer) *IncidentRepository {
 	return &IncidentRepository{
-		db:     db,
 		orm:    orm,
 		logger: logger.With("layer", "repository"),
 		tracer: tracer,
-	}, nil
+	}
 }
 
 func (r *IncidentRepository) PostIncident(ctx context.Context, incident *domain.Incident) (err error) {

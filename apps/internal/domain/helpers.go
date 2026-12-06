@@ -13,4 +13,4 @@ type Option[T any] struct {
 // Generic errors. Entity-specific errors wrap them (e.g. ErrIncidentNotFound wraps ErrNotFound),
 // so other layers can check the generic one with errors.Is.
 var ErrInvalidEntry = errors.New("invalid entry")
-var ErrNotFound = errors.New("not found")
+var ErrNotFound = errors.New("entry not found")

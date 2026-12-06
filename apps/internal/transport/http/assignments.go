@@ -215,26 +215,17 @@ func (h AssignmentHandler) serve(w http.ResponseWriter, r *http.Request, spanNam
 	writeJSON(w, status, body)
 }
 
-// writeAssignmentError maps an error to an HTTP status code and a JSON body {"error": "..."}.
-// The specific domain errors wrap the generic ones (e.g. ErrAssignmentNotFound wraps ErrNotFound),
-// so checking the generic error covers every entity.
+// writeAssignmentError adds the assignment-specific cases to the shared writeError (helpers.go):
+// 400 for a malformed request and 409 when the action is not possible in the current state.
 func writeAssignmentError(w http.ResponseWriter, err error) {
-	var status int
 	switch {
-	case errors.Is(err, errBadRequest), errors.Is(err, application.ErrInvalidEntry):
-		status = http.StatusBadRequest // 400: the request itself is wrong
-	case errors.Is(err, application.ErrNotFound):
-		status = http.StatusNotFound // 404: the assignment, incident or resource does not exist
+	case errors.Is(err, errBadRequest):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 	case errors.Is(err, application.ErrAssignmentConflict), errors.Is(err, application.ErrResourceBusy):
-		status = http.StatusConflict // 409: valid request, but not possible in the current state
-	case errors.Is(err, application.ErrUnauthorized):
-		status = http.StatusForbidden // 403: known user, action not allowed
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	default:
-		// 500: our fault. Internal details are logged, not sent to the client.
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": http.StatusText(http.StatusInternalServerError)})
-		return
+		writeError(w, err)
 	}
-	writeJSON(w, status, map[string]string{"error": err.Error()})
 }
 
 func toAssignmentResponse(a *application.Assignment) assignmentResponse {

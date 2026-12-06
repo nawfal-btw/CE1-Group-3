@@ -2,6 +2,7 @@ package http
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -60,4 +61,21 @@ func pathUUID(r *http.Request, name string) (uuid.UUID, error) {
 		return uuid.Nil, fmt.Errorf("invalid %s: must be a UUID", name)
 	}
 	return id, nil
+}
+
+// writeError turns an error from the application layer into an HTTP status and a JSON body
+// {"error": "..."}. Entity-specific errors wrap the generic ones (e.g. ErrIncidentNotFound wraps
+// ErrNotFound), so checking the generic errors here works for every entity.
+// Errors that are not recognised are our fault (500): their details are logged, not sent.
+func writeError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, application.ErrInvalidEntry):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()}) // 400: the data broke a rule
+	case errors.Is(err, application.ErrNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()}) // 404: it does not exist
+	case errors.Is(err, application.ErrUnauthorized):
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()}) // 403: not allowed for this user
+	default:
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": http.StatusText(http.StatusInternalServerError)})
+	}
 }

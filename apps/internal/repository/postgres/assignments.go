@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"log/slog"
 	"time"
@@ -12,7 +11,6 @@ import (
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
 	"go.opentelemetry.io/otel/trace"
-	gormpostgres "gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -28,28 +26,23 @@ const (
 
 // AssignmentRepository persists and retrieves incident-resource assignments.
 type AssignmentRepository struct {
-	db     *sql.DB
 	orm    *gorm.DB
 	logger *slog.Logger
 	tracer trace.Tracer
 }
 
-// NewAssignmentRepository constructs an assignment repository on top of the shared connection pool.
+// NewAssignmentRepository receives the single GORM connection opened in main.go (setupDB),
+// shared by every repository.
 func NewAssignmentRepository(
-	db *sql.DB,
+	orm *gorm.DB,
 	logger *slog.Logger,
 	tracer trace.Tracer,
-) (*AssignmentRepository, error) {
-	orm, err := gorm.Open(gormpostgres.New(gormpostgres.Config{Conn: db}), &gorm.Config{})
-	if err != nil {
-		return nil, err
-	}
+) *AssignmentRepository {
 	return &AssignmentRepository{
-		db:     db,
 		orm:    orm,
 		logger: logger.With("layer", "repository"),
 		tracer: tracer,
-	}, nil
+	}
 }
 
 // RequestAssignment inserts a new assignment.

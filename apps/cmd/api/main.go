@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -15,10 +14,11 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
 	application "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
 	repository "github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
 	transport "github.com/nawfal-btw/CE1-Group-3/apps/internal/transport/http"
+	gormpostgres "gorm.io/driver/postgres"
+	"gorm.io/gorm"
 )
 
 type config struct {
@@ -55,7 +55,12 @@ func main() {
 		logger.Error(err.Error())
 		os.Exit(1)
 	}
-	defer db.Close()
+	sqlDB, err := db.DB()
+	if err != nil {
+		logger.Error(err.Error())
+		os.Exit(1)
+	}
+	defer sqlDB.Close()
 
 	handler, err := setupHandler(db, logger, tracer)
 	if err != nil {
@@ -82,18 +87,12 @@ func main() {
 
 }
 
-func setupHandler(db *sql.DB, logger *slog.Logger, tracer trace.Tracer) (*transport.Handler, error) {
-	incidentRepository, err := repository.NewIncidentRepository(db, logger, tracer)
-	if err != nil {
-		return nil, err
-	}
+func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer) (*transport.Handler, error) {
+	incidentRepository := repository.NewIncidentRepository(db, logger, tracer)
 	incidentService := application.NewIncidentService(incidentRepository, logger, tracer, otel.Meter("incident-api"))
 	incidentHandler := transport.NewIncidentHandler(incidentService, logger, tracer)
 
-	assignmentRepository, err := repository.NewAssignmentRepository(db, logger, tracer)
-	if err != nil {
-		return nil, err
-	}
+	assignmentRepository := repository.NewAssignmentRepository(db, logger, tracer)
 	assignmentService := application.NewAssignmentService(assignmentRepository, logger, tracer)
 	assignmentHandler := transport.NewAssignmentHandler(assignmentService, logger, tracer)
 
@@ -117,10 +116,7 @@ func setupHandler(db *sql.DB, logger *slog.Logger, tracer trace.Tracer) (*transp
 	systemService := application.NewSystemService(systemRepository, logger, tracer)
 	sysAdminHandler := transport.NewSysAdminHandler(systemService, logger, tracer)
 
-	userRepository, err := repository.NewUserRepository(db, logger, tracer)
-	if err != nil {
-		return nil, err
-	}
+	userRepository := repository.NewUserRepository(db, logger, tracer)
 	userService := application.NewUserService(userRepository, logger, tracer)
 
 	handler := transport.NewHandler(
@@ -149,22 +145,29 @@ func defaultDSN() string {
 	return os.Getenv("DATABASE_URL")
 }
 
-func setupDB(cfg config) (*sql.DB, error) {
+// setupDB opens the ONE database connection of the application. Every repository receives this
+// same *gorm.DB (see setupHandler), so they all share one connection pool and one configuration.
+func setupDB(cfg config) (*gorm.DB, error) {
 	if cfg.db.dsn == "" {
 		return nil, fmt.Errorf("no database address: set DEATHSTAR_DB_DSN or DATABASE_URL, or pass -db-dsn")
 	}
-	db, err := sql.Open("pgx", cfg.db.dsn)
+	db, err := gorm.Open(gormpostgres.Open(cfg.db.dsn), &gorm.Config{})
 	if err != nil {
 		return nil, err
 	}
+
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil, err
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	err = db.PingContext(ctx)
-	if err != nil {
-		db.Close()
+	if err := sqlDB.PingContext(ctx); err != nil {
+		sqlDB.Close()
 		return nil, err
 	}
-	return db, nil
 
+	return db, nil
 }

@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"log/slog"
 
@@ -10,30 +9,24 @@ import (
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
 	"go.opentelemetry.io/otel/trace"
-	gormpostgres "gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
 // UserRepository reads the users table. Roles are not stored there (they come from the
 // identity provider), so this repository only provides who the person is and their agency.
 type UserRepository struct {
-	db     *sql.DB
 	orm    *gorm.DB
 	logger *slog.Logger
 	tracer trace.Tracer
 }
 
-func NewUserRepository(db *sql.DB, logger *slog.Logger, tracer trace.Tracer) (*UserRepository, error) {
-	orm, err := gorm.Open(gormpostgres.New(gormpostgres.Config{Conn: db}), &gorm.Config{})
-	if err != nil {
-		return nil, err
-	}
+// NewUserRepository receives the single GORM connection opened in main.go (setupDB).
+func NewUserRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Tracer) *UserRepository {
 	return &UserRepository{
-		db:     db,
 		orm:    orm,
 		logger: logger.With("layer", "repository"),
 		tracer: tracer,
-	}, nil
+	}
 }
 
 // GetUser loads one active (not archived) user with their agency's name.
