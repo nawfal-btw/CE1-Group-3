@@ -264,3 +264,17 @@ button.danger {
 .small {
   font-size: 12px;
 }
+
+/* ---- Validation errors as a list, edit form ---- */
+
+.error-list {
+  margin: 6px 0 0;
+  padding-left: 20px;
+}
+
+.edit-form {
+  margin-bottom: 8px;
+  padding: 16px;
+  border: 1px solid #e4e7eb;
+  border-radius: 4px;
+}

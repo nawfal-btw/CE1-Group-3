@@ -7,6 +7,7 @@ import {
   rejectAssignment,
 } from '../api/assignments.js'
 import { can } from '../permissions.js'
+import ErrorMessage from './ErrorMessage.jsx'
 
 // Which actions each status allows. It mirrors allowedTransitions in internal/domain/assignments.go.
 // A button is shown only if the status allows the action AND the user may do it (permissions.js).
@@ -68,14 +69,7 @@ export default function AssignmentsTable({ user, assignments, onChanged, onOpenI
 
   return (
     <>
-      {error && (
-        <div className="notification error" role="alert">
-          <span>{error}</span>
-          <button type="button" className="link" onClick={() => setError('')}>
-            Dismiss
-          </button>
-        </div>
-      )}
+      <ErrorMessage message={error} onDismiss={() => setError('')} />
 
       <table className="table">
         <thead>

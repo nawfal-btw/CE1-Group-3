@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
-import { getIncident, patchIncident } from '../api/incidents.js'
+import { getIncident, getIncidentOptions, patchIncident } from '../api/incidents.js'
 import { listIncidentAssignments, requestAssignment } from '../api/assignments.js'
 import AssignmentsTable from '../components/AssignmentsTable.jsx'
-import { can } from '../permissions.js'
+import EditIncidentForm from '../components/EditIncidentForm.jsx'
+import ErrorMessage from '../components/ErrorMessage.jsx'
+import { can, editableIncidentFields } from '../permissions.js'
 
 // Resources created by db/seed.sql, offered as suggestions in the resource box.
 // TODO: replace with a dropdown filled from GET /api/v1/ops/resources once that endpoint exists.
@@ -14,15 +16,18 @@ const SEED_RESOURCES = [
   { id: 'b0000000-0000-0000-0000-000000000005', name: 'Patrol Car 7 (North Jutland Police)' },
 ]
 
-// One incident: its details, the description editor (dispatcher and operator), the form to request
-// a resource (dispatcher only) and its assignments.
+// One incident: its details, the edit form (every field for a dispatcher, only the description
+// for an operator), the form to request a resource (dispatcher only) and its assignments.
 export default function IncidentPage({ user, incidentId, onBack }) {
   const [incident, setIncident] = useState(null)
+  const [options, setOptions] = useState(null) // type and priority catalogues, for labels and dropdowns
   const [assignments, setAssignments] = useState([])
   const [resourceId, setResourceId] = useState('')
   const [error, setError] = useState('')
   const [requesting, setRequesting] = useState(false)
-  const [editingDescription, setEditingDescription] = useState(null) // text being edited, or null
+  const [editing, setEditing] = useState(false)
+
+  const editableFields = editableIncidentFields(user)
 
   // useCallback keeps the same function between renders, so useEffect below runs only once.
   const reload = useCallback(async () => {
@@ -37,6 +42,9 @@ export default function IncidentPage({ user, incidentId, onBack }) {
 
   useEffect(() => {
     reload()
+    getIncidentOptions()
+      .then(setOptions)
+      .catch((err) => setError(`Could not load type and priority labels: ${err.message}`))
   }, [reload])
 
   async function handleRequest(event) {
@@ -55,14 +63,13 @@ export default function IncidentPage({ user, incidentId, onBack }) {
     }
   }
 
-  async function saveDescription(event) {
-    event.preventDefault()
+  async function handleSave(changes) {
     setError('')
     try {
-      // Only the description is sent, so an operator is allowed to make this change.
-      setIncident(await patchIncident(incidentId, { description: editingDescription }))
-      setEditingDescription(null)
+      setIncident(await patchIncident(incidentId, changes))
+      setEditing(false)
     } catch (err) {
+      // e.g. 400 with every validation problem, or 403 if the user may not change a field.
       setError(err.message)
     }
   }
@@ -72,52 +79,31 @@ export default function IncidentPage({ user, incidentId, onBack }) {
       <button type="button" className="link" onClick={onBack}>
         ← Back to dashboard
       </button>
-      <h1>Incident</h1>
-
-      {incident && (
-        <dl className="details">
-          <dt>ID</dt>
-          <dd className="mono">{incident.id}</dd>
-          <dt>Type / priority</dt>
-          <dd>
-            {incident.type ?? '—'} / {incident.priority ?? '—'}
-          </dd>
-          <dt>Description</dt>
-          <dd>
-            {editingDescription === null ? (
-              <>
-                {incident.description ?? '—'}{' '}
-                {can.editIncidentDescription(user) && (
-                  <button type="button" className="link" onClick={() => setEditingDescription(incident.description ?? '')}>
-                    Edit
-                  </button>
-                )}
-              </>
-            ) : (
-              <form onSubmit={saveDescription} className="inline-form">
-                <input value={editingDescription} onChange={(e) => setEditingDescription(e.target.value)} autoFocus />
-                <button type="submit" className="primary">
-                  Save
-                </button>
-                <button type="button" onClick={() => setEditingDescription(null)}>
-                  Cancel
-                </button>
-              </form>
-            )}
-          </dd>
-          <dt>Address</dt>
-          <dd>{incident.location.address ?? '—'}</dd>
-        </dl>
-      )}
-
-      {error && (
-        <div className="notification error" role="alert">
-          <span>{error}</span>
-          <button type="button" className="link" onClick={() => setError('')}>
-            Dismiss
+      <div className="section-header">
+        <h1>Incident</h1>
+        {incident && !editing && editableFields.length > 0 && (
+          <button type="button" onClick={() => setEditing(true)}>
+            {editableFields.length === 1 ? 'Edit description' : 'Edit incident'}
           </button>
-        </div>
+        )}
+      </div>
+
+      <ErrorMessage message={error} onDismiss={() => setError('')} />
+
+      {incident && editing && (
+        <EditIncidentForm
+          incident={incident}
+          options={options}
+          fields={editableFields}
+          onSave={handleSave}
+          onCancel={() => {
+            setEditing(false)
+            setError('')
+          }}
+        />
       )}
+
+      {incident && !editing && <IncidentDetails incident={incident} options={options} />}
 
       {can.requestAssignment(user) && (
         <>
@@ -148,4 +134,36 @@ export default function IncidentPage({ user, incidentId, onBack }) {
       <AssignmentsTable user={user} assignments={assignments} onChanged={reload} />
     </main>
   )
+}
+
+function IncidentDetails({ incident, options }) {
+  const { location } = incident
+  const coordinates = location.latitude !== null && location.longitude !== null ? `${location.latitude}, ${location.longitude}` : null
+  return (
+    <dl className="details">
+      <dt>ID</dt>
+      <dd className="mono">{incident.id}</dd>
+      <dt>Type</dt>
+      <dd>{labelFor(options?.types, incident.type)}</dd>
+      <dt>Priority</dt>
+      <dd>{labelFor(options?.priorities, incident.priority)}</dd>
+      <dt>Status</dt>
+      <dd>{incident.status ?? '—'}</dd>
+      <dt>Description</dt>
+      <dd>{incident.description ?? '—'}</dd>
+      <dt>Address</dt>
+      <dd>{location.address ?? '—'}</dd>
+      <dt>Location description</dt>
+      <dd>{location.locationDescription ?? '—'}</dd>
+      <dt>Coordinates</dt>
+      <dd>{coordinates ?? '—'}</dd>
+    </dl>
+  )
+}
+
+// The label of a catalogue code, e.g. 2 -> "Priority 2". Falls back to the code itself if the
+// catalogue has not loaded yet or does not contain it.
+function labelFor(entries, code) {
+  if (code === null || code === undefined) return '—'
+  return entries?.find((entry) => entry.code === code)?.label ?? String(code)
 }

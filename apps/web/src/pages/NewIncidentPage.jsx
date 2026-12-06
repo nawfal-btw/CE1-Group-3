@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { createIncident, getIncidentOptions } from '../api/incidents.js'
+import ErrorMessage from '../components/ErrorMessage.jsx'
 
 // Every input starts empty. All values are kept as text while the user types;
 // they are converted to numbers only when the request is built.
@@ -51,11 +52,7 @@ export default function NewIncidentPage({ onCreated, onCancel }) {
     <main className="page">
       <h1>New incident</h1>
 
-      {error && (
-        <div className="notification error" role="alert">
-          {error}
-        </div>
-      )}
+      <ErrorMessage message={error} onDismiss={() => setError('')} />
 
       <form onSubmit={handleSubmit} className="form">
         <label>

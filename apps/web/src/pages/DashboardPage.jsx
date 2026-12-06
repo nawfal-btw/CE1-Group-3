@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { listAssignments } from '../api/assignments.js'
 import AssignmentsTable, { shortId } from '../components/AssignmentsTable.jsx'
 import { can, hasRole } from '../permissions.js'
+import ErrorMessage from '../components/ErrorMessage.jsx'
 
 // Dashboard for dispatchers and operators. Dispatchers create incidents; both see every
 // assignment that still needs attention (GET /ops/assignments returns the active ones) and get
@@ -61,11 +62,7 @@ export default function DashboardPage({ user, onNewIncident, onOpenIncident, rec
       {hasRole(user, 'operator') && (
         <p className="muted">You can answer requests for {user.agencyName} resources. Click an incident to see or edit its description.</p>
       )}
-      {error && (
-        <div className="notification error" role="alert">
-          {error}
-        </div>
-      )}
+      <ErrorMessage message={error} onDismiss={() => setError('')} />
       <AssignmentsTable user={user} assignments={assignments} onChanged={reload} onOpenIncident={onOpenIncident} />
     </main>
   )
