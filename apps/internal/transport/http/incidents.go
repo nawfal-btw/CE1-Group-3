@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	application "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/auth"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -103,6 +104,30 @@ func (h IncidentHandler) PostIncident(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, toIncidentResponse(incident))
 }
 
+func (h IncidentHandler) ListIncidents(w http.ResponseWriter, r *http.Request) {
+	ctx, span, logger := h.startRequest(r, "transport.ListIncidents")
+	var err error
+	defer func() { endSpan(span, err) }()
+	r = r.WithContext(ctx)
+	identity, ok := h.authenticateIncident(w, r)
+	if !ok {
+		return
+	}
+	ctx = observability.WithUserID(ctx, identity.SubjectID.String())
+	logger = observability.AddPersistentAttributes(ctx, h.logger, "transport")
+	incidents, err := h.incidentService.ListIncidents(ctx, identity)
+	if err != nil {
+		logger.WarnContext(ctx, "incident list request failed")
+		writeError(w, err)
+		return
+	}
+	response := make([]incidentResponse, 0, len(incidents))
+	for _, incident := range incidents {
+		response = append(response, toIncidentResponse(incident))
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
 func (h IncidentHandler) PatchIncident(w http.ResponseWriter, r *http.Request) {
 	ctx, span, logger := h.startRequest(r, "transport.PatchIncident")
 	var err error
@@ -163,8 +188,12 @@ func (h IncidentHandler) GetIncident(w http.ResponseWriter, r *http.Request) {
 func (h IncidentHandler) authenticateIncident(w http.ResponseWriter, r *http.Request) (application.Identity, bool) {
 	identity, err := h.authorizer.AuthenticateIncident(r)
 	if err != nil {
-		observability.AddPersistentAttributes(r.Context(), h.logger, "transport").WarnContext(r.Context(), "incident authentication failed", "error", err)
-		http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
+		status := http.StatusUnauthorized
+		if errors.Is(err, auth.ErrAuthUnavailable) {
+			status = http.StatusServiceUnavailable
+		}
+		observability.AddPersistentAttributes(r.Context(), h.logger, "transport").WarnContext(r.Context(), "incident authentication failed", "status", status)
+		http.Error(w, http.StatusText(status), status)
 		return application.Identity{}, false
 	}
 	return identity, true
@@ -264,7 +293,7 @@ func writeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, application.ErrIncidentNotFound):
 		http.Error(w, err.Error(), http.StatusNotFound) // 404: no incident with that ID
 	case errors.Is(err, application.ErrUnauthorized):
-		http.Error(w, err.Error(), http.StatusForbidden) // 403: known user, action not allowed
+		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 	default:
 		// 500: our fault. Do not send internal details (e.g. database errors) to the client;
 		// they are already logged by the layer where they happened.

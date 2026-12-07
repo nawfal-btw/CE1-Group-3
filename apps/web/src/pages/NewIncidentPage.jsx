@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createIncident, getIncidentOptions } from '../api/incidents.js'
 
 // Every input starts empty. All values are kept as text while the user types;
@@ -13,18 +13,23 @@ const EMPTY_FORM = {
   longitude: '',
 }
 
-export default function NewIncidentPage({ onCreated, onCancel }) {
+export default function NewIncidentPage({ onCreated, onCancel, onFailure }) {
   const [form, setForm] = useState(EMPTY_FORM)
   const [options, setOptions] = useState(null) // the lists for the dropdowns, from the backend
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const pending = useRef(false)
 
   // Load the dropdown options once, when the page opens.
   useEffect(() => {
+    let active = true
     getIncidentOptions()
-      .then(setOptions)
-      .catch((err) => setError(`Could not load form options: ${err.message}`))
-  }, [])
+      .then((options) => { if (active) setOptions(options) })
+      .catch((err) => {
+        if (active && !onFailure(err)) setError(`Could not load form options: ${err.message}`)
+      })
+    return () => { active = false }
+  }, [onFailure])
 
   // One handler for every input: the input's "name" says which field of the form to update.
   function handleChange(event) {
@@ -34,6 +39,8 @@ export default function NewIncidentPage({ onCreated, onCancel }) {
 
   async function handleSubmit(event) {
     event.preventDefault() // stop the browser from reloading the page
+    if (pending.current) return
+    pending.current = true
     setError('')
     setSubmitting(true)
     try {
@@ -41,8 +48,9 @@ export default function NewIncidentPage({ onCreated, onCancel }) {
       onCreated(incident)
     } catch (err) {
       // Keep what the user typed and show the backend's reason (e.g. a 400 from the domain).
-      setError(err.message)
+      if (!onFailure(err)) setError(err.message)
     } finally {
+      pending.current = false
       setSubmitting(false)
     }
   }

@@ -1,2 +1,14 @@
 # Local Kubernetes secrets
 k8s/postgres-secret.yaml
+
+# Local authentication infrastructure secrets and exports
+infra/auth/.env
+infra/auth/.env.*
+!infra/auth/.env.example
+infra/auth/local/
+
+# Local integration application database secrets and artifacts
+infra/app/.env
+infra/app/.env.*
+!infra/app/.env.example
+infra/app/local/

@@ -120,3 +120,45 @@ button.link {
   background: #ffe3e3;
   color: #610316;
 }
+
+
+.session-controls {
+  max-width: 640px;
+  margin: 16px auto;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+}
+
+.incident-list {
+  display: grid;
+  gap: 16px;
+}
+
+.incident {
+  padding: 16px;
+  border: 1px solid #e4e7eb;
+  border-radius: 4px;
+}
+
+.incident h3 {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.incident dl {
+  display: grid;
+  grid-template-columns: 100px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.incident dt {
+  font-weight: 600;
+}
+
+.incident dd {
+  margin: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}

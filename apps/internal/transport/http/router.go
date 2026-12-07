@@ -33,6 +33,7 @@ func (h Handler) Routes() http.Handler {
 	// The literal path wins over the {id} wildcard below, so "options" is never parsed as an ID.
 	mux.HandleFunc("GET /v1/incident/options", h.incidentHandler.GetIncidentOptions)
 	mux.HandleFunc("GET /v1/incident/{id}", h.incidentHandler.GetIncident)
+	mux.HandleFunc("GET /v1/incident", h.incidentHandler.ListIncidents)
 	mux.HandleFunc("POST /v1/incident", h.incidentHandler.PostIncident)
 	mux.HandleFunc("PATCH /v1/incident/{id}", h.incidentHandler.PatchIncident)
 

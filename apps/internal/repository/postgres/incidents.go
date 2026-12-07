@@ -58,6 +58,23 @@ func (r *IncidentRepo) PatchIncident(ctx context.Context, incident *domain.Incid
 	return nil
 }
 
+// ListIncidents deliberately has no filter or pagination for the complete-list prototype.
+func (r *IncidentRepo) ListIncidents(ctx context.Context) (incidents []*domain.Incident, err error) {
+	ctx, span := r.tracer.Start(ctx, "repository.ListIncidents")
+	defer func() { endSpan(span, err) }()
+	var rows []incidentRow
+	err = r.db.WithContext(ctx).Order("created_at_utc ASC NULLS FIRST").Order("id ASC").Find(&rows).Error
+	if err != nil {
+		observability.AddPersistentAttributes(ctx, r.logger, "repository").ErrorContext(ctx, "incident listing failed", "error", err)
+		return nil, err
+	}
+	incidents = make([]*domain.Incident, 0, len(rows))
+	for _, row := range rows {
+		incidents = append(incidents, rowToIncident(row))
+	}
+	return incidents, nil
+}
+
 func (r *IncidentRepo) GetIncident(ctx context.Context, id domain.IncidentID) (incident *domain.Incident, err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.GetIncident")
 	defer func() { endSpan(span, err) }()

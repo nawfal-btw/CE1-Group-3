@@ -54,12 +54,14 @@ type LocationInput struct {
 }
 
 type IncidentRepository interface {
+	ListIncidents(context.Context) ([]*domain.Incident, error)
 	PostIncident(context.Context, *domain.Incident) error
 	PatchIncident(context.Context, *domain.Incident) error
 	GetIncident(context.Context, domain.IncidentID) (*domain.Incident, error)
 }
 
 type IncidentAuthorizer interface {
+	AuthorizeListIncidents(context.Context, Identity) error
 	AuthorizePostIncident(context.Context, Identity) error
 	AuthorizePatchIncident(context.Context, Identity, uuid.UUID) error
 	AuthorizeGetIncident(context.Context, Identity, uuid.UUID) error
@@ -122,6 +124,32 @@ func (s IncidentService) PostIncident(ctx context.Context, identity Identity, in
 	}
 	logger.InfoContext(ctx, "incident posted", "incident_id", incident.ID)
 	return fromDomainIncident(incident), nil
+}
+
+// ListIncidents returns the complete collection only after authorization.
+func (s IncidentService) ListIncidents(ctx context.Context, identity Identity) (result []*Incident, err error) {
+	ctx, span := s.tracer.Start(ctx, "application.ListIncidents")
+	defer func(start time.Time) {
+		endSpan(span, err)
+		s.recordLatency(ctx, "list_incidents", start)
+	}(time.Now())
+	if authorizationErr := s.authorizer.AuthorizeListIncidents(ctx, identity); authorizationErr != nil {
+		s.recordAuthorization(ctx, "list_incidents", "denied")
+		return nil, errors.Join(ErrUnauthorized, authorizationErr)
+	}
+	s.recordAuthorization(ctx, "list_incidents", "success")
+	incidents, err := s.incidents.ListIncidents(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result = make([]*Incident, 0, len(incidents))
+	for _, incident := range incidents {
+		if _, err := domain.GetIncident(incident); err != nil {
+			return nil, err
+		}
+		result = append(result, fromDomainIncident(incident))
+	}
+	return result, nil
 }
 
 func (s IncidentService) PatchIncident(ctx context.Context, identity Identity, id uuid.UUID, input IncidentInput) (result *Incident, err error) {

@@ -16,3 +16,9 @@ This directory contains immutable `golang-migrate` schema versions. Every shared
 | 000003 | Creates the `resources` table (each resource belongs to an agency) |
 | 000004 | Creates the `allocations` table (links resources to incidents; one active allocation per resource) |
 | 000005 | `incidents.created_at_utc` defaults to the insert time |
+
+| 000006 | Creates the separate auth schema: identities, one-time login transactions and sessions |
+
+Migration 000006 preserves the isolated authentication DDL and requires schema/table creation privileges. No extra PostgreSQL extensions are required on PostgreSQL 17; gen_random_uuid() used by existing migrations is built in. Its down migration drops only its three tables and schema, without CASCADE. Existing migrations remain immutable.
+
+Local integration database and golang-migrate commands: [infra/app/README.md](../../../infra/app/README.md). Apply numbered migrations only; do not separately apply infra/auth/persistence/schema.sql to the same database.
