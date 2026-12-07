@@ -30,8 +30,7 @@ Each layer has its own DTO. The caller converts to the next layer's DTO. Reposit
 Keycloak is the sole authentication authority.
 
 - Clients send `Authorization: Bearer <access-token>` on every protected request.
-- The Fyne client uses browser-based OAuth authorization-code flow with PKCE. It never receives a password.
-- The API accepts no `X-Dev-User` or alternate authentication path.
+- The Fyne client uses browser-based OAuth authorization-code flow with PKCE. It receives a 4-digit pin.
 - Middleware validates issuer, signing key, expiry, audience, subject, and exactly one recognised role.
 - Invalid or malformed tokens return `401 Unauthorized`.
 - The token subject equals `users.id`. A valid token without an active user record returns `403 Forbidden`.
@@ -84,7 +83,6 @@ Policies may use these facts when constructing scope or deciding actions:
 
 - Own agency.
 - Shared coalition captured for the incident.
-- Current or proposed incident ownership.
 - Pending named ownership transfer.
 - Resource allocation and accepted assignment.
 - Active assignment crew membership.
@@ -100,6 +98,8 @@ Policies may use these facts when constructing scope or deciding actions:
 
 Resource eligibility rules are JSON configuration outside compiled source. They may map incident types to resource types/capabilities. Missing rules add no eligibility restriction beyond visibility and availability. Configuration may be applied by restart/redeploy or runtime reload.
 
+Do it in Postgres
+
 ## Data Model Boundaries
 
 Existing migrations are the baseline for agencies, users, resources, incidents, and assignments. Add forward-only migrations for coalition membership/history, incident ownership, ownership transfers, contributions and field decisions, crew membership, visibility history, and audit records. Do not rewrite applied migrations in deployed environments.
@@ -108,10 +108,10 @@ Existing migrations are the baseline for agencies, users, resources, incidents, 
 
 ### Ownership And Visibility
 
-- Creating an incident requires a dispatcher. The authenticated dispatcher becomes `owner_user_id`; their agency becomes `owner_agency_id`.
+- Creating an incident requires a call-taker. The call-taker assigns a dispatcher that becomes the owner: `owner_user_id`; their agency becomes `owner_agency_id`.
 - Only the current owner updates canonical incident fields, resolves, cancels, closes, or starts ownership transfer.
-- Dispatchers can read incidents owned by their agency or a shared coalition agency, plus incidents they previously owned or are named to receive.
-- Call-takers can read every incident.
+- Dispatchers can read incidents owned by their agency or a shared coalition.
+- Call-takers can read every incident in their coalition.
 - An external agency becomes involved when one of its resources is requested. A declined request revokes that request's visibility. Accepted/completed involvement remains visible for the incident lifetime.
 - A responder is involved when named on an accepted assignment or registered in its active crew.
 
@@ -121,7 +121,7 @@ Contributions are the only non-owner mechanism for proposing canonical incident 
 
 | Rule | Behavior |
 |---|---|
-| Who may submit | Call-takers, dispatchers with read visibility, and responders with an accepted assignment or active crew membership. |
+| Who may submit | Call-takers, dispatchers with read visibility, and responders or active crew membership assigned to that incident |
 | Content | Any mutable incident field: type, priority, description, and location fields. |
 | Before review | Contributor may edit or cancel. |
 | Review | Owner starts review, permanently locking the contribution. |
@@ -129,14 +129,6 @@ Contributions are the only non-owner mechanism for proposing canonical incident 
 | Conflict | Owner sees canonical and proposed values, then explicitly chooses merge or reject. |
 | Audit | Original content and all decisions persist permanently. |
 
-### Ownership Transfer
-
-- Current owner requests transfer to one named active dispatcher.
-- Cross-agency recipient must belong to an agency with an accepted or active assignment on the incident.
-- At most one transfer is pending.
-- Proposed owner accepts or declines; initiating owner cancels.
-- Pending transfer does not change authority. Acceptance atomically replaces both owner fields.
-- Expiry is seven days. Decline, cancellation, and expiry leave ownership unchanged.
 
 ### Lifecycle
 
@@ -157,7 +149,7 @@ Owners may patch and review contributions in Open, In Progress, Resolved, and Ca
 
 - A resource has agency, display name, canonical type, optional local type, availability, optional home location, and attributes.
 - Administrative availability is `available` or `out_of_service`.
-- Requested/accepted assignments make a resource operationally busy; assignment state is authoritative for busyness.
+- Requested/accepted assignments make a resource operationally busy; assignment state determines busyness.
 - Archiving prevents selection and new assignments. A resource with an active assignment cannot be archived.
 - Restoring an archived resource makes it selectable only when administratively available.
 - Site administrators administer only resources in their agency.
@@ -173,34 +165,33 @@ Owners may patch and review contributions in Open, In Progress, Resolved, and Ca
 
 | State | Allowed transitions |
 |---|---|
-| Requested | Accept, reject, cancel |
-| Accepted | Complete, cancel |
+| Requested | Accept(Responder), reject(Responder), cancel(Dispatcher) |
+| Accepted | Complete(Responder), cancel(Responder) |
 | Rejected, Cancelled, Completed | Terminal |
 
 - One resource may have one active assignment (`requested` or `accepted`) at a time.
-- Owner, call-takers, and responders with an accepted assignment on the incident may request another resource.
-- Owner, requester, and assigned responder may cancel a non-terminal assignment.
-- An active responder of the resource's agency accepts, rejects, or completes. The responder must be named on the assignment or an active crew member of that resource.
+- Owner may request another resource. Call-takers, and responders with an accepted assignment on the incident may request additional resources but requires confirmation from dispatcher
 - Completing releases only that resource and does not change incident state.
-- The responder on the vehicle client may add or remove additional active crew members for an accepted assignment.
+- The responder on the vehicle client may add or remove additional active crew members present in the vehicle for an accepted assignment.
 
 ## API
 
 All collection endpoints apply scope first, then filters. Filters may narrow but never broaden visibility. Invalid filters return `400`. Valid empty results return `200` with an empty collection. Collections use bounded `limit` and opaque `cursor` pagination.
 
-### Identity
+### Identity and Options
 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/v1/me` | Return subject, role, agency, and agency name. |
+| GET | `/api/v1/opt/incident` | Configured incident values. |
+| GET | `/api/v1/opt/resources` | Configured resource values. |
 
 ### Operational Incidents
 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/v1/ops/incidents` | Scoped list. Filters: `status`, `agencyId`, `priority`, `type`, `limit`, `cursor`. Defaults to Open, In Progress, Cancelled. |
-| POST | `/api/v1/ops/incidents` | Create Open incident; caller becomes owner. |
-| GET | `/api/v1/ops/incidents/options` | Configured incident types and priorities. |
+| POST | `/api/v1/ops/incidents` | Create Open incident; dispatcher becomes owner. |
 | GET | `/api/v1/ops/incidents/{incidentId}` | Scoped incident detail. |
 | PATCH | `/api/v1/ops/incidents/{incidentId}` | Owner updates canonical fields. |
 | POST | `/api/v1/ops/incidents/{incidentId}/resolve` | Resolve and release active assignments. |
@@ -209,7 +200,7 @@ All collection endpoints apply scope first, then filters. Filters may narrow but
 | GET | `/api/v1/ops/incidents/{incidentId}/assignments` | Scoped incident assignments. Filters: `status`, `limit`, `cursor`. |
 | POST | `/api/v1/ops/incidents/{incidentId}/assignments` | Request a resource. |
 
-### Contributions And Ownership Transfer
+### Contributions 
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -219,10 +210,6 @@ All collection endpoints apply scope first, then filters. Filters may narrow but
 | POST | `/api/v1/ops/incidents/{incidentId}/contributions/{contributionId}/review` | Owner starts review and locks contribution. |
 | POST | `/api/v1/ops/incidents/{incidentId}/contributions/{contributionId}/fields/{fieldName}/merge` | Owner merges a field. |
 | POST | `/api/v1/ops/incidents/{incidentId}/contributions/{contributionId}/fields/{fieldName}/reject` | Owner rejects a field. |
-| GET/POST | `/api/v1/ops/incidents/{incidentId}/ownership-transfer` | Read pending transfer or create one. |
-| POST | `/api/v1/ops/incidents/{incidentId}/ownership-transfer/accept` | Proposed owner accepts. |
-| POST | `/api/v1/ops/incidents/{incidentId}/ownership-transfer/decline` | Proposed owner declines. |
-| POST | `/api/v1/ops/incidents/{incidentId}/ownership-transfer/cancel` | Initiator cancels. |
 
 ### Assignments And Crew
 
@@ -235,7 +222,6 @@ All collection endpoints apply scope first, then filters. Filters may narrow but
 | POST | `/api/v1/ops/assignments/{assignmentId}/cancel` | Cancel non-terminal assignment. |
 | POST | `/api/v1/ops/assignments/{assignmentId}/complete` | Complete accepted assignment. |
 | GET/POST | `/api/v1/ops/assignments/{assignmentId}/crew` | List crew or add responder to accepted assignment. |
-| POST | `/api/v1/ops/assignments/{assignmentId}/crew/{userId}/leave` | End crew membership. |
 
 ### Operational Reference Views
 

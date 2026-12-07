@@ -7,7 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -43,7 +43,7 @@ func NewUserService(userRepository UserRepository, logger *slog.Logger, tracer t
 // find the agency of every authenticated person; GET /api/v1/me uses it to return the profile.
 func (s UserService) GetUser(ctx context.Context, id uuid.UUID) (result *User, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.GetUser")
-	defer func() { observability.EndSpan(span, err) }()
+	defer func() { support.EndSpan(span, err) }()
 
 	user, found, err := s.userRepository.GetUser(ctx, id)
 	if err != nil {

@@ -13,7 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -194,11 +194,11 @@ func (h AssignmentHandler) listBy(w http.ResponseWriter, r *http.Request, spanNa
 // authenticated identity, run the endpoint-specific work and write the JSON response or error.
 func (h AssignmentHandler) serve(w http.ResponseWriter, r *http.Request, spanName string,
 	work func(ctx context.Context, identity application.Identity) (status int, body any, err error)) {
-	ctx, span := observability.AddMetadataToReq(r, h.tracer, spanName)
+	ctx, span := support.AddMetadataToReq(r, h.tracer, spanName)
 	var err error
-	defer func() { observability.EndSpan(span, err) }()
+	defer func() { support.EndSpan(span, err) }()
 	r = r.WithContext(ctx)
-	logger := observability.AddPersistentAttributes(ctx, h.logger, "transport")
+	logger := support.AddPersistentAttributes(ctx, h.logger, "transport")
 
 	identity, ok := identityFromContext(r)
 	if !ok {

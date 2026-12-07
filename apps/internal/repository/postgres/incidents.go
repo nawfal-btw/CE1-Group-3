@@ -8,16 +8,29 @@ import (
 
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
+
 type IncidentRepository struct {
 	orm    *gorm.DB
 	logger *slog.Logger
 	tracer trace.Tracer
+}
+
+type incidentRow struct {
+	ID                  uuid.UUID `gorm:"column:id;type:uuid;primaryKey"`
+	Type                *int16    `gorm:"column:type"`
+	Status              *int8     `gorm:"column:status"`
+	Priority            *int8     `gorm:"column:priority"`
+	Latitude            *float64  `gorm:"column:latitude"`
+	Longitude           *float64  `gorm:"column:longitude"`
+	Address             *string   `gorm:"column:address"`
+	LocationDescription *string   `gorm:"column:location_description"`
+	Description         *string   `gorm:"column:description"`
 }
 
 func NewIncidentRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Tracer) *IncidentRepository {
@@ -29,7 +42,7 @@ func NewIncidentRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Trace
 
 func (r *IncidentRepository) CreateIncident(ctx context.Context, createIncidentDom *domain.CreateIncidentDom) (_ *domain.Incident, err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.PostIncident")
-	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
+	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
 	incidentDom, domainErr := domain.CreateIncident(createIncidentDom)
 	if domainErr != nil {
@@ -47,7 +60,7 @@ func (r *IncidentRepository) CreateIncident(ctx context.Context, createIncidentD
 
 func (r *IncidentRepository) PatchIncident(ctx context.Context, patchIncidentDom *domain.PatchIncidentDom) (_ *domain.Incident, err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.PatchIncident")
-	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
+	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
 	// using generic domain trace wrapper: bit verbose but should standardize domain tracing
 	var patchedIncidentDom *domain.Incident
@@ -88,7 +101,29 @@ func (r *IncidentRepository) PatchIncident(ctx context.Context, patchIncidentDom
 
 func (r *IncidentRepository) GetIncident(ctx context.Context, id domain.IncidentID) (incident *domain.Incident, err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.GetIncident")
-	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
+	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
+
+	var row incidentRow
+	err = r.orm.WithContext(ctx).First(&row, "id = ?", uuid.UUID(id)).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// Return the domain's error, not GORM's: the layers above must not depend on GORM,
+		// and the transport layer maps ErrNotFound to HTTP 404.
+		r.logger.WarnContext(ctx, "incident not found", "incident_id", id)
+		return nil, domain.ErrIncidentNotFound
+	}
+	if err != nil {
+		r.logger.ErrorContext(ctx, "incident lookup failed", "incident_id", id, "error", err)
+		return nil, err
+	}
+	incidentDom := rowToIncident(row)
+	if err = domain.ValidateIncident(incidentDom); err != nil {
+		r.logger.ErrorContext(ctx, "invalid incident", "incident_id", id, "error", err)
+	}
+	return incidentDom, err
+}
+func (r *IncidentRepository) ListIncidents(ctx context.Context, user ) (incident *domain.Incident, err error) {
+	ctx, span := r.tracer.Start(ctx, "repository.GetIncident")
+	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
 	var row incidentRow
 	err = r.orm.WithContext(ctx).First(&row, "id = ?", uuid.UUID(id)).Error
@@ -111,17 +146,6 @@ func (r *IncidentRepository) GetIncident(ctx context.Context, id domain.Incident
 
 // incidentRow is deliberately separate from domain.Incident so GORM remains a
 // repository concern. A nil column value maps to an uninitialized domain field.
-type incidentRow struct {
-	ID                  uuid.UUID `gorm:"column:id;type:uuid;primaryKey"`
-	Type                *int16    `gorm:"column:type"`
-	Status              *int8     `gorm:"column:status"`
-	Priority            *int8     `gorm:"column:priority"`
-	Latitude            *float64  `gorm:"column:latitude"`
-	Longitude           *float64  `gorm:"column:longitude"`
-	Address             *string   `gorm:"column:address"`
-	LocationDescription *string   `gorm:"column:location_description"`
-	Description         *string   `gorm:"column:description"`
-}
 
 func (incidentRow) TableName() string {
 	return "incidents"

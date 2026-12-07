@@ -7,7 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
 )
@@ -33,7 +33,7 @@ func NewUserRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Tracer) *
 // found is false when there is no such user.
 func (r *UserRepository) GetUser(ctx context.Context, id uuid.UUID) (user *domain.User, found bool, err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.GetUser")
-	defer func() { observability.EndSpan(span, err) }()
+	defer func() { support.EndSpan(span, err) }()
 
 	var row userRow
 	err = r.orm.WithContext(ctx).
@@ -46,7 +46,7 @@ func (r *UserRepository) GetUser(ctx context.Context, id uuid.UUID) (user *domai
 		return nil, false, nil
 	}
 	if err != nil {
-		observability.AddPersistentAttributes(ctx, r.logger, "repository").ErrorContext(ctx, "user lookup failed", "user_id", id, "error", err)
+		support.AddPersistentAttributes(ctx, r.logger, "repository").ErrorContext(ctx, "user lookup failed", "user_id", id, "error", err)
 		return nil, false, err
 	}
 	return &domain.User{ID: row.ID, AgencyID: row.AgencyID, AgencyName: row.AgencyName, Name: row.Name}, true, nil

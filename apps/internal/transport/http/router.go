@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	application "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -199,7 +199,7 @@ func (h Handler) authMiddleware(next http.Handler) http.Handler {
 		identity.AgencyID = user.AgencyID
 
 		r = WithIdentity(r, identity)
-		ctx := observability.WithUserID(r.Context(), identity.SubjectID.String())
+		ctx := support.WithUserID(r.Context(), identity.SubjectID.String())
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -212,7 +212,7 @@ func (h Handler) tracingMiddleware(next http.Handler) http.Handler {
 		if requestID == "" {
 			requestID = uuid.NewString()
 		}
-		ctx = observability.AddMetadataToContext(ctx, observability.RequestMetadata{
+		ctx = support.AddMetadataToContext(ctx, support.RequestMetadata{
 			RequestID: requestID,
 			Method:    r.Method,
 		})

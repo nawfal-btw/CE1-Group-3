@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -70,7 +70,7 @@ func NewIncidentService(incidentRepository IncidentRepository, logger *slog.Logg
 
 func (s IncidentService) CreateIncident(ctx context.Context, identity Identity, createIncidentCmd CreateIncidentCommand) (_ *IncidentResponse, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.CreateIncident")
-	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
+	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
 	if err = authorize(identity, ActionCreateIncident); err != nil {
 		s.logger.WarnContext(ctx, "incident creation denied", "error", err)
@@ -91,7 +91,7 @@ func (s IncidentService) CreateIncident(ctx context.Context, identity Identity, 
 
 func (s IncidentService) PatchIncident(ctx context.Context, identity Identity, patchIncidentCmd PatchIncidentCommand) (_ *IncidentResponse, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.PatchIncident")
-	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
+	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
 	if err = authorize(identity, patchAction(patchIncidentCmd)); err != nil {
 		s.logger.WarnContext(ctx, "incident patch denied", "incident_id", patchIncidentCmd.ID, "error", err)
@@ -109,23 +109,27 @@ func (s IncidentService) PatchIncident(ctx context.Context, identity Identity, p
 
 func (s IncidentService) GetIncident(ctx context.Context, identity Identity, id uuid.UUID) (result *IncidentResponse, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.GetIncident")
-	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
+	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
 	incident, err := s.incidentRepository.GetIncident(ctx, domain.IncidentID(id))
 	if err != nil {
 		s.logger.WarnContext(ctx, "incident not found", "incident_id", id, "error", err)
-		return nil, err
-	}
-	// keep tracing out of domain
-	domainCtx, domainSpan := s.tracer.Start(ctx, "domain.GetIncident")
-	incident, domainErr := domain.GetIncident(incident)
-	observability.EndSpan(domainSpan, domainErr)
-
-	if domainErr != nil {
-		observability.AddPersistentAttributes(domainCtx, s.logger, "domain").ErrorContext(domainCtx, "stored incident failed validation", "incident_id", id, "error", domainErr)
-		return nil, domainErr
 	}
 	return fromDomainIncident(incident), nil
+}
+
+func (s IncidentService) ListIncidents(ctx context.Context, identity Identity) (_ []IncidentResponse, err error) {
+	ctx, span := s.tracer.Start(ctx, "application.ListIncidents")
+	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
+	incidents, err := s.incidentRepository.ListIncidents()
+	if err != nil {
+		s.logger.WarnContext(ctx, "incident error", "user_id", identity.SubjectID, "error", err)
+	}
+	incidentResponse := make([]IncidentResponse, len(incidents))
+	for i, n := range incidents {
+		incidentResponse[i] = *fromDomainIncident(n)
+	}
+	return incidentResponse, err
 }
 
 // patchAction says which permission a patch needs: changing only the description is allowed to

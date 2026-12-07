@@ -7,7 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	application "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
-	observability "github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -65,9 +65,9 @@ func NewIncidentHandler(incidentService *application.IncidentService, logger *sl
 }
 
 func (h IncidentHandler) createIncident(w http.ResponseWriter, r *http.Request) {
-	ctx, span := observability.AddMetadataToReq(r, h.tracer, "transport.CreateIncident")
+	ctx, span := support.AddMetadataToReq(r, h.tracer, "transport.CreateIncident")
 	var err error
-	defer func() { observability.EndSpan(span, err) }()
+	defer func() { support.EndSpan(span, err) }()
 	r = r.WithContext(ctx)
 	identity, ok := identityFromContext(r)
 	if !ok {
@@ -92,9 +92,9 @@ func (h IncidentHandler) createIncident(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h IncidentHandler) patchIncident(w http.ResponseWriter, r *http.Request) {
-	ctx, span := observability.AddMetadataToReq(r, h.tracer, "transport.PatchIncident")
+	ctx, span := support.AddMetadataToReq(r, h.tracer, "transport.PatchIncident")
 	var err error
-	defer func() { observability.EndSpan(span, err) }()
+	defer func() { support.EndSpan(span, err) }()
 	r = r.WithContext(ctx)
 	identity, ok := identityFromContext(r)
 	if !ok {
@@ -125,9 +125,9 @@ func (h IncidentHandler) patchIncident(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h IncidentHandler) getIncident(w http.ResponseWriter, r *http.Request) {
-	ctx, span := observability.AddMetadataToReq(r, h.tracer, "transport.GetIncident")
+	ctx, span := support.AddMetadataToReq(r, h.tracer, "transport.GetIncident")
 	var err error
-	defer func() { observability.EndSpan(span, err) }()
+	defer func() { support.EndSpan(span, err) }()
 	r = r.WithContext(ctx)
 	identity, ok := identityFromContext(r)
 	if !ok {
@@ -138,19 +138,38 @@ func (h IncidentHandler) getIncident(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(r.PathValue("incidentID"))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		h.logger.WarnContext(ctx, "incident get request has invalid ID")
+		h.logger.WarnContext(ctx, "incident ID could not be parsed")
 		return
 	}
-	incident, err := h.incidentService.GetIncident(ctx, identity, id)
+	incidentResponse, err := h.incidentService.GetIncident(ctx, identity, id)
 	if err != nil {
 		h.logger.WarnContext(ctx, "incident get request failed", "incident_id", id, "error", err)
 		writeError(w, err) // 400 / 403 / 404 / 500, see helpers.go
 		return
 	}
-	writeJSON(w, http.StatusOK, toIncidentResponse(incident))
+	writeJSON(w, http.StatusOK, toIncidentResponse(incidentResponse))
 }
 
 func (h IncidentHandler) listIncidents(w http.ResponseWriter, r *http.Request) {
+	ctx, span := support.AddMetadataToReq(r, h.tracer, "transport.listIncidents")
+	var err error
+	defer func() { support.EndSpan(span, err) }()
+	r = r.WithContext(ctx)
+	identity, ok := identityFromContext(r)
+	if !ok {
+		err = errors.New("authenticated identity missing from request context")
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	incidents, err := h.incidentService.ListIncidents(ctx, identity)
+	if err != nil {
+		h.logger.WarnContext(ctx, "retrieving incidents resulted in error", "error", err)
+	}
+	incidentsResponse := make([]incidentResponse, len(incidents))
+	for i, n := range incidents {
+		incidentsResponse[i] = toIncidentResponse(&n)
+	}
+	writeJSON(w, http.StatusOK, incidentsResponse)
 }
 
 func (h IncidentHandler) resolveIncident(w http.ResponseWriter, r *http.Request) {

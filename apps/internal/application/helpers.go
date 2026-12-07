@@ -6,7 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -40,6 +40,6 @@ func traceDomain[T any](ctx context.Context, tracer trace.Tracer, name string, c
 	_, span := tracer.Start(ctx, name)
 
 	result, err := call()
-	observability.EndSpan(span, err)
+	support.EndSpan(span, err)
 	return result, err
 }

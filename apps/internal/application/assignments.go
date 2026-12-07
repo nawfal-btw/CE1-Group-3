@@ -10,7 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -85,8 +85,8 @@ func NewAssignmentService(
 // RequestAssignment asks for a resource to be sent to an incident. The identity is the dispatcher.
 func (s AssignmentService) RequestAssignment(ctx context.Context, identity Identity, input RequestAssignmentCommand) (result *Assignment, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.RequestAssignment")
-	defer func() { observability.EndSpan(span, err) }()
-	logger := observability.AddPersistentAttributes(ctx, s.logger, "application")
+	defer func() { support.EndSpan(span, err) }()
+	logger := support.AddPersistentAttributes(ctx, s.logger, "application")
 
 	if err = authorize(identity, ActionRequestAssignment); err != nil {
 		logger.WarnContext(ctx, "assignment request denied", "error", err)
@@ -111,7 +111,7 @@ func (s AssignmentService) RequestAssignment(ctx context.Context, identity Ident
 
 func (s AssignmentService) GetAssignment(ctx context.Context, identity Identity, id uuid.UUID) (result *Assignment, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.GetAssignment")
-	defer func() { observability.EndSpan(span, err) }()
+	defer func() { support.EndSpan(span, err) }()
 
 	assignment, err := s.loadAssignment(ctx, id)
 	if err != nil {
@@ -180,8 +180,8 @@ func (s AssignmentService) ListAssignments(ctx context.Context, identity Identit
 func (s AssignmentService) changeStatus(ctx context.Context, spanName string, identity Identity, action Action, ownAgencyOnly bool,
 	id uuid.UUID, change func(domain.Assignment, time.Time) (domain.Assignment, error)) (result *Assignment, err error) {
 	ctx, span := s.tracer.Start(ctx, spanName)
-	defer func() { observability.EndSpan(span, err) }()
-	logger := observability.AddPersistentAttributes(ctx, s.logger, "application")
+	defer func() { support.EndSpan(span, err) }()
+	logger := support.AddPersistentAttributes(ctx, s.logger, "application")
 
 	if err = authorize(identity, action); err != nil {
 		logger.WarnContext(ctx, "assignment status change denied", "assignment_id", id, "error", err)
@@ -228,7 +228,7 @@ func (s AssignmentService) loadAssignment(ctx context.Context, id uuid.UUID) (*d
 
 func (s AssignmentService) list(ctx context.Context, spanName string, load func(context.Context) ([]*domain.Assignment, error)) (result []*Assignment, err error) {
 	ctx, span := s.tracer.Start(ctx, spanName)
-	defer func() { observability.EndSpan(span, err) }()
+	defer func() { support.EndSpan(span, err) }()
 
 	assignments, err := load(ctx)
 	if err != nil {
