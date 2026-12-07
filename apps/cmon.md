@@ -1,169 +1,269 @@
-# Application Server
+# Application Server Design Guide
+
+## Scope
+
+The MVP includes operational incident coordination, assignments, resource/personnel administration, Keycloak authentication, and filtered operational views. System administration, coalition management are out of scope.
+
+## Architecture
+
+```text
+HTTP -> handler -> application service -> domain -> repository -> PostgreSQL
+```
+
+- Transport authenticates, decodes/encodes HTTP, and maps application errors to HTTP responses.
+- Application services authorize, coordinate repositories, define transaction boundaries, and convert application/domain DTOs.
+- Domain code validates values, state transitions, and invariants. It has no HTTP, database, or identity-provider dependency.
+- Repositories translate domain/application DTOs to database queries and rows. They never decide permissions.
+- Dependencies point inward: transport imports application; application imports domain; repositories import domain; application owns repository interfaces.
+
+Each layer has its own DTO. The caller converts to the next layer's DTO. Repositories alone convert domain objects to/from database rows.
+
+| Layer | Request type | Response type |
+|---|---|---|
+| Transport | `{verb}{object}Request` | `{object}Response` |
+| Application | `{Verb}{Object}Command` | `{Object}Result` |
+| Domain | `{Verb}{Object}Domain` | `{Object}` |
+| Repository | domain DTO | domain DTO |
+
+## Authentication And Identity
+
+Keycloak is the sole authentication authority.
+
+- Clients send `Authorization: Bearer <access-token>` on every protected request.
+- The Fyne client uses browser-based OAuth authorization-code flow with PKCE. It never receives a password.
+- The API accepts no `X-Dev-User` or alternate authentication path.
+- Middleware validates issuer, signing key, expiry, audience, subject, and exactly one recognised role.
+- Invalid or malformed tokens return `401 Unauthorized`.
+- The token subject equals `users.id`. A valid token without an active user record returns `403 Forbidden`.
+- Keycloak owns subject and role. PostgreSQL owns agency membership and all mutable operational relationships.
+
+The request identity contains subject ID, role, and agency ID only. Coalition membership, ownership, assignment state, crew membership, and visibility grants are loaded from PostgreSQL for each request.
+
+Runtime configuration supplies the Keycloak issuer URL, JWKS URL, API audience, and client IDs. The exact values vary by environment; token behavior does not.
+
+## Roles And Agencies
+
+Each user has exactly one role.
+
+| Role | Agency | MVP responsibility |
+|---|---|---|
+| Dispatcher | One EMS agency | Own and coordinate incidents; request resources. |
+| Responder | One EMS agency | Respond to and complete assignments; work as vehicle crew. |
+| Call-taker | One non-EMS call-taker agency | Read incidents and submit incident information. |
+| Site administrator | One agency | Manage that agency's profile, resources, and personnel. |
+
+Agencies may belong to multiple preconfigured, read-only coalitions. A shared coalition grants dispatcher read visibility of an incident. Coalition changes do not change access to existing incidents: visibility is based on the relationship at incident creation or involvement time.
+
+Personnel and resources belong to one agency while active. 
+
+## Authorization
+
+Authorization is enforced in the application layer through one shared policy based on role. subjectID and agencyID are only filters at the repository layers for fetching information
+
+- Handlers do not contain permission decisions.
+- Policies receive identity, named action, command context, and loaded resource facts where needed.
+- Policies return an action decision and, for reads, a generic visibility scope.
+- Scope contains identity facts and recognised access bases; repositories translate scope to SQL joins/predicates.
+- Repositories receive scope and filters, never HTTP requests, bearer tokens, or raw claims.
+- Collection reads are always database-scoped. Loading then filtering in memory is forbidden.
+
+### Lookup And Error Rules
+
+| Situation | Result |
+|---|---|
+| Invalid/missing token | `401 Unauthorized` |
+| Valid token, no active user | `403 Forbidden` |
+| Resource absent or outside visibility scope | `404 Not Found` |
+| Visible resource, action denied | `403 Forbidden` |
+| Valid workflow command in invalid state | `409 Conflict` |
+| Invalid request/filter | `400 Bad Request` |
+
+### Access Bases
+
+Policies may use these facts when constructing scope or deciding actions:
+
+- Own agency.
+- Shared coalition captured for the incident.
+- Current or proposed incident ownership.
+- Pending named ownership transfer.
+- Resource allocation and accepted assignment.
+- Active assignment crew membership.
+- Global call-taker incident read access.
+
+## Transactions, Audit, And Tests
+
+- A use case changing multiple resources runs in one database transaction at the application-service boundary. All changes commit or all roll back.
+- Persist one append-only audit record for every authorization-relevant incident action: ownership transfer, lifecycle transition, contribution decision, and assignment release.
+- Unit-test policy decisions. Integration-test scoped SQL and atomic workflows against PostgreSQL.
+
+## Operational Rule Configuration
+
+Resource eligibility rules are JSON configuration outside compiled source. They may map incident types to resource types/capabilities. Missing rules add no eligibility restriction beyond visibility and availability. Configuration may be applied by restart/redeploy or runtime reload.
+
+## Data Model Boundaries
+
+Existing migrations are the baseline for agencies, users, resources, incidents, and assignments. Add forward-only migrations for coalition membership/history, incident ownership, ownership transfers, contributions and field decisions, crew membership, visibility history, and audit records. Do not rewrite applied migrations in deployed environments.
+
+## Incident Design
+
+### Ownership And Visibility
+
+- Creating an incident requires a dispatcher. The authenticated dispatcher becomes `owner_user_id`; their agency becomes `owner_agency_id`.
+- Only the current owner updates canonical incident fields, resolves, cancels, closes, or starts ownership transfer.
+- Dispatchers can read incidents owned by their agency or a shared coalition agency, plus incidents they previously owned or are named to receive.
+- Call-takers can read every incident.
+- An external agency becomes involved when one of its resources is requested. A declined request revokes that request's visibility. Accepted/completed involvement remains visible for the incident lifetime.
+- A responder is involved when named on an accepted assignment or registered in its active crew.
+
+### Contributions
+
+Contributions are the only non-owner mechanism for proposing canonical incident changes.
+
+| Rule | Behavior |
+|---|---|
+| Who may submit | Call-takers, dispatchers with read visibility, and responders with an accepted assignment or active crew membership. |
+| Content | Any mutable incident field: type, priority, description, and location fields. |
+| Before review | Contributor may edit or cancel. |
+| Review | Owner starts review, permanently locking the contribution. |
+| Decision | Owner merges or rejects each proposed field independently. |
+| Conflict | Owner sees canonical and proposed values, then explicitly chooses merge or reject. |
+| Audit | Original content and all decisions persist permanently. |
+
+### Ownership Transfer
+
+- Current owner requests transfer to one named active dispatcher.
+- Cross-agency recipient must belong to an agency with an accepted or active assignment on the incident.
+- At most one transfer is pending.
+- Proposed owner accepts or declines; initiating owner cancels.
+- Pending transfer does not change authority. Acceptance atomically replaces both owner fields.
+- Expiry is seven days. Decline, cancellation, and expiry leave ownership unchanged.
+
+### Lifecycle
+
+| From | Action | To | Effect |
+|---|---|---|---|
+| Open | First assignment accepted | In Progress | Acceptance and transition are atomic. |
+| Open | Cancel | Cancelled | Cancel all active assignments atomically. |
+| In Progress | Resolve | Resolved | Cancel all active assignments atomically. |
+| In Progress | Cancel | Cancelled | Cancel all active assignments atomically. |
+| Resolved | Close | Closed | All contribution fields must be merged or rejected. |
+| Cancelled | Close | Closed | All contribution fields must be merged or rejected. |
+
+Owners may patch and review contributions in Open, In Progress, Resolved, and Cancelled states. Contributors may submit/edit unlocked contributions in those states. Closed incidents are immutable.
+
+## Resource, Personnel, And Assignment Design
+
+### Resources
+
+- A resource has agency, display name, canonical type, optional local type, availability, optional home location, and attributes.
+- Administrative availability is `available` or `out_of_service`.
+- Requested/accepted assignments make a resource operationally busy; assignment state is authoritative for busyness.
+- Archiving prevents selection and new assignments. A resource with an active assignment cannot be archived.
+- Restoring an archived resource makes it selectable only when administratively available.
+- Site administrators administer only resources in their agency.
+
+### Personnel
+
+- Personnel have availability `available` or `unavailable` and an active/archive lifecycle.
+- Archiving prevents new operational activity while retaining history. Restore does not restore past assignments or crew membership.
+- Site administrators create, update, archive, and restore personnel in their own agency only.
+- Role changes are performed in Keycloak, not through an API request body.
+
+### Assignments
+
+| State | Allowed transitions |
+|---|---|
+| Requested | Accept, reject, cancel |
+| Accepted | Complete, cancel |
+| Rejected, Cancelled, Completed | Terminal |
+
+- One resource may have one active assignment (`requested` or `accepted`) at a time.
+- Owner, call-takers, and responders with an accepted assignment on the incident may request another resource.
+- Owner, requester, and assigned responder may cancel a non-terminal assignment.
+- An active responder of the resource's agency accepts, rejects, or completes. The responder must be named on the assignment or an active crew member of that resource.
+- Completing releases only that resource and does not change incident state.
+- The responder on the vehicle client may add or remove additional active crew members for an accepted assignment.
 
 ## API
 
-An http request traverses from
+All collection endpoints apply scope first, then filters. Filters may narrow but never broaden visibility. Invalid filters return `400`. Valid empty results return `200` with an empty collection. Collections use bounded `limit` and opaque `cursor` pagination.
 
-```
-http -> application -
-  -> domain
-  -> repository
-```
+### Identity
 
-It traverses backwards from repository -> domain -> application -> http. Note that this is linear whereas forward traversal is not
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/v1/me` | Return subject, role, agency, and agency name. |
 
-Implementation-wise it runs as:
-Server -> Router/Mux -> Handler -> []Handler -> []Service -> []Repository
-[]: denotes the specific types: incident, assignment, resource, etc.
+### Operational Incidents
 
-### Router/Mux
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/v1/ops/incidents` | Scoped list. Filters: `status`, `agencyId`, `priority`, `type`, `limit`, `cursor`. Defaults to Open, In Progress, Cancelled. |
+| POST | `/api/v1/ops/incidents` | Create Open incident; caller becomes owner. |
+| GET | `/api/v1/ops/incidents/options` | Configured incident types and priorities. |
+| GET | `/api/v1/ops/incidents/{incidentId}` | Scoped incident detail. |
+| PATCH | `/api/v1/ops/incidents/{incidentId}` | Owner updates canonical fields. |
+| POST | `/api/v1/ops/incidents/{incidentId}/resolve` | Resolve and release active assignments. |
+| POST | `/api/v1/ops/incidents/{incidentId}/cancel` | Cancel and release active assignments. |
+| POST | `/api/v1/ops/incidents/{incidentId}/close` | Close resolved/cancelled incident after review. |
+| GET | `/api/v1/ops/incidents/{incidentId}/assignments` | Scoped incident assignments. Filters: `status`, `limit`, `cursor`. |
+| POST | `/api/v1/ops/incidents/{incidentId}/assignments` | Request a resource. |
 
-upon receiving a request, the mux is wrapped in middleware pre-routing: observability and authentication, and then routes the request the the handler function associated with the endpoint.
+### Contributions And Ownership Transfer
 
-### Request Propagation through Dependency Injection
+| Method | Path | Purpose |
+|---|---|---|
+| GET/POST | `/api/v1/ops/incidents/{incidentId}/contributions` | List visible contributions or submit one. |
+| GET/PATCH | `/api/v1/ops/incidents/{incidentId}/contributions/{contributionId}` | Read or edit an unlocked own contribution. |
+| POST | `/api/v1/ops/incidents/{incidentId}/contributions/{contributionId}/cancel` | Cancel unlocked own contribution. |
+| POST | `/api/v1/ops/incidents/{incidentId}/contributions/{contributionId}/review` | Owner starts review and locks contribution. |
+| POST | `/api/v1/ops/incidents/{incidentId}/contributions/{contributionId}/fields/{fieldName}/merge` | Owner merges a field. |
+| POST | `/api/v1/ops/incidents/{incidentId}/contributions/{contributionId}/fields/{fieldName}/reject` | Owner rejects a field. |
+| GET/POST | `/api/v1/ops/incidents/{incidentId}/ownership-transfer` | Read pending transfer or create one. |
+| POST | `/api/v1/ops/incidents/{incidentId}/ownership-transfer/accept` | Proposed owner accepts. |
+| POST | `/api/v1/ops/incidents/{incidentId}/ownership-transfer/decline` | Proposed owner declines. |
+| POST | `/api/v1/ops/incidents/{incidentId}/ownership-transfer/cancel` | Initiator cancels. |
 
-Each layer is associated with a struct (Handler, Service, ...). These structs have a dependency injection chain: Handler -> Service -> Repository
-Each method on these structs should be named in a similar manner h.xyz, s.xyz, r.xyz for corresponding structs associated with the different layers for an endpoint. Thus the dependency looks as below
+### Assignments And Crew
 
-Transport
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/v1/ops/assignments` | Scoped list. Filters: `incidentId`, `resourceId`, `status`, `agencyId`, `limit`, `cursor`. Defaults to active. |
+| GET | `/api/v1/ops/assignments/{assignmentId}` | Scoped assignment detail. |
+| POST | `/api/v1/ops/assignments/{assignmentId}/accept` | Accept request. |
+| POST | `/api/v1/ops/assignments/{assignmentId}/reject` | Reject request. |
+| POST | `/api/v1/ops/assignments/{assignmentId}/cancel` | Cancel non-terminal assignment. |
+| POST | `/api/v1/ops/assignments/{assignmentId}/complete` | Complete accepted assignment. |
+| GET/POST | `/api/v1/ops/assignments/{assignmentId}/crew` | List crew or add responder to accepted assignment. |
+| POST | `/api/v1/ops/assignments/{assignmentId}/crew/{userId}/leave` | End crew membership. |
 
-- `Handler` represents all routes and holds all dependencies (transport)
-  - `[]Handler` represents the handler for a group of endpoints (transport)
-    Application - `[]Service` represents that groups related services (application) - `[]Repository` represents those services database interactions (repository/postgres)
+### Operational Reference Views
 
-Domain is invoked within Service, not as a struct method on a dependency, but as free functions. Hence Domain functions should be isolated from all other layers, invoking only the file that specifies eligible values and transitions.
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/v1/ops/agencies` | Scoped agencies. Filters: `coalitionId`, `branch`, `limit`, `cursor`. |
+| GET | `/api/v1/ops/agencies/{agencyId}` | Scoped agency detail. |
+| GET | `/api/v1/ops/agencies/{agencyId}/resources` | Scoped agency resources. |
+| GET | `/api/v1/ops/agencies/{agencyId}/personnel` | Scoped agency personnel. |
+| GET | `/api/v1/ops/resources` | Scoped resources. Filters: `agencyId`, `type`, `status`, `incidentId`, `limit`, `cursor`. |
+| GET | `/api/v1/ops/resources/{resourceId}` | Scoped resource detail. |
+| GET | `/api/v1/ops/resources/{resourceId}/assignments` | Scoped resource history. |
+| GET | `/api/v1/ops/personnel` | Scoped personnel. Filters: `agencyId`, `role`, `availability`, `limit`, `cursor`. |
+| GET | `/api/v1/ops/personnel/{userId}` | Scoped personnel detail. |
+| GET | `/api/v1/ops/personnel/{userId}/assignments` | Scoped personnel assignment history. |
 
-Also, the Service -> Repository dependency is through a repo interface defined in application layer i.e. `struct []Repository interface` { func1(in) (out), func2(in) (out), ...}. It is only during composition in main.go we specify the Repository implementation from the repo layer
+### Site Administration
 
-### Data Transfer Objects
-
-Each layer has its own representation of the object in question (incident, assignment, etc.) for multiple reasons: some information is only available later, some is irrelevant to propagate downstream, so on so forth.
-
-Conversion to downstream representation is generally the responsibility of the upstream caller:
-Transport -> Application
-Application -> Domain
-
-Repository is the exception taking the canonical domain representation and doing the conversion to DB row itself. It is likewise responsible for returning domain objects for services that require fetching an object (GET, conditionally PATCH): domain in -> domain out is why making it an interface is convenient
-
-Hence, transport should import application, application should import domain, and repository should import domain. Repository should be self-contained: taking domain DTO as input and returning domain DTO as output. Repository functions should then implement the application specified repo interface
-
-Use naming convention:
-
-- Transport -> {verb}{Object}Req : e.g. createIncidentReq
-- Application -> {Verb}{Object}Cmd : e.g. CreateIncidentCmd
-- Domain -> {Verb}{Object}Dom : e.g. CreateIncidentDom
-  Note the casing: uppercase exports the struct/function, lowercase does not. For representations/functions that dont cross packages use lowercase.
-
-Despite sounding like functions these are structs. Endpoints vary in the information they take from the client. A GET request could contain only an ID embedded in the URI, whereas a POST would likely contain the whole object in JSON representation. Unmarshalling into a Go object would therefore also require different DTOs
-
-Only a single return struct should be defined at each layer. Regardless of _POST/PATCH/GET endpoint_, the DTOs during back-traversal should be identical. Variation would be in the amount/representation: hashmap (map{DTO}), array/slice ([]DTO), etc.
-
-- Transport -> {Object}{Response}
-- Application -> {Object}{Result}
-- Application -> {Object}
-- Repository -> domain.{Object}
-
-When constructing helper functions, consider if the utility they provide is generic like unmarshalling, conversion, and the like. Check if they're already present in helpers.go or add them if not.
-
-When an endpoint is dependent on the user in regards to IAM: carry the identity to the application layer. within the Service, ensure that the returned data is scoped according to the user, or denied flat out. This is most prominent during GET/PATCH, but POST request may require the identity nested within the object as well.
-
-### API routes
-
-- `ops` routes support day-to-day emergency coordination.
-- `site-admin` routes maintain the administrator's own agency profile.
-- `sys-admin` routes manage system-wide configuration and governance.
-- Operational visibility is scoped to the requester's dispatch centre, associated agencies, and interoperating agencies.
-- Site-administration visibility is scoped to agencies the administrator is responsible for.
-
-```text
-/api/v1
-  GET: Return authenticated user's profile and permissions.
-    /me
-
-  /ops
-    /incidents
-      GET: List visible incidents using operational filters.
-      POST: Create a new incident.
-      /{incidentId}
-        GET: Retrieve operational incident details.
-        PATCH: Update operational incident information.
-        /resolve
-          POST: Resolve incident and release active assignments.
-        /cancel
-          POST: Cancel incident and release active assignments.
-        /close
-          POST: Close a resolved incident.
-        /assignments
-          GET: List assignments associated with incident.
-          POST: Request a resource assignment.
-    /assignments
-      GET: List visible assignments requiring operational attention.
-      /{assignmentId}
-        GET: Retrieve operational assignment details.
-        /accept
-          POST: Accept a requested resource assignment.
-        /reject
-          POST: Reject a requested resource assignment.
-        /cancel
-          POST: Cancel an active resource assignment.
-        /complete
-          POST: Complete assignment and release resource.
-
-    /agencies
-      GET: List associated and interoperating agencies.
-      /{agencyId}
-        GET: Retrieve operational agency details.
-        /resources
-          GET: List agency resources visible to requester.
-        /operators
-          GET: List agency operators visible to requester.
-
-    /resources
-      GET: List resources visible to requester.
-      /{resourceId}
-        GET: Retrieve operational resource details.
-        /assignments
-          GET: List resource assignment history.
-
-    /operators
-      GET: List operators visible to requester.
-      /{operatorId}
-        GET: Retrieve operational operator details.
-        /assignments
-          GET: List operator assignment history.
-
-  /site-admin
-    /agency
-      GET: Retrieve the administrator's agency profile.
-      PATCH: Update the administrator's agency profile.
-      /resources
-        GET: List the agency's resources.
-        POST: Register a resource with the agency.
-        /{resourceId}
-          GET: Retrieve agency resource details.
-          PATCH: Update resource administrative details.
-          /availability
-            POST: Update resource functional availability.
-          /archive
-            POST: Archive a resource from agency operations.
-          /restore
-            POST: Restore an archived resource.
-      /operators
-        GET: List the agency's operators.
-        POST: Register an operator with the agency.
-        /{operatorId}
-          GET: Retrieve agency operator details.
-          PATCH: Update operator administrative details.
-          /availability
-            POST: Update operator functional availability.
-          /archive
-            POST: Archive an operator from agency operations.
-          /restore
-            POST: Restore an archived operator.
-
-  /sys-admin
-    # Reserved for future system-wide administration endpoints.
-
-  /events
-    GET: Open authenticated real-time event stream.
-```
+| Method | Path | Purpose |
+|---|---|---|
+| GET/PATCH | `/api/v1/site-admin/agency` | Read/update own agency profile. |
+| GET/POST | `/api/v1/site-admin/agency/resources` | List/onboard own-agency resources. |
+| GET/PATCH | `/api/v1/site-admin/agency/resources/{resourceId}` | Read/update own resource. |
+| POST | `/api/v1/site-admin/agency/resources/{resourceId}/availability` | Set availability. |
+| POST | `/api/v1/site-admin/agency/resources/{resourceId}/archive` | Archive inactive resource. |
+| POST | `/api/v1/site-admin/agency/resources/{resourceId}/restore` | Restore resource. |
+| GET/POST | `/api/v1/site-admin/agency/personnel` | List/onboard existing Keycloak subjects. |
+| GET/PATCH | `/api/v1/site-admin/agency/personnel/{userId}` | Read/update own personnel, excluding role. |
+| POST | `/api/v1/site-admin/agency/personnel/{userId}/availability` | Set availability. |
+| POST | `/api/v1/site-admin/agency/personnel/{userId}/archive` | Archive inactive personnel. |
+| POST | `/api/v1/site-admin/agency/personnel/{userId}/restore` | Restore personnel. |
