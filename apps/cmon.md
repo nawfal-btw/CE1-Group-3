@@ -18,6 +18,8 @@ HTTP -> handler -> application service -> domain -> repository -> PostgreSQL
 
 Each layer has its own DTO. The caller converts to the next layer's DTO. Repositories alone convert domain objects to/from database rows.
 
+Transport request DTOs belong in the existing HTTP file for the resource they represent: incident and contribution requests in `incidents.go`, assignment and crew requests in `assignments.go`, agency requests in `agencies.go`, resource requests in `resources.go`, and personnel requests in `operators.go`. Shared protocol primitives may live in `helpers.go`. Do not create catch-all DTO files such as `requests.go`.
+
 | Layer | Request type | Response type |
 |---|---|---|
 | Transport | `{verb}{object}Request` | `{object}Response` |

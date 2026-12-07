@@ -32,6 +32,35 @@ type patchIncidentRequest struct {
 	Location    locationRequest `json:"location"`
 }
 
+type listIncidentsRequest struct {
+	paginationRequest
+	Status   []string   `json:"status"`
+	AgencyID *uuid.UUID `json:"agencyId"`
+	Priority []string   `json:"priority"`
+	Type     []string   `json:"type"`
+}
+
+type listContributionsRequest struct {
+	paginationRequest
+}
+
+// contributionFieldsRequest lists the mutable canonical incident fields. Option preserves
+// omission versus a proposed JSON null value for partial proposals and edits.
+type contributionFieldsRequest struct {
+	Type        Option[string]  `json:"type"`
+	Priority    Option[string]  `json:"priority"`
+	Description Option[string]  `json:"description"`
+	Location    locationRequest `json:"location"`
+}
+
+type createContributionRequest struct {
+	contributionFieldsRequest
+}
+
+type patchContributionRequest struct {
+	contributionFieldsRequest
+}
+
 type incidentResponse struct {
 	ID          uuid.UUID        `json:"id"`
 	Type        *int16           `json:"type"`

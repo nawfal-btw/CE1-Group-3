@@ -23,6 +23,35 @@ type AssignmentHandler struct {
 	tracer            trace.Tracer
 }
 
+type listAssignmentsRequest struct {
+	paginationRequest
+	IncidentID *uuid.UUID `json:"incidentId"`
+	ResourceID *uuid.UUID `json:"resourceId"`
+	Status     []string   `json:"status"`
+	AgencyID   *uuid.UUID `json:"agencyId"`
+}
+
+type listIncidentAssignmentsRequest struct {
+	paginationRequest
+	Status []string `json:"status"`
+}
+
+type addCrewMemberRequest struct {
+	UserID uuid.UUID `json:"userId"`
+}
+
+// requestAssignmentRequest accepts optional operational context stored with the assignment.
+// The assigned responder is determined when a responder accepts the request.
+type requestAssignmentRequest struct {
+	ResourceID  uuid.UUID      `json:"resourceId"`
+	OperatorID  *uuid.UUID     `json:"operatorId"`
+	RequestNote Option[string] `json:"requestNote"`
+}
+
+type acceptAssignmentRequest struct {
+	ETA *time.Time `json:"eta"`
+}
+
 func NewAssignmentHandler(
 	assignmentService *application.AssignmentService,
 	logger *slog.Logger,
@@ -33,17 +62,6 @@ func NewAssignmentHandler(
 		logger:            logger.With("layer", "transport"),
 		tracer:            tracer,
 	}
-}
-
-// POST /ops/incidents/{incidentId}/assignments body.
-type requestAssignmentReq struct {
-	ResourceID uuid.UUID  `json:"resourceId"`
-	OperatorID *uuid.UUID `json:"operatorId"`
-}
-
-// POST /ops/assignments/{assignmentId}/accept body. The body is optional.
-type acceptAssignmentReq struct {
-	ETA *time.Time `json:"eta"` // RFC 3339, e.g. "2026-12-03T17:30:00Z"
 }
 
 type assignmentResponse struct {
@@ -75,13 +93,14 @@ func (h AssignmentHandler) requestAssignment(w http.ResponseWriter, r *http.Requ
 		if err != nil {
 			return 0, nil, fmt.Errorf("%w: %v", errBadRequest, err)
 		}
-		request, err := decodeJSON[requestAssignmentReq](r)
+		request, err := decodeJSON[requestAssignmentRequest](r)
 		if err != nil {
 			return 0, nil, fmt.Errorf("%w: invalid JSON body: %v", errBadRequest, err)
 		}
 		assignment, err := h.assignmentService.RequestAssignment(ctx, identity, application.RequestAssignmentCommand{
 			IncidentID: incidentID,
 			ResourceID: request.ResourceID,
+			// The current application command does not yet persist request notes.
 			OperatorID: request.OperatorID,
 		})
 		if err != nil {
@@ -112,7 +131,7 @@ func (h AssignmentHandler) acceptAssignment(w http.ResponseWriter, r *http.Reque
 			return 0, nil, fmt.Errorf("%w: %v", errBadRequest, err)
 		}
 		// io.EOF means the body was empty, which is allowed: accepting without an ETA.
-		request, err := decodeJSON[acceptAssignmentReq](r)
+		request, err := decodeJSON[acceptAssignmentRequest](r)
 		if err != nil && !errors.Is(err, io.EOF) {
 			return 0, nil, fmt.Errorf("%w: invalid JSON body: %v", errBadRequest, err)
 		}

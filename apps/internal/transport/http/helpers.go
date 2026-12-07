@@ -17,6 +17,13 @@ type Option[T any] struct {
 	Set   bool
 }
 
+// paginationRequest contains the collection controls shared by every list endpoint.
+// The handler is responsible for decoding the query string and enforcing its bounds.
+type paginationRequest struct {
+	Limit  *int    `json:"limit"`
+	Cursor *string `json:"cursor"`
+}
+
 func (field *Option[T]) UnmarshalJSON(data []byte) error {
 	field.Set = true
 	if string(data) == "null" {
