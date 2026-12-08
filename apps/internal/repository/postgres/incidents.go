@@ -79,7 +79,7 @@ func (r *IncidentRepository) PatchIncident(ctx context.Context, patchIncidentDom
 
 	// using generic domain trace wrapper: bit verbose but should standardize domain tracing
 	var patchedIncidentDom *domain.Incident
-	err = r.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = dbFromContext(ctx, r.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var currentRow incidentRow
 		// FOR UPDATE locks the row until the transaction ends: a second PATCH of the same
 		// incident waits here, so the two changes cannot overwrite each other.
@@ -144,7 +144,7 @@ func (r *IncidentRepository) TransitionIncident(ctx context.Context, id domain.I
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
 	var transitioned *domain.Incident
-	err = r.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = dbFromContext(ctx, r.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var currentRow incidentRow
 		if txErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&currentRow, "id = ?", uuid.UUID(id)).Error; txErr != nil {
 			if errors.Is(txErr, gorm.ErrRecordNotFound) {
@@ -165,11 +165,6 @@ func (r *IncidentRepository) TransitionIncident(ctx context.Context, id domain.I
 				return txErr
 			}
 		}
-		if action == domain.IncidentActionClose {
-			if txErr := ensureContributionFieldsDecided(tx, id); txErr != nil {
-				return txErr
-			}
-		}
 		return nil
 	})
 	return transitioned, err
@@ -178,13 +173,18 @@ func (r *IncidentRepository) TransitionIncident(ctx context.Context, id domain.I
 // releaseActiveAssignments will cancel requested and accepted assignments once their vertical
 // slice owns those records. It remains in this transaction so lifecycle release is atomic.
 func releaseActiveAssignments(tx *gorm.DB, incidentID domain.IncidentID, actorUserID uuid.UUID) error {
-	return nil
-}
-
-// ensureContributionFieldsDecided will reject closing while any contribution field remains
-// pending once the contribution vertical slice owns those records.
-func ensureContributionFieldsDecided(tx *gorm.DB, incidentID domain.IncidentID) error {
-	return nil
+	now := time.Now().UTC()
+	var resourceIDs []uuid.UUID
+	if err := tx.Table("assignments").Where("incident_id = ? AND status IN ?", uuid.UUID(incidentID), []string{"requested", "accepted"}).Pluck("resource_id", &resourceIDs).Error; err != nil {
+		return err
+	}
+	if err := tx.Table("assignments").Where("incident_id = ? AND status IN ?", uuid.UUID(incidentID), []string{"requested", "accepted"}).Updates(map[string]any{"status": "freed", "freed_by_user_id": actorUserID, "freed_at_utc": now}).Error; err != nil {
+		return err
+	}
+	if len(resourceIDs) == 0 {
+		return nil
+	}
+	return tx.Table("resources").Where("id IN ?", resourceIDs).Update("is_available", true).Error
 }
 
 func (r *IncidentRepository) GetIncidentOptions(ctx context.Context) (options domain.IncidentOptions, err error) {
@@ -252,7 +252,7 @@ func (r *IncidentRepository) ListIncidents(ctx context.Context, filter domain.Li
 }
 
 func (r *IncidentRepository) incidentVisibilityQuery(ctx context.Context, scope domain.IncidentVisibilityScope) (*gorm.DB, bool) {
-	query := r.orm.WithContext(ctx).Table("incidents AS i")
+	query := dbFromContext(ctx, r.orm).WithContext(ctx).Table("incidents AS i")
 	var visibility []string
 	var visibilityArgs []any
 	if scope.IncludeCoalitions {

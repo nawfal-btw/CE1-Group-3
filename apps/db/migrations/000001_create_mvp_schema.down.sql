@@ -1,7 +1,4 @@
-DROP TABLE IF EXISTS incident_contribution_fields;
-DROP TABLE IF EXISTS incident_contributions;
 DROP TABLE IF EXISTS assignment_crew_members;
-DROP TABLE IF EXISTS assignment_proposals;
 DROP TABLE IF EXISTS assignments;
 DROP TABLE IF EXISTS incident_visibility;
 DROP TABLE IF EXISTS incident_options;
@@ -11,9 +8,6 @@ DROP TABLE IF EXISTS resources;
 DROP TABLE IF EXISTS users;
 DROP TABLE IF EXISTS coalitions;
 DROP TABLE IF EXISTS agencies;
-DROP TYPE IF EXISTS incident_contribution_field_decision;
-DROP TYPE IF EXISTS incident_contribution_status;
-DROP TYPE IF EXISTS assignment_proposal_status;
 DROP TYPE IF EXISTS assignment_status;
 DROP TYPE IF EXISTS incident_visibility_access_basis;
 DROP TYPE IF EXISTS incident_status;

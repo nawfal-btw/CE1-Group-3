@@ -116,36 +116,18 @@ Migrations are the authoritative persistence contract. Domain and transport conc
 - An agency becomes involved when one of its resources is requested. A rejected request revokes that request's visibility from the responder logged into the requested resource. Accepted or completed involvement remains visible for the incident lifetime.
 - A responder becomes involved only after accepting an assignment, or when registered in its active crew.
 
-### Contributions
-
-Contributions are the only non-owner mechanism for proposing canonical incident changes.
-
-| Rule | Behavior |
-|---|---|
-| Who may submit | Call-takers and dispatchers with read visibility, plus responders who have accepted an assignment for the incident or are in its active crew |
-| Content | Any mutable incident field: type, priority, description, location fields, and a lifecycle-valid status transition |
-| Before review | Contributor may edit or cancel. |
-| Review | Owner starts review, permanently locking the contribution. |
-| Decision | Owner accepts the proposed override or rejects each proposed field independently. Accepting a status override performs the corresponding lifecycle transition and all of its atomic effects. |
-
-- Only the contribution author and incident owner may read a contribution.
-- The author may edit or cancel only before review locks it.
-- The owner accepts an individual proposed field as the new canonical value or rejects it; the owner never edits contribution content.
-- A responder may contribute only after accepting an assignment for the incident. Being the target of a requested assignment is insufficient.
-
-
 ### Lifecycle
 
 | From | Action | To | Effect |
 |---|---|---|---|
 | Open | First assignment accepted | In Progress | Acceptance and transition are atomic. |
-| Open | Cancel | Cancelled | Cancel all active assignments atomically. |
-| In Progress | Resolve | Resolved | Cancel all active assignments atomically. |
-| In Progress | Cancel | Cancelled | Cancel all active assignments atomically. |
-| Resolved | Close | Closed | All contribution fields must be accepted or rejected. |
-| Cancelled | Close | Closed | All contribution fields must be accepted or rejected. |
+| Open | Cancel | Cancelled | Free all active assignments atomically. |
+| In Progress | Resolve | Resolved | Free all active assignments atomically. |
+| In Progress | Cancel | Cancelled | Free all active assignments atomically. |
+| Resolved | Close | Closed | Incident becomes immutable. |
+| Cancelled | Close | Closed | Incident becomes immutable. |
 
-Owners may patch canonical incident fields and review contributions in Open, In Progress, Resolved, and Cancelled states. Contributors may submit or edit unlocked contributions in those states. Closed incidents are immutable.
+Owners may patch canonical incident fields in Open, In Progress, Resolved, and Cancelled states. Closed incidents are immutable.
 
 ## Resource, Operator, And Assignment Design
 
@@ -175,7 +157,7 @@ Owners may patch canonical incident fields and review contributions in Open, In 
 | Rejected, Cancelled, Completed, Freed | Terminal |
 
 - One resource may have one active assignment (`requested` or `accepted`) at a time.
-- The dispatcher owner may request another resource. A responder with an accepted assignment may submit an additional-resource proposal, but the dispatcher must confirm it before the request is created.
+- The dispatcher owner may request additional resources.
 - Each resource request targets one vehicle resource. A resource cannot be requested unless `manned_by_user_id` identifies a responder authenticated at its terminal; that responder is the only responder who may accept or reject the request on the resource's behalf.
 - Completing releases only that resource and does not change incident state.
 - Resolving or cancelling an incident atomically frees all of its active assignments.
@@ -183,7 +165,6 @@ Owners may patch canonical incident fields and review contributions in Open, In 
 - Acceptance records that responder as the accepting responder and makes them involved in the incident. Only the accepting responder may complete or cancel the assignment or add or remove active crew members.
 - Acceptance automatically adds the accepting responder to the assignment's active crew.
 - A dispatcher may cancel an assignment in either requested or accepted state.
-- For an additional-resource proposal, dispatcher confirmation occurs before an assignment is created. The proposal does not reserve a resource, expose a requested assignment, or create responder involvement until the dispatcher confirms it.
 
 ## API
 
@@ -206,24 +187,9 @@ All collection endpoints apply scope first, then filters. Filters may narrow but
 | PATCH | `/api/v1/ops/incidents/{incidentId}` | Owner updates canonical fields. |
 | POST | `/api/v1/ops/incidents/{incidentId}/resolve` | Resolve and release active assignments. |
 | POST | `/api/v1/ops/incidents/{incidentId}/cancel` | Cancel the incident and free active assignments. |
-| POST | `/api/v1/ops/incidents/{incidentId}/close` | Close resolved/cancelled incident after review. |
+| POST | `/api/v1/ops/incidents/{incidentId}/close` | Close a resolved or cancelled incident. |
 | GET | `/api/v1/ops/incidents/{incidentId}/assignments` | Scoped incident assignments. Filters: `status`, `limit`, `cursor`. |
 | POST | `/api/v1/ops/incidents/{incidentId}/assignments` | Dispatcher requests a staffed vehicle resource. |
-| GET/POST | `/api/v1/ops/incidents/{incidentId}/assignment-proposals` | List proposals or let an accepting responder propose an additional resource. |
-| POST | `/api/v1/ops/incidents/{incidentId}/assignment-proposals/{proposalId}/confirm` | Dispatcher confirms a proposal and creates the request. |
-| POST | `/api/v1/ops/incidents/{incidentId}/assignment-proposals/{proposalId}/reject` | Dispatcher rejects a proposal. |
-
-### Contributions 
-
-| Method | Path | Purpose |
-|---|---|---|
-| GET/POST | `/api/v1/ops/incidents/{incidentId}/contributions` | List visible contributions or submit one. |
-| GET/PATCH | `/api/v1/ops/incidents/{incidentId}/contributions/{contributionId}` | Author or owner reads; author edits an unlocked own contribution. |
-| POST | `/api/v1/ops/incidents/{incidentId}/contributions/{contributionId}/cancel` | Cancel unlocked own contribution. |
-| POST | `/api/v1/ops/incidents/{incidentId}/contributions/{contributionId}/review` | Owner starts review and locks contribution. |
-| POST | `/api/v1/ops/incidents/{incidentId}/contributions/{contributionId}/fields/{fieldName}/accept` | Owner accepts a field override. |
-| POST | `/api/v1/ops/incidents/{incidentId}/contributions/{contributionId}/fields/{fieldName}/reject` | Owner rejects a field. |
-
 ### Assignments And Crew
 
 | Method | Path | Purpose |
@@ -241,16 +207,17 @@ All collection endpoints apply scope first, then filters. Filters may narrow but
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/v1/ops/agencies` | Scoped agencies. Filters: `coalitionId`, `branch`, `limit`, `cursor`. |
+| GET | `/api/v1/ops/agencies` | Scoped agencies. Filters: `coalitionId`, `agency_type`, `limit`, `cursor`. |
 | GET | `/api/v1/ops/agencies/{agencyId}` | Scoped agency detail. |
 | GET | `/api/v1/ops/agencies/{agencyId}/resources` | Scoped agency resources. |
 | GET | `/api/v1/ops/agencies/{agencyId}/operators` | Scoped agency operators. |
 | GET | `/api/v1/ops/resources` | Scoped resources. Filters: `agencyId`, `type`, `availability`, `incidentId`, `limit`, `cursor`. |
 | GET | `/api/v1/ops/resources/{resourceId}` | Scoped resource detail. |
+| PUT/DELETE | `/api/v1/ops/resources/{resourceId}/manning` | Responder claims or clears their own vehicle-terminal session. |
 | GET | `/api/v1/ops/resources/{resourceId}/assignments` | Scoped resource history. |
 | GET | `/api/v1/ops/operators` | Scoped operators. Filters: `agencyId`, `role`, `availability`, `limit`, `cursor`. |
 | GET | `/api/v1/ops/operators/{operatorId}` | Scoped operator detail. |
-| GET | `/api/v1/ops/operators/{operatorId}/assignments` | Scoped operator assignment history. |
+| GET | `/api/v1/ops/operators/{operatorId}/activeAssignment` | Scoped operator active assignment. |
 
 ### Site Administration
 

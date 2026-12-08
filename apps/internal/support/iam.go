@@ -40,6 +40,12 @@ const (
 	ActionCancelAssignment        Action = "cancel_assignment"
 	ActionCompleteAssignment      Action = "complete_assignment"
 	ActionReadIncidents           Action = "read_incidents"
+	ActionReadAssignments         Action = "read_assignments"
+	ActionReadResources           Action = "read_resources"
+	ActionReadAgencies            Action = "read_agencies"
+	ActionReadOperators           Action = "read_operators"
+	ActionManageAssignmentCrew    Action = "manage_assignment_crew"
+	ActionManResource             Action = "man_resource"
 )
 
 func Authorize(role Role, action Action) error {
@@ -62,6 +68,30 @@ func Authorize(role Role, action Action) error {
 		}
 	case ActionReadIncidents:
 		if role == RoleDispatcher || role == RoleCallTaker || role == RoleResponder {
+			return nil
+		}
+	case ActionReadAssignments:
+		if role == RoleDispatcher || role == RoleResponder {
+			return nil
+		}
+	case ActionReadResources:
+		if role == RoleDispatcher {
+			return nil
+		}
+	case ActionReadAgencies:
+		if role == RoleDispatcher || role == RoleCallTaker {
+			return nil
+		}
+	case ActionReadOperators:
+		if role == RoleDispatcher || role == RoleCallTaker {
+			return nil
+		}
+	case ActionManageAssignmentCrew:
+		if role == RoleResponder {
+			return nil
+		}
+	case ActionManResource:
+		if role == RoleResponder {
 			return nil
 		}
 	}

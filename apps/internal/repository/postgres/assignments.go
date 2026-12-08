@@ -14,8 +14,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-var ErrAssignmentRepositoryNotImplemented = errors.New("assignment repository not implemented")
-
 type AssignmentRepository struct {
 	orm    *gorm.DB
 	logger *slog.Logger
@@ -60,18 +58,6 @@ type assignmentCrewMemberRow struct {
 	JoinedAtUTC     time.Time  `gorm:"column:joined_at_utc"`
 	LeftAtUTC       *time.Time `gorm:"column:left_at_utc"`
 	RemovedByUserID *uuid.UUID `gorm:"column:removed_by_user_id;type:uuid"`
-}
-
-type assignmentProposalRow struct {
-	ID               uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
-	IncidentID       uuid.UUID  `gorm:"column:incident_id;type:uuid"`
-	ResourceID       uuid.UUID  `gorm:"column:resource_id;type:uuid"`
-	ProposedByUserID uuid.UUID  `gorm:"column:proposed_by_user_id;type:uuid"`
-	RequestNote      *string    `gorm:"column:request_note"`
-	Status           string     `gorm:"column:status"`
-	CreatedAtUTC     time.Time  `gorm:"column:created_at_utc"`
-	DecidedAtUTC     *time.Time `gorm:"column:decided_at_utc"`
-	DecidedByUserID  *uuid.UUID `gorm:"column:decided_by_user_id;type:uuid"`
 }
 
 func NewAssignmentRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Tracer) *AssignmentRepository {
@@ -259,64 +245,6 @@ func (r *AssignmentRepository) RemoveAssignmentCrewMember(ctx context.Context, i
 	return result, err
 }
 
-func (r *AssignmentRepository) ListAssignmentProposals(ctx context.Context, filter domain.ListAssignmentProposalsDom) ([]*domain.AssignmentProposal, *domain.AssignmentProposalCursor, error) {
-	query := dbFromContext(ctx, r.orm).WithContext(ctx).Where("incident_id = ?", filter.IncidentID)
-	if filter.Cursor != nil {
-		query = query.Where("(created_at_utc, id) < (?, ?)", filter.Cursor.CreatedAtUTC, uuid.UUID(filter.Cursor.ID))
-	}
-	var rows []assignmentProposalRow
-	if err := query.Order("created_at_utc DESC, id DESC").Limit(filter.Limit + 1).Find(&rows).Error; err != nil {
-		return nil, nil, err
-	}
-	var next *domain.AssignmentProposalCursor
-	if len(rows) > filter.Limit {
-		rows = rows[:filter.Limit]
-		last := rows[len(rows)-1]
-		next = &domain.AssignmentProposalCursor{CreatedAtUTC: last.CreatedAtUTC, ID: domain.AssignmentProposalID(last.ID)}
-	}
-	result := make([]*domain.AssignmentProposal, len(rows))
-	for i := range rows {
-		result[i] = rowToAssignmentProposal(rows[i])
-	}
-	return result, next, nil
-}
-
-func (r *AssignmentRepository) CreateAssignmentProposal(ctx context.Context, input *domain.CreateAssignmentProposalDom) (*domain.AssignmentProposal, error) {
-	proposal, err := domain.CreateAssignmentProposal(input)
-	if err != nil {
-		return nil, err
-	}
-	row := assignmentProposalToRow(proposal)
-	if err := dbFromContext(ctx, r.orm).WithContext(ctx).Clauses(clause.Returning{}).Create(&row).Error; err != nil {
-		return nil, err
-	}
-	return rowToAssignmentProposal(row), nil
-}
-
-func (r *AssignmentRepository) DecideAssignmentProposal(ctx context.Context, id domain.AssignmentProposalID, action domain.AssignmentProposalAction, actorUserID uuid.UUID) (*domain.AssignmentProposal, error) {
-	var result *domain.AssignmentProposal
-	err := dbFromContext(ctx, r.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var row assignmentProposalRow
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&row, "id = ?", uuid.UUID(id)).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return domain.ErrAssignmentProposalNotFound
-			}
-			return err
-		}
-		proposal, err := domain.DecideAssignmentProposal(rowToAssignmentProposal(row), action, actorUserID, time.Now())
-		if err != nil {
-			return err
-		}
-		updated := assignmentProposalToRow(proposal)
-		if err := tx.Model(&assignmentProposalRow{}).Where("id = ?", row.ID).Updates(map[string]any{"status": updated.Status, "decided_at_utc": updated.DecidedAtUTC, "decided_by_user_id": updated.DecidedByUserID}).Error; err != nil {
-			return err
-		}
-		result = proposal
-		return nil
-	})
-	return result, err
-}
-
 func (assignmentRow) TableName() string {
 	return "assignments"
 }
@@ -327,10 +255,6 @@ func (resourceAvailabilityRow) TableName() string {
 
 func (assignmentCrewMemberRow) TableName() string {
 	return "assignment_crew_members"
-}
-
-func (assignmentProposalRow) TableName() string {
-	return "assignment_proposals"
 }
 
 func (r *AssignmentRepository) assignmentVisibilityQuery(ctx context.Context, scope domain.AssignmentVisibilityScope) (*gorm.DB, bool) {
@@ -401,16 +325,4 @@ func rowToAssignment(row assignmentRow) *domain.Assignment {
 
 func rowToAssignmentCrewMember(row assignmentCrewMemberRow) *domain.AssignmentCrewMember {
 	return &domain.AssignmentCrewMember{ID: row.ID, AssignmentID: domain.AssignmentID(row.AssignmentID), UserID: row.UserID, AddedByUserID: row.AddedByUserID, JoinedAtUTC: row.JoinedAtUTC, LeftAtUTC: row.LeftAtUTC, RemovedByUserID: row.RemovedByUserID}
-}
-
-func assignmentProposalToRow(proposal *domain.AssignmentProposal) assignmentProposalRow {
-	return assignmentProposalRow{ID: uuid.UUID(proposal.ID), IncidentID: proposal.IncidentID, ResourceID: proposal.ResourceID, ProposedByUserID: proposal.ProposedByUserID, RequestNote: proposal.RequestNote.Value, Status: string(proposal.Status), CreatedAtUTC: proposal.CreatedAtUTC, DecidedAtUTC: proposal.DecidedAtUTC, DecidedByUserID: proposal.DecidedByUserID}
-}
-
-func rowToAssignmentProposal(row assignmentProposalRow) *domain.AssignmentProposal {
-	note := domain.Option[string]{}
-	if row.RequestNote != nil {
-		note = domain.Option[string]{Value: row.RequestNote, Set: true}
-	}
-	return &domain.AssignmentProposal{ID: domain.AssignmentProposalID(row.ID), IncidentID: row.IncidentID, ResourceID: row.ResourceID, ProposedByUserID: row.ProposedByUserID, RequestNote: note, Status: domain.AssignmentProposalStatus(row.Status), CreatedAtUTC: row.CreatedAtUTC, DecidedAtUTC: row.DecidedAtUTC, DecidedByUserID: row.DecidedByUserID}
 }

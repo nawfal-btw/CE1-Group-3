@@ -2,66 +2,66 @@ package domain
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 )
 
+var ErrResourceNotFound = fmt.Errorf("resource %w", ErrNotFound)
+
 type ResourceID uuid.UUID
 
-// ResourceAvailability is derived from active assignments. Its values match the
-// resource_availability enum in the MVP migration.
-type ResourceAvailability string
-
-const (
-	ResourceAssigned   ResourceAvailability = "assigned"
-	ResourceUnassigned ResourceAvailability = "unassigned"
-)
-
-// ResourceOperationalStatus is the administrator-controlled state stored in
-// resources.operational_status.
-type ResourceOperationalStatus string
-
-const (
-	ResourceActive       ResourceOperationalStatus = "active"
-	ResourceOutOfService ResourceOperationalStatus = "out_of_service"
-)
-
 type Resource struct {
-	ID                ResourceID
+	ID             ResourceID
+	AgencyID       uuid.UUID
+	DisplayName    string
+	CanonicalType  string
+	IsAvailable    bool
+	IsOperational  bool
+	MannedByUserID *uuid.UUID
+	Attributes     json.RawMessage
+	CreatedAtUTC   time.Time
+	UpdatedAtUTC   time.Time
+}
+
+type ResourceVisibilityScope struct {
 	AgencyID          uuid.UUID
-	DisplayName       string
-	CanonicalType     string
-	Availability      ResourceAvailability
-	OperationalStatus ResourceOperationalStatus
-	Attributes        json.RawMessage
-	ArchivedAt        *time.Time
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	IncludeCoalitions bool
 }
 
-// ResourceLocation is the latest recorded position in resource_locations.
-// It is separate from a resource because positions may be refreshed independently.
-type ResourceLocation struct {
-	ResourceID ResourceID
-	Latitude   float64
-	Longitude  float64
-	RecordedAt time.Time
+type ResourceCursor struct {
+	CreatedAtUTC time.Time
+	ID           ResourceID
 }
 
-type CreateResourceDom struct {
-	ID                ResourceID
-	AgencyID          uuid.UUID
-	DisplayName       string
-	CanonicalType     string
-	OperationalStatus ResourceOperationalStatus
-	Attributes        json.RawMessage
+type ListResourcesDom struct {
+	Scope      ResourceVisibilityScope
+	AgencyID   *uuid.UUID
+	Types      []string
+	Available  *bool
+	IncidentID *uuid.UUID
+	Limit      int
+	Cursor     *ResourceCursor
 }
 
-type PatchResourceDom struct {
-	ID                ResourceID
-	DisplayName       Option[string]
-	CanonicalType     Option[string]
-	OperationalStatus Option[ResourceOperationalStatus]
-	Attributes        Option[json.RawMessage]
+func SetResourceManning(resource *Resource, userID uuid.UUID) (*Resource, error) {
+	if resource == nil || uuid.UUID(resource.ID) == uuid.Nil || userID == uuid.Nil {
+		return nil, ErrInvalidEntry
+	}
+	if resource.MannedByUserID != nil && *resource.MannedByUserID != userID {
+		return nil, ErrInvalidEntry
+	}
+	updated := *resource
+	updated.MannedByUserID = &userID
+	return &updated, nil
+}
+
+func ClearResourceManning(resource *Resource, userID uuid.UUID) (*Resource, error) {
+	if resource == nil || uuid.UUID(resource.ID) == uuid.Nil || userID == uuid.Nil || resource.MannedByUserID == nil || *resource.MannedByUserID != userID {
+		return nil, ErrInvalidEntry
+	}
+	updated := *resource
+	updated.MannedByUserID = nil
+	return &updated, nil
 }

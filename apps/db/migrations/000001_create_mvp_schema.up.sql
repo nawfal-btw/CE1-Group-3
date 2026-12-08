@@ -3,9 +3,6 @@ CREATE TYPE incident_visibility_access_basis AS ENUM (
     'owner', 'coalition', 'resource_request', 'accepted_assignment'
 );
 CREATE TYPE assignment_status AS ENUM ('requested', 'accepted', 'rejected', 'cancelled', 'completed', 'freed');
-CREATE TYPE assignment_proposal_status AS ENUM ('submitted', 'confirmed', 'rejected');
-CREATE TYPE incident_contribution_status AS ENUM ('submitted', 'under_review', 'cancelled', 'decided');
-CREATE TYPE incident_contribution_field_decision AS ENUM ('pending', 'merged', 'rejected');
 
 CREATE TABLE agencies (
     id uuid PRIMARY KEY,
@@ -155,25 +152,6 @@ CREATE INDEX assignments_incident_status_requested_idx
 CREATE INDEX assignments_resource_requested_idx
     ON assignments (resource_id, requested_at_utc DESC);
 
-CREATE TABLE assignment_proposals (
-    id uuid PRIMARY KEY,
-    incident_id uuid NOT NULL REFERENCES incidents (id) ON DELETE CASCADE,
-    resource_id uuid NOT NULL REFERENCES resources (id),
-    proposed_by_user_id uuid NOT NULL REFERENCES users (id),
-    request_note text,
-    status assignment_proposal_status NOT NULL DEFAULT 'submitted',
-    created_at_utc timestamptz NOT NULL DEFAULT now(),
-    decided_at_utc timestamptz,
-    decided_by_user_id uuid REFERENCES users (id),
-    CONSTRAINT assignment_proposals_decision_pair CHECK (
-        (status = 'submitted' AND decided_at_utc IS NULL AND decided_by_user_id IS NULL)
-        OR (status IN ('confirmed', 'rejected') AND decided_at_utc IS NOT NULL AND decided_by_user_id IS NOT NULL)
-    )
-);
-
-CREATE INDEX assignment_proposals_incident_status_created_idx
-    ON assignment_proposals (incident_id, status, created_at_utc DESC);
-
 CREATE TABLE assignment_crew_members (
     id uuid PRIMARY KEY,
     assignment_id uuid NOT NULL REFERENCES assignments (id) ON DELETE CASCADE,
@@ -191,36 +169,3 @@ CREATE TABLE assignment_crew_members (
 CREATE UNIQUE INDEX assignment_crew_members_one_active_idx
     ON assignment_crew_members (assignment_id, user_id)
     WHERE left_at_utc IS NULL;
-
-CREATE TABLE incident_contributions (
-    id uuid PRIMARY KEY,
-    incident_id uuid NOT NULL REFERENCES incidents (id) ON DELETE CASCADE,
-    contributor_user_id uuid NOT NULL REFERENCES users (id),
-    status incident_contribution_status NOT NULL DEFAULT 'submitted',
-    created_at_utc timestamptz NOT NULL DEFAULT now(),
-    updated_at_utc timestamptz NOT NULL DEFAULT now(),
-    reviewed_at_utc timestamptz,
-    reviewed_by_user_id uuid REFERENCES users (id),
-    cancelled_at_utc timestamptz,
-    CONSTRAINT incident_contributions_review_pair
-        CHECK ((reviewed_at_utc IS NULL) = (reviewed_by_user_id IS NULL))
-);
-
-CREATE INDEX incident_contributions_incident_status_created_idx
-    ON incident_contributions (incident_id, status, created_at_utc DESC);
-
-CREATE TABLE incident_contribution_fields (
-    id uuid PRIMARY KEY,
-    contribution_id uuid NOT NULL REFERENCES incident_contributions (id) ON DELETE CASCADE,
-    field_name text NOT NULL,
-    proposed_value jsonb NOT NULL,
-    decision incident_contribution_field_decision NOT NULL DEFAULT 'pending',
-    decided_at_utc timestamptz,
-    decided_by_user_id uuid REFERENCES users (id),
-    canonical_value_at_decision jsonb,
-    UNIQUE (contribution_id, field_name),
-    CONSTRAINT incident_contribution_fields_decision_pair CHECK (
-        (decision = 'pending' AND decided_at_utc IS NULL AND decided_by_user_id IS NULL)
-        OR (decision IN ('merged', 'rejected') AND decided_at_utc IS NOT NULL AND decided_by_user_id IS NOT NULL)
-    )
-);

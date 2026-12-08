@@ -1,4 +1,4 @@
-// This file implements resource persistence with PostgreSQL and sqlc. It owns query execution
+// This file implements resource persistence with PostgreSQL and GORM. It owns query execution
 // and mapping, while resource availability rules remain in the domain and application layers.
 package postgres
 
@@ -22,12 +22,36 @@ type ResourceRepository struct {
 	tracer trace.Tracer
 }
 
-func (r *ResourceRepository) GetResource(ctx context.Context, id domain.ResourceID) (resource *domain.Resource, err error) {
-	ctx, span := r.tracer.Start(ctx, "repository.GetResource")
-	defer func() { support.EndSpan(span, err) }()
+type resourceRow struct {
+	ID             uuid.UUID       `gorm:"column:id"`
+	AgencyID       uuid.UUID       `gorm:"column:agency_id"`
+	DisplayName    string          `gorm:"column:display_name"`
+	CanonicalType  string          `gorm:"column:canonical_type"`
+	IsAvailable    bool            `gorm:"column:is_available"`
+	IsOperational  bool            `gorm:"column:is_operational"`
+	MannedByUserID *uuid.UUID      `gorm:"column:manned_by_user_id"`
+	Attributes     json.RawMessage `gorm:"column:attributes"`
+	CreatedAtUTC   time.Time       `gorm:"column:created_at_utc"`
+	UpdatedAtUTC   time.Time       `gorm:"column:updated_at_utc"`
+}
 
+func NewResourceRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Tracer) *ResourceRepository {
+	return &ResourceRepository{
+		orm:    orm,
+		logger: logger.With("layer", "repository"),
+		tracer: tracer,
+	}
+}
+
+func (r *ResourceRepository) GetResource(ctx context.Context, id domain.ResourceID, scope domain.ResourceVisibilityScope) (_ *domain.Resource, err error) {
+	ctx, span := r.tracer.Start(ctx, "repository.GetResource")
+	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
+	query, visible := r.resourceVisibilityQuery(ctx, scope)
+	if !visible {
+		return nil, domain.ErrResourceNotFound
+	}
 	var row resourceRow
-	err = r.orm.WithContext(ctx).Where("id = ?", uuid.UUID(id)).Take(&row).Error
+	err = query.Select("r.*").Where("r.id = ?", uuid.UUID(id)).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, domain.ErrResourceNotFound
 	}
@@ -37,94 +61,112 @@ func (r *ResourceRepository) GetResource(ctx context.Context, id domain.Resource
 	return rowToResource(row), nil
 }
 
-func (r *ResourceRepository) GetResourceLocation(ctx context.Context, id domain.ResourceID) (location *domain.ResourceLocation, err error) {
-	ctx, span := r.tracer.Start(ctx, "repository.GetResourceLocation")
-	defer func() { support.EndSpan(span, err) }()
-
-	var row resourceLocationRow
-	err = r.orm.WithContext(ctx).Where("resource_id = ?", uuid.UUID(id)).Take(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
+func (r *ResourceRepository) ListResources(ctx context.Context, filter domain.ListResourcesDom) (resources []*domain.Resource, nextCursor *domain.ResourceCursor, err error) {
+	ctx, span := r.tracer.Start(ctx, "repository.ListResources")
+	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
+	query, visible := r.resourceVisibilityQuery(ctx, filter.Scope)
+	if !visible {
+		return []*domain.Resource{}, nil, nil
 	}
+	if filter.AgencyID != nil {
+		query = query.Where("r.agency_id = ?", *filter.AgencyID)
+	}
+	if len(filter.Types) > 0 {
+		query = query.Where("r.canonical_type IN ?", filter.Types)
+	}
+	if filter.Available != nil {
+		query = query.Where("r.is_available = ?", *filter.Available)
+	}
+	if filter.IncidentID != nil {
+		assignmentResources := r.orm.WithContext(ctx).Table("assignments").
+			Select("resource_id").
+			Where("incident_id = ?", *filter.IncidentID)
+		query = query.Where("r.id IN (?)", assignmentResources)
+	}
+	if filter.Cursor != nil {
+		query = query.Where("(r.created_at_utc, r.id) < (?, ?)", filter.Cursor.CreatedAtUTC, uuid.UUID(filter.Cursor.ID))
+	}
+	var rows []resourceRow
+	if err = query.Order("r.created_at_utc DESC, r.id DESC").Limit(filter.Limit + 1).Find(&rows).Error; err != nil {
+		return nil, nil, err
+	}
+	if len(rows) > filter.Limit {
+		rows = rows[:filter.Limit]
+		last := rows[len(rows)-1]
+		nextCursor = &domain.ResourceCursor{CreatedAtUTC: last.CreatedAtUTC.UTC(), ID: domain.ResourceID(last.ID)}
+	}
+	resources = make([]*domain.Resource, len(rows))
+	for i, row := range rows {
+		resources[i] = rowToResource(row)
+	}
+	return resources, nextCursor, nil
+}
+
+func (r *ResourceRepository) SetResourceManning(ctx context.Context, id domain.ResourceID, userID uuid.UUID) (*domain.Resource, error) {
+	var row resourceRow
+	err := dbFromContext(ctx, r.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("id = ? AND (manned_by_user_id IS NULL OR manned_by_user_id = ?)", uuid.UUID(id), userID).First(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return domain.ErrResourceNotFound
+			}
+			return err
+		}
+		if _, err := domain.SetResourceManning(rowToResource(row), userID); err != nil {
+			return err
+		}
+		if err := tx.Model(&resourceRow{}).Where("id = ?", uuid.UUID(id)).Updates(map[string]any{"manned_by_user_id": userID, "updated_at_utc": time.Now().UTC()}).Error; err != nil {
+			return err
+		}
+		row.MannedByUserID = &userID
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	return rowToResourceLocation(row), nil
+	return rowToResource(row), nil
 }
 
-// resourceRow is the repository-owned representation of resources. It maps
-// PostgreSQL names and enum strings without leaking GORM into the domain.
-type resourceRow struct {
-	ID                uuid.UUID       `gorm:"column:id;type:uuid;primaryKey"`
-	AgencyID          uuid.UUID       `gorm:"column:agency_id;type:uuid"`
-	DisplayName       string          `gorm:"column:display_name"`
-	CanonicalType     string          `gorm:"column:canonical_type"`
-	Availability      string          `gorm:"column:availability"`
-	OperationalStatus string          `gorm:"column:operational_status"`
-	Attributes        json.RawMessage `gorm:"column:attributes"`
-	ArchivedAt        *time.Time      `gorm:"column:archived_at_utc"`
-	CreatedAt         time.Time       `gorm:"column:created_at_utc"`
-	UpdatedAt         time.Time       `gorm:"column:updated_at_utc"`
+func (r *ResourceRepository) ClearResourceManning(ctx context.Context, id domain.ResourceID, userID uuid.UUID) (*domain.Resource, error) {
+	var row resourceRow
+	err := dbFromContext(ctx, r.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("id = ? AND manned_by_user_id = ?", uuid.UUID(id), userID).First(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return domain.ErrResourceNotFound
+			}
+			return err
+		}
+		if _, err := domain.ClearResourceManning(rowToResource(row), userID); err != nil {
+			return err
+		}
+		if err := tx.Model(&resourceRow{}).Where("id = ?", uuid.UUID(id)).Updates(map[string]any{"manned_by_user_id": nil, "updated_at_utc": time.Now().UTC()}).Error; err != nil {
+			return err
+		}
+		row.MannedByUserID = nil
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return rowToResource(row), nil
 }
 
-type resourceLocationRow struct {
-	ResourceID uuid.UUID `gorm:"column:resource_id;type:uuid;primaryKey"`
-	Latitude   float64   `gorm:"column:latitude"`
-	Longitude  float64   `gorm:"column:longitude"`
-	RecordedAt time.Time `gorm:"column:recorded_at_utc"`
+func (r *ResourceRepository) resourceVisibilityQuery(ctx context.Context, scope domain.ResourceVisibilityScope) (*gorm.DB, bool) {
+	query := r.orm.WithContext(ctx).Table("resources AS r").Where("r.archived_at_utc IS NULL")
+	if scope.AgencyID == uuid.Nil {
+		return query, false
+	}
+	if !scope.IncludeCoalitions {
+		return query.Where("r.agency_id = ?", scope.AgencyID), true
+	}
+	query = query.Joins("JOIN agencies AS resource_agency ON resource_agency.id = r.agency_id").
+		Joins("JOIN agencies AS caller_agency ON caller_agency.id = ?", scope.AgencyID)
+	return query.Where("r.agency_id = ? OR caller_agency.coalition_ids && resource_agency.coalition_ids", scope.AgencyID), true
 }
 
-func (resourceLocationRow) TableName() string {
-	return "resource_locations"
+func rowToResource(row resourceRow) *domain.Resource {
+	return &domain.Resource{ID: domain.ResourceID(row.ID), AgencyID: row.AgencyID, DisplayName: row.DisplayName, CanonicalType: row.CanonicalType, IsAvailable: row.IsAvailable, IsOperational: row.IsOperational, MannedByUserID: row.MannedByUserID, Attributes: row.Attributes, CreatedAtUTC: row.CreatedAtUTC, UpdatedAtUTC: row.UpdatedAtUTC}
 }
 
 func (resourceRow) TableName() string {
 	return "resources"
-}
-
-func resourceToRow(resource *domain.Resource) resourceRow {
-	return resourceRow{
-		ID:                uuid.UUID(resource.ID),
-		AgencyID:          resource.AgencyID,
-		DisplayName:       resource.DisplayName,
-		CanonicalType:     resource.CanonicalType,
-		Availability:      string(resource.Availability),
-		OperationalStatus: string(resource.OperationalStatus),
-		Attributes:        resource.Attributes,
-		ArchivedAt:        resource.ArchivedAt,
-		CreatedAt:         resource.CreatedAt,
-		UpdatedAt:         resource.UpdatedAt,
-	}
-}
-
-func rowToResource(row resourceRow) *domain.Resource {
-	return &domain.Resource{
-		ID:                domain.ResourceID(row.ID),
-		AgencyID:          row.AgencyID,
-		DisplayName:       row.DisplayName,
-		CanonicalType:     row.CanonicalType,
-		Availability:      domain.ResourceAvailability(row.Availability),
-		OperationalStatus: domain.ResourceOperationalStatus(row.OperationalStatus),
-		Attributes:        row.Attributes,
-		ArchivedAt:        utcOrNil(row.ArchivedAt),
-		CreatedAt:         row.CreatedAt.UTC(),
-		UpdatedAt:         row.UpdatedAt.UTC(),
-	}
-}
-
-func rowToResourceLocation(row resourceLocationRow) *domain.ResourceLocation {
-	return &domain.ResourceLocation{
-		ResourceID: domain.ResourceID(row.ResourceID),
-		Latitude:   row.Latitude,
-		Longitude:  row.Longitude,
-		RecordedAt: row.RecordedAt.UTC(),
-	}
-}
-
-func NewResourceRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Tracer) *ResourceRepository {
-	return &ResourceRepository{
-		orm:    orm,
-		logger: logger.With("layer", "repository"),
-		tracer: tracer,
-	}
 }

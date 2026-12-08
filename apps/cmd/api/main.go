@@ -109,24 +109,24 @@ func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, config 
 	userRepository := repository.NewUserRepository(db, logger, tracer)
 	incidentService := application.NewIncidentService(incidentRepository, userRepository, logger, tracer)
 	incidentHandler := transport.NewIncidentHandler(incidentService, logger, tracer)
+	transactionManager := repository.NewTransactionManager(db)
 
 	assignmentRepository := repository.NewAssignmentRepository(db, logger, tracer)
-	transactionManager := repository.NewTransactionManager(db)
 	assignmentService := application.NewAssignmentService(assignmentRepository, incidentRepository, userRepository, transactionManager, logger, tracer)
 	assignmentHandler := transport.NewAssignmentHandler(assignmentService, logger, tracer)
 
-	agencyRepository := repository.NewAgencyRepository(db, logger, tracer)
-	agencyService := application.NewAgencyService(agencyRepository, logger, tracer)
-	agencyHandler := transport.NewAgencyHandler(agencyService, logger, tracer)
-	userService := application.NewUserService(userRepository, logger, tracer)
-
 	operatorRepository := repository.NewOperatorRepository(db, logger, tracer)
-	operatorService := application.NewOperatorService(operatorRepository, logger, tracer)
+	operatorService := application.NewOperatorService(operatorRepository, userRepository, logger, tracer)
 	operatorHandler := transport.NewOperatorHandler(operatorService, logger, tracer)
 
 	resourceRepository := repository.NewResourceRepository(db, logger, tracer)
-	resourceService := application.NewResourceService(resourceRepository, logger, tracer)
+	resourceService := application.NewResourceService(resourceRepository, userRepository, logger, tracer)
 	resourceHandler := transport.NewResourceHandler(resourceService, logger, tracer)
+
+	agencyRepository := repository.NewAgencyRepository(db, logger, tracer)
+	agencyService := application.NewAgencyService(agencyRepository, resourceRepository, operatorRepository, userRepository, logger, tracer)
+	agencyHandler := transport.NewAgencyHandler(agencyService, logger, tracer)
+	userService := application.NewUserService(userRepository, logger, tracer)
 
 	siteRepository := repository.NewSiteRepository(db, logger, tracer)
 	siteService := application.NewSiteService(siteRepository, logger, tracer)

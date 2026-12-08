@@ -11,17 +11,11 @@ import (
 var ErrInvalidAssignment = errors.Join(ErrInvalidEntry, errors.New("assignment"))
 var ErrAssignmentNotFound = errors.Join(ErrNotFound, errors.New("assignment"))
 var ErrInvalidAssignmentState = errors.New("invalid assignment state")
-var ErrInvalidAssignmentProposal = errors.Join(ErrInvalidEntry, errors.New("assignment proposal"))
-var ErrAssignmentProposalNotFound = errors.Join(ErrNotFound, errors.New("assignment proposal"))
-var ErrNotImplemented = errors.New("assignment domain operation not implemented")
 
 type (
-	AssignmentID             uuid.UUID
-	AssignmentStatus         string
-	AssignmentAction         string
-	AssignmentProposalID     uuid.UUID
-	AssignmentProposalStatus string
-	AssignmentProposalAction string
+	AssignmentID     uuid.UUID
+	AssignmentStatus string
+	AssignmentAction string
 )
 
 const (
@@ -39,17 +33,6 @@ const (
 	AssignmentActionCancel   AssignmentAction = "cancel"
 	AssignmentActionComplete AssignmentAction = "complete"
 	AssignmentActionFree     AssignmentAction = "free"
-)
-
-const (
-	AssignmentProposalStatusSubmitted AssignmentProposalStatus = "submitted"
-	AssignmentProposalStatusConfirmed AssignmentProposalStatus = "confirmed"
-	AssignmentProposalStatusRejected  AssignmentProposalStatus = "rejected"
-)
-
-const (
-	AssignmentProposalActionConfirm AssignmentProposalAction = "confirm"
-	AssignmentProposalActionReject  AssignmentProposalAction = "reject"
 )
 
 type Assignment struct {
@@ -137,36 +120,6 @@ type RemoveAssignmentCrewMemberDom struct {
 	AssignmentID    AssignmentID
 	UserID          uuid.UUID
 	RemovedByUserID uuid.UUID
-}
-
-type AssignmentProposal struct {
-	ID               AssignmentProposalID
-	IncidentID       uuid.UUID
-	ResourceID       uuid.UUID
-	ProposedByUserID uuid.UUID
-	RequestNote      Option[string]
-	Status           AssignmentProposalStatus
-	CreatedAtUTC     time.Time
-	DecidedAtUTC     *time.Time
-	DecidedByUserID  *uuid.UUID
-}
-
-type AssignmentProposalCursor struct {
-	CreatedAtUTC time.Time
-	ID           AssignmentProposalID
-}
-
-type ListAssignmentProposalsDom struct {
-	IncidentID uuid.UUID
-	Limit      int
-	Cursor     *AssignmentProposalCursor
-}
-
-type CreateAssignmentProposalDom struct {
-	IncidentID       uuid.UUID
-	ResourceID       uuid.UUID
-	ProposedByUserID uuid.UUID
-	RequestNote      Option[string]
 }
 
 func ValidateAssignment(assignment *Assignment) error {
@@ -306,62 +259,6 @@ func RemoveAssignmentCrewMember(member *AssignmentCrewMember, removal *RemoveAss
 	removed.LeftAtUTC = &now
 	removed.RemovedByUserID = &removal.RemovedByUserID
 	return &removed, nil
-}
-
-func ValidateAssignmentProposal(proposal *AssignmentProposal) error {
-	if proposal == nil {
-		return errors.Join(ErrInvalidAssignmentProposal, ErrNilEntry)
-	}
-	var err error
-	if uuid.UUID(proposal.ID) == uuid.Nil || proposal.IncidentID == uuid.Nil || proposal.ResourceID == uuid.Nil || proposal.ProposedByUserID == uuid.Nil {
-		err = errors.Join(err, errors.New("proposal IDs are required"))
-	}
-	switch proposal.Status {
-	case AssignmentProposalStatusSubmitted, AssignmentProposalStatusConfirmed, AssignmentProposalStatusRejected:
-	default:
-		err = errors.Join(err, fmt.Errorf("unknown proposal status %q", proposal.Status))
-	}
-	if err != nil {
-		return errors.Join(ErrInvalidAssignmentProposal, err)
-	}
-	return nil
-}
-
-func CreateAssignmentProposal(request *CreateAssignmentProposalDom) (*AssignmentProposal, error) {
-	if request == nil {
-		return nil, errors.Join(ErrInvalidAssignmentProposal, ErrNilEntry)
-	}
-	proposal := &AssignmentProposal{
-		ID: uuid.New(), IncidentID: request.IncidentID, ResourceID: request.ResourceID,
-		ProposedByUserID: request.ProposedByUserID, RequestNote: request.RequestNote,
-		Status: AssignmentProposalStatusSubmitted,
-	}
-	if err := ValidateAssignmentProposal(proposal); err != nil {
-		return nil, err
-	}
-	return proposal, nil
-}
-
-func DecideAssignmentProposal(proposal *AssignmentProposal, action AssignmentProposalAction, actorUserID uuid.UUID, now time.Time) (*AssignmentProposal, error) {
-	if err := ValidateAssignmentProposal(proposal); err != nil {
-		return nil, err
-	}
-	if proposal.Status != AssignmentProposalStatusSubmitted || actorUserID == uuid.Nil {
-		return nil, errors.Join(ErrInvalidAssignmentProposal, errors.New("only a submitted proposal can be decided by a user"))
-	}
-	decided := *proposal
-	switch action {
-	case AssignmentProposalActionConfirm:
-		decided.Status = AssignmentProposalStatusConfirmed
-	case AssignmentProposalActionReject:
-		decided.Status = AssignmentProposalStatusRejected
-	default:
-		return nil, errors.Join(ErrInvalidAssignmentProposal, fmt.Errorf("unknown proposal action %q", action))
-	}
-	now = now.UTC()
-	decided.DecidedAtUTC = &now
-	decided.DecidedByUserID = &actorUserID
-	return &decided, nil
 }
 
 func invalidAssignmentTransition(status AssignmentStatus, action AssignmentAction) error {

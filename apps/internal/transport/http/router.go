@@ -75,13 +75,8 @@ func operationRoutes(mux *http.ServeMux, h Handler) {
 	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentID}/resolve", h.incidentHandler.resolveIncident)
 	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentID}/cancel", h.incidentHandler.cancelIncident)
 	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentID}/close", h.incidentHandler.closeIncident)
-
 	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentID}/assignments", h.assignmentHandler.listIncidentAssignments)
 	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentID}/assignments", h.assignmentHandler.requestAssignment)
-	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentID}/assignment-proposals", h.assignmentHandler.listAssignmentProposals)
-	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentID}/assignment-proposals", h.assignmentHandler.createAssignmentProposal)
-	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentID}/assignment-proposals/{proposalId}/confirm", h.assignmentHandler.confirmAssignmentProposal)
-	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentID}/assignment-proposals/{proposalId}/reject", h.assignmentHandler.rejectAssignmentProposal)
 
 	// Assignments
 	mux.HandleFunc("GET /api/v1/ops/assignments", h.assignmentHandler.listAssignments)
@@ -100,17 +95,19 @@ func operationRoutes(mux *http.ServeMux, h Handler) {
 	mux.HandleFunc("GET /api/v1/ops/agencies/{agencyId}", h.agencyHandler.getOperationalAgency)
 
 	mux.HandleFunc("GET /api/v1/ops/agencies/{agencyId}/resources", h.agencyHandler.listAgencyResources)
-	mux.HandleFunc("GET /api/v1/ops/agencies/{agencyId}/operators", h.operatorHandler.listAgencyOperators)
+	mux.HandleFunc("GET /api/v1/ops/agencies/{agencyId}/operators", h.agencyHandler.listAgencyOperators)
 
 	// Operational resource views
 	mux.HandleFunc("GET /api/v1/ops/resources", h.resourceHandler.listVisibleResources)
 	mux.HandleFunc("GET /api/v1/ops/resources/{resourceId}", h.resourceHandler.getOperationalResource)
+	mux.HandleFunc("PUT /api/v1/ops/resources/{resourceId}/manning", h.resourceHandler.manResource)
+	mux.HandleFunc("DELETE /api/v1/ops/resources/{resourceId}/manning", h.resourceHandler.unmanResource)
 	mux.HandleFunc("GET /api/v1/ops/resources/{resourceId}/assignments", h.assignmentHandler.listResourceAssignments)
 
 	// Operational operator views
 	mux.HandleFunc("GET /api/v1/ops/operators", h.operatorHandler.listVisibleOperators)
 	mux.HandleFunc("GET /api/v1/ops/operators/{operatorId}", h.operatorHandler.getOperationalOperator)
-	mux.HandleFunc("GET /api/v1/ops/operators/{operatorId}/assignments", h.assignmentHandler.listOperatorAssignments)
+	mux.HandleFunc("GET /api/v1/ops/operators/{operatorId}/activeAssignment", h.operatorHandler.getActiveAssignment)
 }
 
 func optionRoutes(mux *http.ServeMux, h Handler) {

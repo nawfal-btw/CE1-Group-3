@@ -41,10 +41,6 @@ type listAssignmentCrewRequest struct {
 	paginationRequest
 }
 
-type listAssignmentProposalsRequest struct {
-	paginationRequest
-}
-
 // addCrewMemberRequest identifies the responder added to an accepted assignment's active crew.
 type addCrewMemberRequest struct {
 	UserID uuid.UUID `json:"userId"`
@@ -59,11 +55,6 @@ type requestAssignmentRequest struct {
 // acceptAssignmentRequest allows the accepting responder to provide an optional ETA.
 type acceptAssignmentRequest struct {
 	ETA *time.Time `json:"eta"`
-}
-
-type createAssignmentProposalRequest struct {
-	ResourceID  uuid.UUID      `json:"resourceId"`
-	RequestNote Option[string] `json:"requestNote"`
 }
 
 func NewAssignmentHandler(
@@ -103,23 +94,6 @@ type assignmentResponse struct {
 type assignmentListResponse struct {
 	Assignments []assignmentResponse `json:"assignments"`
 	NextCursor  *string              `json:"nextCursor"`
-}
-
-type assignmentProposalResponse struct {
-	ID               uuid.UUID  `json:"id"`
-	IncidentID       uuid.UUID  `json:"incidentId"`
-	ResourceID       uuid.UUID  `json:"resourceId"`
-	ProposedByUserID uuid.UUID  `json:"proposedByUserId"`
-	RequestNote      *string    `json:"requestNote"`
-	Status           string     `json:"status"`
-	CreatedAtUTC     time.Time  `json:"createdAtUtc"`
-	DecidedAtUTC     *time.Time `json:"decidedAtUtc"`
-	DecidedByUserID  *uuid.UUID `json:"decidedByUserId"`
-}
-
-type assignmentProposalListResponse struct {
-	Proposals  []assignmentProposalResponse `json:"proposals"`
-	NextCursor *string                      `json:"nextCursor"`
 }
 
 // assignmentCrewMemberResponse represents one crew-membership record, including a historical
@@ -163,90 +137,6 @@ func (h AssignmentHandler) requestAssignment(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	writeJSON(w, http.StatusCreated, toAssignmentResponse(assignment))
-}
-
-func (h AssignmentHandler) listAssignmentProposals(w http.ResponseWriter, r *http.Request) {
-	ctx, identity, ok := h.assignmentRequest(w, r, "transport.ListAssignmentProposals")
-	if !ok {
-		return
-	}
-	incidentID, err := assignmentPathUUID(r, "incidentID")
-	if err != nil {
-		writeAssignmentError(w, err)
-		return
-	}
-	limit, cursor, err := assignmentPagination(r)
-	if err != nil {
-		writeAssignmentError(w, err)
-		return
-	}
-	result, err := h.assignmentService.ListAssignmentProposals(ctx, identity, application.ListAssignmentProposalsCommand{IncidentID: incidentID, Limit: limit, Cursor: cursor})
-	if err != nil {
-		writeAssignmentError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, toAssignmentProposalListResponse(result))
-}
-
-func (h AssignmentHandler) createAssignmentProposal(w http.ResponseWriter, r *http.Request) {
-	ctx, identity, ok := h.assignmentRequest(w, r, "transport.CreateAssignmentProposal")
-	if !ok {
-		return
-	}
-	incidentID, err := assignmentPathUUID(r, "incidentID")
-	if err != nil {
-		writeAssignmentError(w, err)
-		return
-	}
-	request, err := decodeAssignmentJSON[createAssignmentProposalRequest](r)
-	if err != nil {
-		writeAssignmentError(w, err)
-		return
-	}
-	proposal, err := h.assignmentService.CreateAssignmentProposal(ctx, identity, application.CreateAssignmentProposalCommand{
-		IncidentID: incidentID, ResourceID: request.ResourceID, RequestNote: toAppOpt(request.RequestNote),
-	})
-	if err != nil {
-		writeAssignmentError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, toAssignmentProposalResponse(proposal))
-}
-
-func (h AssignmentHandler) confirmAssignmentProposal(w http.ResponseWriter, r *http.Request) {
-	ctx, identity, ok := h.assignmentRequest(w, r, "transport.ConfirmAssignmentProposal")
-	if !ok {
-		return
-	}
-	incidentID, proposalID, err := assignmentProposalPathIDs(r)
-	if err != nil {
-		writeAssignmentError(w, err)
-		return
-	}
-	assignment, err := h.assignmentService.ConfirmAssignmentProposal(ctx, identity, application.ConfirmAssignmentProposalCommand{IncidentID: incidentID, ProposalID: proposalID})
-	if err != nil {
-		writeAssignmentError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, toAssignmentResponse(assignment))
-}
-
-func (h AssignmentHandler) rejectAssignmentProposal(w http.ResponseWriter, r *http.Request) {
-	ctx, identity, ok := h.assignmentRequest(w, r, "transport.RejectAssignmentProposal")
-	if !ok {
-		return
-	}
-	incidentID, proposalID, err := assignmentProposalPathIDs(r)
-	if err != nil {
-		writeAssignmentError(w, err)
-		return
-	}
-	proposal, err := h.assignmentService.RejectAssignmentProposal(ctx, identity, application.RejectAssignmentProposalCommand{IncidentID: incidentID, ProposalID: proposalID})
-	if err != nil {
-		writeAssignmentError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, toAssignmentProposalResponse(proposal))
 }
 
 func (h AssignmentHandler) getAssignment(w http.ResponseWriter, r *http.Request) {
@@ -529,22 +419,6 @@ func toAssignmentListResponse(result *application.ListAssignmentsResult) assignm
 	return response
 }
 
-func toAssignmentProposalResponse(proposal *application.AssignmentProposalResult) assignmentProposalResponse {
-	return assignmentProposalResponse{
-		ID: proposal.ID, IncidentID: proposal.IncidentID, ResourceID: proposal.ResourceID,
-		ProposedByUserID: proposal.ProposedByUserID, RequestNote: proposal.RequestNote, Status: proposal.Status,
-		CreatedAtUTC: proposal.CreatedAtUTC, DecidedAtUTC: proposal.DecidedAtUTC, DecidedByUserID: proposal.DecidedByUserID,
-	}
-}
-
-func toAssignmentProposalListResponse(result *application.ListAssignmentProposalsResult) assignmentProposalListResponse {
-	response := assignmentProposalListResponse{Proposals: make([]assignmentProposalResponse, 0, len(result.Proposals)), NextCursor: result.NextCursor}
-	for i := range result.Proposals {
-		response.Proposals = append(response.Proposals, toAssignmentProposalResponse(&result.Proposals[i]))
-	}
-	return response
-}
-
 func toAssignmentCrewMemberResponse(member *application.AssignmentCrewMemberResult) assignmentCrewMemberResponse {
 	return assignmentCrewMemberResponse{
 		UserID: member.UserID, AddedByUserID: member.AddedByUserID, JoinedAtUTC: member.JoinedAtUTC,
@@ -602,18 +476,6 @@ func assignmentPagination(r *http.Request) (int, *string, error) {
 		return limit, &cursor, nil
 	}
 	return limit, nil, nil
-}
-
-func assignmentProposalPathIDs(r *http.Request) (uuid.UUID, uuid.UUID, error) {
-	incidentID, err := assignmentPathUUID(r, "incidentID")
-	if err != nil {
-		return uuid.Nil, uuid.Nil, err
-	}
-	proposalID, err := assignmentPathUUID(r, "proposalId")
-	if err != nil {
-		return uuid.Nil, uuid.Nil, err
-	}
-	return incidentID, proposalID, nil
 }
 
 func assignmentPathUUID(r *http.Request, name string) (uuid.UUID, error) {

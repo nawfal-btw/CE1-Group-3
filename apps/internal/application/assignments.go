@@ -2,7 +2,9 @@ package application
 
 import (
 	"context"
-	"errors"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -11,8 +13,6 @@ import (
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
 )
-
-var ErrNotImplemented = errors.New("assignment use case not implemented")
 
 type AssignmentResult struct {
 	ID               uuid.UUID
@@ -47,18 +47,6 @@ type AssignmentCrewMemberResult struct {
 	JoinedAtUTC     time.Time
 	LeftAtUTC       *time.Time
 	RemovedByUserID *uuid.UUID
-}
-
-type AssignmentProposalResult struct {
-	ID               uuid.UUID
-	IncidentID       uuid.UUID
-	ResourceID       uuid.UUID
-	ProposedByUserID uuid.UUID
-	RequestNote      *string
-	Status           string
-	CreatedAtUTC     time.Time
-	DecidedAtUTC     *time.Time
-	DecidedByUserID  *uuid.UUID
 }
 
 type ListAssignmentsCommand struct {
@@ -120,33 +108,6 @@ type RemoveAssignmentCrewMemberCommand struct {
 	UserID       uuid.UUID
 }
 
-type ListAssignmentProposalsCommand struct {
-	IncidentID uuid.UUID
-	Limit      int
-	Cursor     *string
-}
-
-type ListAssignmentProposalsResult struct {
-	Proposals  []AssignmentProposalResult
-	NextCursor *string
-}
-
-type CreateAssignmentProposalCommand struct {
-	IncidentID  uuid.UUID
-	ResourceID  uuid.UUID
-	RequestNote Option[string]
-}
-
-type ConfirmAssignmentProposalCommand struct {
-	IncidentID uuid.UUID
-	ProposalID uuid.UUID
-}
-
-type RejectAssignmentProposalCommand struct {
-	IncidentID uuid.UUID
-	ProposalID uuid.UUID
-}
-
 // AssignmentRepository is owned by the application layer. Its domain DTOs keep persistence
 // translation at the repository boundary.
 type AssignmentRepository interface {
@@ -157,9 +118,6 @@ type AssignmentRepository interface {
 	ListAssignmentCrew(context.Context, domain.ListAssignmentCrewDom) ([]*domain.AssignmentCrewMember, *domain.AssignmentCrewCursor, error)
 	AddAssignmentCrewMember(context.Context, *domain.AddAssignmentCrewMemberDom) (*domain.AssignmentCrewMember, error)
 	RemoveAssignmentCrewMember(context.Context, *domain.RemoveAssignmentCrewMemberDom) (*domain.AssignmentCrewMember, error)
-	ListAssignmentProposals(context.Context, domain.ListAssignmentProposalsDom) ([]*domain.AssignmentProposal, *domain.AssignmentProposalCursor, error)
-	CreateAssignmentProposal(context.Context, *domain.CreateAssignmentProposalDom) (*domain.AssignmentProposal, error)
-	DecideAssignmentProposal(context.Context, domain.AssignmentProposalID, domain.AssignmentProposalAction, uuid.UUID) (*domain.AssignmentProposal, error)
 }
 
 // TransactionManager is application-owned so multi-resource use cases can define their
@@ -195,58 +153,306 @@ func NewAssignmentService(
 	}
 }
 
-func (s AssignmentService) GetAssignment(context.Context, support.Identity, uuid.UUID) (*AssignmentResult, error) {
-	return nil, ErrNotImplemented
+func (s AssignmentService) GetAssignment(ctx context.Context, identity support.Identity, id uuid.UUID) (*AssignmentResult, error) {
+	user, err := s.assignmentUser(ctx, identity, support.ActionReadAssignments)
+	if err != nil {
+		return nil, err
+	}
+	assignment, err := s.assignmentRepository.GetAssignment(ctx, domain.AssignmentID(id), assignmentVisibilityScope(user))
+	if err != nil {
+		return nil, err
+	}
+	return fromDomainAssignment(assignment), nil
 }
 
-func (s AssignmentService) ListAssignments(context.Context, support.Identity, ListAssignmentsCommand) (*ListAssignmentsResult, error) {
-	return nil, ErrNotImplemented
+func (s AssignmentService) ListAssignments(ctx context.Context, identity support.Identity, command ListAssignmentsCommand) (*ListAssignmentsResult, error) {
+	user, err := s.assignmentUser(ctx, identity, support.ActionReadAssignments)
+	if err != nil {
+		return nil, err
+	}
+	statuses := make([]domain.AssignmentStatus, len(command.Statuses))
+	for i, status := range command.Statuses {
+		statuses[i] = domain.AssignmentStatus(status)
+		if err := domain.ValidateAssignmentStatus(statuses[i]); err != nil {
+			return nil, err
+		}
+	}
+	if command.Limit < 1 || command.Limit > 100 {
+		return nil, fmt.Errorf("%w: limit must be between 1 and 100", ErrInvalidEntry)
+	}
+	filter := domain.ListAssignmentsDom{Scope: assignmentVisibilityScope(user), IncidentID: command.IncidentID, ResourceID: command.ResourceID, AgencyID: command.AgencyID, Statuses: statuses, Limit: command.Limit}
+	if command.Cursor != nil {
+		cursor, err := decodeAssignmentCursor(*command.Cursor)
+		if err != nil {
+			return nil, err
+		}
+		filter.Cursor = &cursor
+	}
+	assignments, next, err := s.assignmentRepository.ListAssignments(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	result := &ListAssignmentsResult{Assignments: make([]AssignmentResult, len(assignments))}
+	for i := range assignments {
+		result.Assignments[i] = *fromDomainAssignment(assignments[i])
+	}
+	if next != nil {
+		cursor, err := encodeAssignmentCursor(*next)
+		if err != nil {
+			return nil, err
+		}
+		result.NextCursor = &cursor
+	}
+	return result, nil
 }
 
-func (s AssignmentService) RequestAssignment(context.Context, support.Identity, RequestAssignmentCommand) (*AssignmentResult, error) {
-	return nil, ErrNotImplemented
+func (s AssignmentService) RequestAssignment(ctx context.Context, identity support.Identity, command RequestAssignmentCommand) (*AssignmentResult, error) {
+	user, err := s.assignmentUser(ctx, identity, support.ActionRequestAssignment)
+	if err != nil {
+		return nil, err
+	}
+	incident, err := s.incidentRepository.GetIncident(ctx, domain.IncidentID(command.IncidentID), incidentVisibilityScope(user))
+	if err != nil {
+		return nil, err
+	}
+	if incident.OwnerUserID != user.ID {
+		return nil, support.ErrUnauthorized
+	}
+	assignment, err := s.assignmentRepository.RequestAssignment(ctx, &domain.RequestAssignmentDom{IncidentID: command.IncidentID, ResourceID: command.ResourceID, RequestedByUserID: user.ID, RequestNote: toDomainOption(command.RequestNote, func(value string) string { return value })})
+	if err != nil {
+		return nil, err
+	}
+	return fromDomainAssignment(assignment), nil
 }
 
-func (s AssignmentService) AcceptAssignment(context.Context, support.Identity, AcceptAssignmentCommand) (*AssignmentResult, error) {
-	return nil, ErrNotImplemented
+func (s AssignmentService) AcceptAssignment(ctx context.Context, identity support.Identity, command AcceptAssignmentCommand) (_ *AssignmentResult, err error) {
+	user, err := s.assignmentUser(ctx, identity, support.ActionRespondToAssignment)
+	if err != nil {
+		return nil, err
+	}
+	var result *AssignmentResult
+	err = s.transactionManager.WithinTransaction(ctx, func(tx context.Context) error {
+		assignment, err := s.assignmentRepository.GetAssignment(tx, domain.AssignmentID(command.AssignmentID), assignmentVisibilityScope(user))
+		if err != nil {
+			return err
+		}
+		updated, err := s.assignmentRepository.TransitionAssignment(tx, assignment.ID, domain.AssignmentActionAccept, user.ID, command.ETA)
+		if err != nil {
+			return err
+		}
+		incident, err := s.incidentRepository.GetIncident(tx, domain.IncidentID(updated.IncidentID), incidentVisibilityScope(user))
+		if err != nil {
+			return err
+		}
+		if incident.Status == domain.IncidentStatusOpen {
+			if _, err := s.incidentRepository.TransitionIncident(tx, incident.ID, domain.IncidentActionStart, user.ID); err != nil {
+				return err
+			}
+		}
+		result = fromDomainAssignment(updated)
+		return nil
+	})
+	return result, err
 }
 
-func (s AssignmentService) RejectAssignment(context.Context, support.Identity, RejectAssignmentCommand) (*AssignmentResult, error) {
-	return nil, ErrNotImplemented
+func (s AssignmentService) RejectAssignment(ctx context.Context, identity support.Identity, command RejectAssignmentCommand) (*AssignmentResult, error) {
+	return s.transitionAssignment(ctx, identity, command.AssignmentID, support.ActionRespondToAssignment, domain.AssignmentActionReject, nil)
 }
 
-func (s AssignmentService) CancelAssignment(context.Context, support.Identity, CancelAssignmentCommand) (*AssignmentResult, error) {
-	return nil, ErrNotImplemented
+func (s AssignmentService) CancelAssignment(ctx context.Context, identity support.Identity, command CancelAssignmentCommand) (*AssignmentResult, error) {
+	user, err := loadUser(ctx, s.userRepository, identity)
+	if err != nil {
+		return nil, err
+	}
+	if err = support.Authorize(support.Role(user.Role), support.ActionCancelAssignment); err != nil {
+		return nil, err
+	}
+	assignment, err := s.assignmentRepository.GetAssignment(ctx, domain.AssignmentID(command.AssignmentID), assignmentVisibilityScope(user))
+	if err != nil {
+		return nil, err
+	}
+	if support.Role(user.Role) == support.RoleResponder && (assignment.AcceptedByUserID == nil || *assignment.AcceptedByUserID != user.ID) {
+		return nil, support.ErrUnauthorized
+	}
+	return s.transitionAssignment(ctx, identity, command.AssignmentID, support.ActionCancelAssignment, domain.AssignmentActionCancel, nil)
 }
 
-func (s AssignmentService) CompleteAssignment(context.Context, support.Identity, CompleteAssignmentCommand) (*AssignmentResult, error) {
-	return nil, ErrNotImplemented
+func (s AssignmentService) CompleteAssignment(ctx context.Context, identity support.Identity, command CompleteAssignmentCommand) (*AssignmentResult, error) {
+	return s.transitionAssignment(ctx, identity, command.AssignmentID, support.ActionCompleteAssignment, domain.AssignmentActionComplete, nil)
 }
 
-func (s AssignmentService) ListAssignmentCrew(context.Context, support.Identity, ListAssignmentCrewCommand) (*ListAssignmentCrewResult, error) {
-	return nil, ErrNotImplemented
+func (s AssignmentService) ListAssignmentCrew(ctx context.Context, identity support.Identity, command ListAssignmentCrewCommand) (*ListAssignmentCrewResult, error) {
+	user, err := s.assignmentUser(ctx, identity, support.ActionReadAssignments)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = s.assignmentRepository.GetAssignment(ctx, domain.AssignmentID(command.AssignmentID), assignmentVisibilityScope(user)); err != nil {
+		return nil, err
+	}
+	if command.Limit < 1 || command.Limit > 100 {
+		return nil, fmt.Errorf("%w: limit must be between 1 and 100", ErrInvalidEntry)
+	}
+	filter := domain.ListAssignmentCrewDom{AssignmentID: domain.AssignmentID(command.AssignmentID), Limit: command.Limit}
+	if command.Cursor != nil {
+		cursor, err := decodeAssignmentCrewCursor(*command.Cursor)
+		if err != nil {
+			return nil, err
+		}
+		filter.Cursor = &cursor
+	}
+	crew, next, err := s.assignmentRepository.ListAssignmentCrew(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	result := &ListAssignmentCrewResult{Crew: make([]AssignmentCrewMemberResult, len(crew))}
+	for i, member := range crew {
+		result.Crew[i] = fromDomainAssignmentCrewMember(member)
+	}
+	if next != nil {
+		cursor, err := encodeAssignmentCrewCursor(*next)
+		if err != nil {
+			return nil, err
+		}
+		result.NextCursor = &cursor
+	}
+	return result, nil
 }
 
-func (s AssignmentService) AddAssignmentCrewMember(context.Context, support.Identity, AddAssignmentCrewMemberCommand) (*AssignmentCrewMemberResult, error) {
-	return nil, ErrNotImplemented
+type assignmentCursorPayload struct {
+	RequestedAtUTC time.Time `json:"requestedAtUtc"`
+	ID             uuid.UUID `json:"id"`
 }
 
-func (s AssignmentService) RemoveAssignmentCrewMember(context.Context, support.Identity, RemoveAssignmentCrewMemberCommand) (*AssignmentCrewMemberResult, error) {
-	return nil, ErrNotImplemented
+func encodeAssignmentCursor(cursor domain.AssignmentCursor) (string, error) {
+	encoded, err := json.Marshal(assignmentCursorPayload{RequestedAtUTC: cursor.RequestedAtUTC, ID: uuid.UUID(cursor.ID)})
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(encoded), nil
 }
 
-func (s AssignmentService) ListAssignmentProposals(context.Context, support.Identity, ListAssignmentProposalsCommand) (*ListAssignmentProposalsResult, error) {
-	return nil, ErrNotImplemented
+func decodeAssignmentCursor(value string) (domain.AssignmentCursor, error) {
+	decoded, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil {
+		return domain.AssignmentCursor{}, fmt.Errorf("%w: invalid cursor", ErrInvalidEntry)
+	}
+	var payload assignmentCursorPayload
+	if err = json.Unmarshal(decoded, &payload); err != nil || payload.ID == uuid.Nil || payload.RequestedAtUTC.IsZero() {
+		return domain.AssignmentCursor{}, fmt.Errorf("%w: invalid cursor", ErrInvalidEntry)
+	}
+	return domain.AssignmentCursor{RequestedAtUTC: payload.RequestedAtUTC, ID: domain.AssignmentID(payload.ID)}, nil
 }
 
-func (s AssignmentService) CreateAssignmentProposal(context.Context, support.Identity, CreateAssignmentProposalCommand) (*AssignmentProposalResult, error) {
-	return nil, ErrNotImplemented
+type assignmentCrewCursorPayload struct {
+	JoinedAtUTC time.Time `json:"joinedAtUtc"`
+	ID          uuid.UUID `json:"id"`
 }
 
-func (s AssignmentService) ConfirmAssignmentProposal(context.Context, support.Identity, ConfirmAssignmentProposalCommand) (*AssignmentResult, error) {
-	return nil, ErrNotImplemented
+func encodeAssignmentCrewCursor(cursor domain.AssignmentCrewCursor) (string, error) {
+	encoded, err := json.Marshal(assignmentCrewCursorPayload{JoinedAtUTC: cursor.JoinedAtUTC, ID: cursor.ID})
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(encoded), nil
 }
 
-func (s AssignmentService) RejectAssignmentProposal(context.Context, support.Identity, RejectAssignmentProposalCommand) (*AssignmentProposalResult, error) {
-	return nil, ErrNotImplemented
+func decodeAssignmentCrewCursor(value string) (domain.AssignmentCrewCursor, error) {
+	decoded, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil {
+		return domain.AssignmentCrewCursor{}, fmt.Errorf("%w: invalid cursor", ErrInvalidEntry)
+	}
+	var payload assignmentCrewCursorPayload
+	if err = json.Unmarshal(decoded, &payload); err != nil || payload.ID == uuid.Nil || payload.JoinedAtUTC.IsZero() {
+		return domain.AssignmentCrewCursor{}, fmt.Errorf("%w: invalid cursor", ErrInvalidEntry)
+	}
+	return domain.AssignmentCrewCursor{JoinedAtUTC: payload.JoinedAtUTC, ID: payload.ID}, nil
+}
+
+func (s AssignmentService) AddAssignmentCrewMember(ctx context.Context, identity support.Identity, command AddAssignmentCrewMemberCommand) (*AssignmentCrewMemberResult, error) {
+	user, err := s.assignmentUser(ctx, identity, support.ActionManageAssignmentCrew)
+	if err != nil {
+		return nil, err
+	}
+	assignment, err := s.assignmentRepository.GetAssignment(ctx, domain.AssignmentID(command.AssignmentID), assignmentVisibilityScope(user))
+	if err != nil {
+		return nil, err
+	}
+	if assignment.AcceptedByUserID == nil || *assignment.AcceptedByUserID != user.ID {
+		return nil, support.ErrUnauthorized
+	}
+	member, err := s.assignmentRepository.AddAssignmentCrewMember(ctx, &domain.AddAssignmentCrewMemberDom{AssignmentID: assignment.ID, UserID: command.UserID, AddedByUserID: user.ID})
+	if err != nil {
+		return nil, err
+	}
+	result := fromDomainAssignmentCrewMember(member)
+	return &result, nil
+}
+
+func (s AssignmentService) RemoveAssignmentCrewMember(ctx context.Context, identity support.Identity, command RemoveAssignmentCrewMemberCommand) (*AssignmentCrewMemberResult, error) {
+	user, err := s.assignmentUser(ctx, identity, support.ActionManageAssignmentCrew)
+	if err != nil {
+		return nil, err
+	}
+	assignment, err := s.assignmentRepository.GetAssignment(ctx, domain.AssignmentID(command.AssignmentID), assignmentVisibilityScope(user))
+	if err != nil {
+		return nil, err
+	}
+	if assignment.AcceptedByUserID == nil || *assignment.AcceptedByUserID != user.ID {
+		return nil, support.ErrUnauthorized
+	}
+	member, err := s.assignmentRepository.RemoveAssignmentCrewMember(ctx, &domain.RemoveAssignmentCrewMemberDom{AssignmentID: assignment.ID, UserID: command.UserID, RemovedByUserID: user.ID})
+	if err != nil {
+		return nil, err
+	}
+	result := fromDomainAssignmentCrewMember(member)
+	return &result, nil
+}
+
+func (s AssignmentService) assignmentUser(ctx context.Context, identity support.Identity, action support.Action) (*domain.User, error) {
+	user, err := loadUser(ctx, s.userRepository, identity)
+	if err != nil {
+		return nil, err
+	}
+	if err := support.Authorize(support.Role(user.Role), action); err != nil {
+		return nil, err
+	}
+	return user, nil
+}
+
+func assignmentVisibilityScope(user *domain.User) domain.AssignmentVisibilityScope {
+	scope := domain.AssignmentVisibilityScope{UserID: user.ID, AgencyID: user.AgencyID}
+	if support.Role(user.Role) == support.RoleDispatcher {
+		scope.IncludeIncidentOwner = true
+	}
+	if support.Role(user.Role) == support.RoleResponder {
+		scope.IncludeMannedResource, scope.IncludeAcceptedResponder, scope.IncludeActiveCrew = true, true, true
+	}
+	return scope
+}
+
+func fromDomainAssignment(assignment *domain.Assignment) *AssignmentResult {
+	return &AssignmentResult{ID: uuid.UUID(assignment.ID), IncidentID: assignment.IncidentID, ResourceID: assignment.ResourceID, ResourceAgencyID: assignment.ResourceAgencyID, Status: string(assignment.Status), RequestedByUserID: assignment.RequestedByUserID, RequestedAtUTC: assignment.RequestedAtUTC, AcceptedByUserID: assignment.AcceptedByUserID, AcceptedAtUTC: assignment.AcceptedAtUTC, RejectedByUserID: assignment.RejectedByUserID, RejectedAtUTC: assignment.RejectedAtUTC, CancelledByUserID: assignment.CancelledByUserID, CancelledAtUTC: assignment.CancelledAtUTC, CompletedByUserID: assignment.CompletedByUserID, CompletedAtUTC: assignment.CompletedAtUTC, FreedByUserID: assignment.FreedByUserID, FreedAtUTC: assignment.FreedAtUTC, ETAUTC: assignment.ETAUTC, RequestNote: assignment.RequestNote.Value}
+}
+
+func fromDomainAssignmentCrewMember(member *domain.AssignmentCrewMember) AssignmentCrewMemberResult {
+	return AssignmentCrewMemberResult{UserID: member.UserID, AddedByUserID: member.AddedByUserID, JoinedAtUTC: member.JoinedAtUTC, LeftAtUTC: member.LeftAtUTC, RemovedByUserID: member.RemovedByUserID}
+}
+
+func (s AssignmentService) transitionAssignment(ctx context.Context, identity support.Identity, id uuid.UUID, authorizationAction support.Action, action domain.AssignmentAction, eta *time.Time) (*AssignmentResult, error) {
+	user, err := s.assignmentUser(ctx, identity, authorizationAction)
+	if err != nil {
+		return nil, err
+	}
+	assignment, err := s.assignmentRepository.GetAssignment(ctx, domain.AssignmentID(id), assignmentVisibilityScope(user))
+	if err != nil {
+		return nil, err
+	}
+	if (action == domain.AssignmentActionComplete || action == domain.AssignmentActionCancel && support.Role(user.Role) == support.RoleResponder) && (assignment.AcceptedByUserID == nil || *assignment.AcceptedByUserID != user.ID) {
+		return nil, support.ErrUnauthorized
+	}
+	updated, err := s.assignmentRepository.TransitionAssignment(ctx, assignment.ID, action, user.ID, eta)
+	if err != nil {
+		return nil, err
+	}
+	return fromDomainAssignment(updated), nil
 }
