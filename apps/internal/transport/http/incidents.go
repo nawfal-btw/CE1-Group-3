@@ -16,8 +16,6 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// Field records whether a JSON property was present. A JSON null value is
-// represented by Set=true and Value=nil.
 type IncidentHandler struct {
 	incidentService *application.IncidentService
 	logger          *slog.Logger
@@ -41,32 +39,12 @@ type patchIncidentRequest struct {
 }
 
 type listIncidentsRequest struct {
-	paginationRequest
 	Status   []string   `json:"status"`
 	AgencyID *uuid.UUID `json:"agencyId"`
 	Priority []string   `json:"priority"`
 	Type     []string   `json:"type"`
-}
-
-type listContributionsRequest struct {
-	paginationRequest
-}
-
-// contributionFieldsRequest lists the mutable canonical incident fields. Option preserves
-// omission versus a proposed JSON null value for partial proposals and edits.
-type contributionFieldsRequest struct {
-	Type        Option[string]  `json:"type"`
-	Priority    Option[string]  `json:"priority"`
-	Description Option[string]  `json:"description"`
-	Location    locationRequest `json:"location"`
-}
-
-type createContributionRequest struct {
-	contributionFieldsRequest
-}
-
-type patchContributionRequest struct {
-	contributionFieldsRequest
+	Limit    int        `json:"limit"`
+	Cursor   *string    `json:"cursor"`
 }
 
 type incidentResponse struct {
@@ -110,8 +88,6 @@ type locationResponse struct {
 	Address             *string  `json:"address"`
 	LocationDescription *string  `json:"locationDescription"`
 }
-
-type contextKey struct{}
 
 func NewIncidentHandler(incidentService *application.IncidentService, logger *slog.Logger, tracer trace.Tracer) *IncidentHandler {
 	return &IncidentHandler{
@@ -242,11 +218,12 @@ func (h IncidentHandler) listIncidents(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	command, err := toListIncidentsCommand(r)
+	request, err := toListIncidentsRequest(r)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	command := toListIncidentsCommand(request)
 	incidents, err := h.incidentService.ListIncidents(ctx, identity, command)
 	if err != nil {
 		h.logger.WarnContext(ctx, "retrieving incidents resulted in error", "error", err)
@@ -340,36 +317,47 @@ func toPatchIncidentCommand(id uuid.UUID, request patchIncidentRequest) applicat
 	}
 }
 
-func toListIncidentsCommand(r *http.Request) (application.ListIncidentsCommand, error) {
+func toListIncidentsRequest(r *http.Request) (listIncidentsRequest, error) {
 	query := r.URL.Query()
 	limit := 50
 	if rawLimit := query.Get("limit"); rawLimit != "" {
 		parsed, err := strconv.Atoi(rawLimit)
 		if err != nil {
-			return application.ListIncidentsCommand{}, errors.New("limit must be an integer")
+			return listIncidentsRequest{}, errors.New("limit must be an integer")
 		}
 		limit = parsed
 	}
-	command := application.ListIncidentsCommand{
-		Statuses:   queryValues(query["status"]),
-		Priorities: queryValues(query["priority"]),
-		Types:      queryValues(query["type"]),
-		Limit:      limit,
+	request := listIncidentsRequest{
+		Status:   queryValues(query["status"]),
+		Priority: queryValues(query["priority"]),
+		Type:     queryValues(query["type"]),
+		Limit:    limit,
 	}
-	if len(command.Statuses) == 0 {
-		command.Statuses = []string{"open", "in_progress", "cancelled"}
+	if len(request.Status) == 0 {
+		request.Status = []string{"open", "in_progress", "cancelled"}
 	}
 	if agencyID := query.Get("agencyId"); agencyID != "" {
 		parsed, err := uuid.Parse(agencyID)
 		if err != nil {
-			return application.ListIncidentsCommand{}, errors.New("agencyId must be a UUID")
+			return listIncidentsRequest{}, errors.New("agencyId must be a UUID")
 		}
-		command.OwnerAgencyID = &parsed
+		request.AgencyID = &parsed
 	}
 	if cursor := query.Get("cursor"); cursor != "" {
-		command.Cursor = &cursor
+		request.Cursor = &cursor
 	}
-	return command, nil
+	return request, nil
+}
+
+func toListIncidentsCommand(request listIncidentsRequest) application.ListIncidentsCommand {
+	return application.ListIncidentsCommand{
+		Statuses:      request.Status,
+		OwnerAgencyID: request.AgencyID,
+		Priorities:    request.Priority,
+		Types:         request.Type,
+		Limit:         request.Limit,
+		Cursor:        request.Cursor,
+	}
 }
 
 func queryValues(values []string) []string {

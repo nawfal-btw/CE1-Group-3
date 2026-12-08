@@ -187,6 +187,9 @@ func PatchIncident(patch *PatchIncidentDom, incident *Incident, options Incident
 	if patch.ID != uuid.UUID(incident.ID) {
 		return nil, errors.Join(ErrInvalidIncident, errors.New("incident ID does not match patch target"))
 	}
+	if incident.Status == IncidentStatusClosed {
+		return nil, fmt.Errorf("%w: cannot patch a closed incident", ErrInvalidIncidentState)
+	}
 
 	patched := *incident
 	if patch.Type.Set {

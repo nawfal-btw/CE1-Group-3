@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -12,7 +11,6 @@ import (
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
-	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -100,7 +98,6 @@ type IncidentService struct {
 	userRepository     UserRepository
 	logger             *slog.Logger
 	tracer             trace.Tracer
-	metric             metric.Meter
 }
 type IncidentRepository interface {
 	GetIncident(context.Context, domain.IncidentID, domain.IncidentVisibilityScope) (*domain.Incident, error)
@@ -136,13 +133,12 @@ func (s IncidentService) GetIncidentOptions(ctx context.Context, identity suppor
 	return result, nil
 }
 
-func NewIncidentService(incidentRepository IncidentRepository, userRepository UserRepository, logger *slog.Logger, tracer trace.Tracer, meter metric.Meter) *IncidentService {
+func NewIncidentService(incidentRepository IncidentRepository, userRepository UserRepository, logger *slog.Logger, tracer trace.Tracer) *IncidentService {
 	return &IncidentService{
 		incidentRepository: incidentRepository,
 		userRepository:     userRepository,
 		logger:             logger.With("layer", "application"),
-		tracer:             tracer,
-		metric:             meter}
+		tracer:             tracer}
 }
 
 func (s IncidentService) CreateIncident(ctx context.Context, identity support.Identity, createIncidentCmd CreateIncidentCommand) (_ *IncidentResult, err error) {
@@ -424,16 +420,6 @@ func patchAction(input PatchIncidentCommand) support.Action {
 		return support.ActionEditIncident
 	}
 	return support.ActionEditIncidentDescription
-}
-
-func outcomeFromError(err error) string {
-	if err == nil {
-		return "success"
-	}
-	if errors.Is(err, ErrUnauthorized) {
-		return "denied"
-	}
-	return "failed"
 }
 
 func toPatchIncidentDom(input PatchIncidentCommand) domain.PatchIncidentDom {

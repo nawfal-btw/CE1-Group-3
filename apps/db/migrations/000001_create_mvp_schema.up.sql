@@ -2,7 +2,8 @@ CREATE TYPE incident_status AS ENUM ('open', 'in_progress', 'resolved', 'cancell
 CREATE TYPE incident_visibility_access_basis AS ENUM (
     'owner', 'coalition', 'resource_request', 'accepted_assignment'
 );
-CREATE TYPE assignment_status AS ENUM ('requested', 'accepted', 'rejected', 'cancelled', 'completed');
+CREATE TYPE assignment_status AS ENUM ('requested', 'accepted', 'rejected', 'cancelled', 'completed', 'freed');
+CREATE TYPE assignment_proposal_status AS ENUM ('submitted', 'confirmed', 'rejected');
 CREATE TYPE incident_contribution_status AS ENUM ('submitted', 'under_review', 'cancelled', 'decided');
 CREATE TYPE incident_contribution_field_decision AS ENUM ('pending', 'merged', 'rejected');
 
@@ -45,6 +46,7 @@ CREATE TABLE resources (
     canonical_type text NOT NULL,
     is_available boolean NOT NULL DEFAULT true,
     is_operational boolean NOT NULL DEFAULT true,
+    manned_by_user_id uuid REFERENCES users (id),
     attributes jsonb,
     archived_at_utc timestamptz,
     created_at_utc timestamptz NOT NULL DEFAULT now(),
@@ -52,6 +54,10 @@ CREATE TABLE resources (
 );
 
 CREATE INDEX resources_agency_id_idx ON resources (agency_id);
+
+CREATE UNIQUE INDEX resources_one_manned_terminal_per_user_idx
+    ON resources (manned_by_user_id)
+    WHERE manned_by_user_id IS NOT NULL;
 
 CREATE TABLE resource_locations (
     resource_id uuid PRIMARY KEY REFERENCES resources (id) ON DELETE CASCADE,
@@ -134,6 +140,8 @@ CREATE TABLE assignments (
     cancelled_at_utc timestamptz,
     completed_by_user_id uuid REFERENCES users (id),
     completed_at_utc timestamptz,
+    freed_by_user_id uuid REFERENCES users (id),
+    freed_at_utc timestamptz,
     eta_utc timestamptz,
     request_note text
 );
@@ -147,6 +155,25 @@ CREATE INDEX assignments_incident_status_requested_idx
 
 CREATE INDEX assignments_resource_requested_idx
     ON assignments (resource_id, requested_at_utc DESC);
+
+CREATE TABLE assignment_proposals (
+    id uuid PRIMARY KEY,
+    incident_id uuid NOT NULL REFERENCES incidents (id) ON DELETE CASCADE,
+    resource_id uuid NOT NULL REFERENCES resources (id),
+    proposed_by_user_id uuid NOT NULL REFERENCES users (id),
+    request_note text,
+    status assignment_proposal_status NOT NULL DEFAULT 'submitted',
+    created_at_utc timestamptz NOT NULL DEFAULT now(),
+    decided_at_utc timestamptz,
+    decided_by_user_id uuid REFERENCES users (id),
+    CONSTRAINT assignment_proposals_decision_pair CHECK (
+        (status = 'submitted' AND decided_at_utc IS NULL AND decided_by_user_id IS NULL)
+        OR (status IN ('confirmed', 'rejected') AND decided_at_utc IS NOT NULL AND decided_by_user_id IS NOT NULL)
+    )
+);
+
+CREATE INDEX assignment_proposals_incident_status_created_idx
+    ON assignment_proposals (incident_id, status, created_at_utc DESC);
 
 CREATE TABLE assignment_crew_members (
     id uuid PRIMARY KEY,

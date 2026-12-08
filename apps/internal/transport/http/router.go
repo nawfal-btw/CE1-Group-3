@@ -78,6 +78,10 @@ func operationRoutes(mux *http.ServeMux, h Handler) {
 
 	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentID}/assignments", h.assignmentHandler.listIncidentAssignments)
 	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentID}/assignments", h.assignmentHandler.requestAssignment)
+	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentID}/assignment-proposals", h.assignmentHandler.listAssignmentProposals)
+	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentID}/assignment-proposals", h.assignmentHandler.createAssignmentProposal)
+	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentID}/assignment-proposals/{proposalId}/confirm", h.assignmentHandler.confirmAssignmentProposal)
+	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentID}/assignment-proposals/{proposalId}/reject", h.assignmentHandler.rejectAssignmentProposal)
 
 	// Assignments
 	mux.HandleFunc("GET /api/v1/ops/assignments", h.assignmentHandler.listAssignments)
@@ -87,6 +91,9 @@ func operationRoutes(mux *http.ServeMux, h Handler) {
 	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/reject", h.assignmentHandler.rejectAssignment)
 	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/cancel", h.assignmentHandler.cancelAssignment)
 	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/complete", h.assignmentHandler.completeAssignment)
+	mux.HandleFunc("GET /api/v1/ops/assignments/{assignmentId}/crew", h.assignmentHandler.listAssignmentCrew)
+	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/crew", h.assignmentHandler.addAssignmentCrewMember)
+	mux.HandleFunc("DELETE /api/v1/ops/assignments/{assignmentId}/crew/{userId}", h.assignmentHandler.removeAssignmentCrewMember)
 
 	// Operational agency views
 	mux.HandleFunc("GET /api/v1/ops/agencies", h.agencyHandler.listVisibleAgencies)
