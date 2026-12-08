@@ -48,8 +48,12 @@ type incidentOptionRow struct {
 	Priority     *string `gorm:"column:priority"`
 }
 
-type incidentOwnerRow struct {
-	AgencyID uuid.UUID `gorm:"column:agency_id;type:uuid"`
+type incidentAuditEventRow struct {
+	ID          uuid.UUID `gorm:"column:id;type:uuid;primaryKey"`
+	IncidentID  uuid.UUID `gorm:"column:incident_id;type:uuid"`
+	ActorUserID uuid.UUID `gorm:"column:actor_user_id;type:uuid"`
+	EventType   string    `gorm:"column:event_type"`
+	OccurredAt  time.Time `gorm:"column:occurred_at_utc"`
 }
 
 func NewIncidentRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Tracer) *IncidentRepository {
@@ -120,12 +124,16 @@ func (r *IncidentRepository) PatchIncident(ctx context.Context, patchIncidentDom
 	return patchedIncidentDom, err
 }
 
-func (r *IncidentRepository) GetIncident(ctx context.Context, id domain.IncidentID) (incident *domain.Incident, err error) {
+func (r *IncidentRepository) GetIncident(ctx context.Context, id domain.IncidentID, scope domain.IncidentVisibilityScope) (incident *domain.Incident, err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.GetIncident")
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
+	query, visible := r.incidentVisibilityQuery(ctx, scope)
+	if !visible {
+		return nil, domain.ErrIncidentNotFound
+	}
 	var row incidentRow
-	err = r.orm.WithContext(ctx).First(&row, "id = ?", uuid.UUID(id)).Error
+	err = query.Select("i.*").Where("i.id = ?", uuid.UUID(id)).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		// Return the domain's error, not GORM's: the layers above must not depend on GORM,
 		// and the transport layer maps ErrNotFound to HTTP 404.
@@ -137,6 +145,60 @@ func (r *IncidentRepository) GetIncident(ctx context.Context, id domain.Incident
 		return nil, err
 	}
 	return rowToIncident(row), nil
+}
+
+func (r *IncidentRepository) TransitionIncident(ctx context.Context, id domain.IncidentID, action domain.IncidentAction, actorUserID uuid.UUID) (_ *domain.Incident, err error) {
+	ctx, span := r.tracer.Start(ctx, "repository.TransitionIncident")
+	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
+
+	var transitioned *domain.Incident
+	err = r.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var currentRow incidentRow
+		if txErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&currentRow, "id = ?", uuid.UUID(id)).Error; txErr != nil {
+			if errors.Is(txErr, gorm.ErrRecordNotFound) {
+				return domain.ErrIncidentNotFound
+			}
+			return txErr
+		}
+		var transitionErr error
+		transitioned, transitionErr = domain.TransitionIncident(rowToIncident(currentRow), action, time.Now().UTC())
+		if transitionErr != nil {
+			return transitionErr
+		}
+		if txErr := tx.Model(&incidentRow{}).Where("id = ?", currentRow.ID).Select("status", "updated_at_utc", "resolved_at_utc", "cancelled_at_utc", "closed_at_utc", "version").Updates(incidentToRow(transitioned)).Error; txErr != nil {
+			return txErr
+		}
+		if action == domain.IncidentActionResolve || action == domain.IncidentActionCancel {
+			if txErr := releaseActiveAssignments(tx, id, actorUserID); txErr != nil {
+				return txErr
+			}
+		}
+		if action == domain.IncidentActionClose {
+			if txErr := ensureContributionFieldsDecided(tx, id); txErr != nil {
+				return txErr
+			}
+		}
+		return tx.Create(&incidentAuditEventRow{
+			ID:          uuid.New(),
+			IncidentID:  uuid.UUID(id),
+			ActorUserID: actorUserID,
+			EventType:   "incident_" + string(action),
+			OccurredAt:  transitioned.UpdatedAtUTC,
+		}).Error
+	})
+	return transitioned, err
+}
+
+// releaseActiveAssignments will cancel requested and accepted assignments once their vertical
+// slice owns those records. It remains in this transaction so lifecycle release is atomic.
+func releaseActiveAssignments(tx *gorm.DB, incidentID domain.IncidentID, actorUserID uuid.UUID) error {
+	return nil
+}
+
+// ensureContributionFieldsDecided will reject closing while any contribution field remains
+// pending once the contribution vertical slice owns those records.
+func ensureContributionFieldsDecided(tx *gorm.DB, incidentID domain.IncidentID) error {
+	return nil
 }
 
 func (r *IncidentRepository) GetIncidentOptions(ctx context.Context) (options domain.IncidentOptions, err error) {
@@ -166,33 +228,10 @@ func (r *IncidentRepository) ListIncidents(ctx context.Context, filter domain.Li
 	ctx, span := r.tracer.Start(ctx, "repository.ListIncidents")
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
-	query := r.orm.WithContext(ctx).Table("incidents AS i")
-	var visibility []string
-	var visibilityArgs []any
-	if filter.Scope.IncludeCoalitions {
-		visibility = append(visibility, `i.owner_agency_id = ? OR EXISTS (
-			SELECT 1 FROM agencies caller
-			JOIN agencies owner ON owner.id = i.owner_agency_id
-			WHERE caller.id = ? AND caller.coalition_ids && owner.coalition_ids
-		)`)
-		visibilityArgs = append(visibilityArgs, filter.Scope.AgencyID, filter.Scope.AgencyID)
-	}
-	if filter.Scope.IncludeInvolvement {
-		visibility = append(visibility, `EXISTS (
-			SELECT 1 FROM assignments a
-			WHERE a.incident_id = i.id AND a.status = 'accepted' AND a.accepted_by_user_id = ?
-		) OR EXISTS (
-			SELECT 1 FROM assignment_crew_members cm
-			JOIN assignments a ON a.id = cm.assignment_id
-			WHERE a.incident_id = i.id AND a.status = 'accepted'
-			AND cm.user_id = ? AND cm.left_at_utc IS NULL
-		)`)
-		visibilityArgs = append(visibilityArgs, filter.Scope.UserID, filter.Scope.UserID)
-	}
-	if len(visibility) == 0 {
+	query, visible := r.incidentVisibilityQuery(ctx, filter.Scope)
+	if !visible {
 		return []*domain.Incident{}, nil, nil
 	}
-	query = query.Where("("+strings.Join(visibility, ") OR (")+")", visibilityArgs...)
 
 	if len(filter.Statuses) > 0 {
 		query = query.Where("i.status IN ?", filter.Statuses)
@@ -226,18 +265,35 @@ func (r *IncidentRepository) ListIncidents(ctx context.Context, filter domain.Li
 	return incidents, nextCursor, nil
 }
 
-func (r *IncidentRepository) GetUserAgencyID(ctx context.Context, userID uuid.UUID) (agencyID uuid.UUID, err error) {
-	ctx, span := r.tracer.Start(ctx, "repository.GetUserAgencyID")
-	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
-
-	var row incidentOwnerRow
-	if err = r.orm.WithContext(ctx).Table("users").Select("agency_id").First(&row, "id = ?", userID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return uuid.Nil, domain.ErrNotFound
-		}
-		return uuid.Nil, err
+func (r *IncidentRepository) incidentVisibilityQuery(ctx context.Context, scope domain.IncidentVisibilityScope) (*gorm.DB, bool) {
+	query := r.orm.WithContext(ctx).Table("incidents AS i")
+	var visibility []string
+	var visibilityArgs []any
+	if scope.IncludeCoalitions {
+		visibility = append(visibility, `i.owner_agency_id = ? OR EXISTS (
+			SELECT 1 FROM agencies caller
+			JOIN agencies owner ON owner.id = i.owner_agency_id
+			WHERE caller.id = ? AND caller.coalition_ids && owner.coalition_ids
+		)`)
+		visibilityArgs = append(visibilityArgs, scope.AgencyID, scope.AgencyID)
 	}
-	return row.AgencyID, nil
+	if scope.IncludeInvolvement {
+		visibility = append(visibility, `EXISTS (
+			SELECT 1 FROM assignments a
+			WHERE a.incident_id = i.id AND a.status = 'accepted' AND a.accepted_by_user_id = ?
+		) OR EXISTS (
+			SELECT 1 FROM assignment_crew_members cm
+			JOIN assignments a ON a.id = cm.assignment_id
+			WHERE a.incident_id = i.id AND a.status = 'accepted'
+			AND cm.user_id = ? AND cm.left_at_utc IS NULL
+		)`)
+		visibilityArgs = append(visibilityArgs, scope.UserID, scope.UserID)
+	}
+	if len(visibility) == 0 {
+		return query, false
+	}
+	query = query.Where("("+strings.Join(visibility, ") OR (")+")", visibilityArgs...)
+	return query, true
 }
 
 // incidentRow is deliberately separate from domain.Incident so GORM remains a
@@ -249,6 +305,10 @@ func (incidentRow) TableName() string {
 
 func (incidentOptionRow) TableName() string {
 	return "incident_options"
+}
+
+func (incidentAuditEventRow) TableName() string {
+	return "incident_audit_events"
 }
 
 func incidentToRow(incident *domain.Incident) incidentRow {

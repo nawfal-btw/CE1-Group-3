@@ -29,6 +29,7 @@ CREATE TABLE users (
     id uuid PRIMARY KEY,
     agency_id uuid NOT NULL REFERENCES agencies (id),
     name text NOT NULL,
+    role text NOT NULL CHECK (role IN ('dispatcher', 'responder', 'call_taker', 'site_administrator')),
     is_available boolean NOT NULL DEFAULT true,
     archived_at_utc timestamptz,
     created_at_utc timestamptz NOT NULL DEFAULT now(),

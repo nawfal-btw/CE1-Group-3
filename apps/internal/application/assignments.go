@@ -64,6 +64,7 @@ type AssignmentRepository interface {
 
 type AssignmentService struct {
 	assignmentRepository AssignmentRepository
+	userRepository       UserRepository
 	logger               *slog.Logger
 	tracer               trace.Tracer
 	now                  func() time.Time
@@ -71,11 +72,13 @@ type AssignmentService struct {
 
 func NewAssignmentService(
 	assignmentRepository AssignmentRepository,
+	userRepository UserRepository,
 	logger *slog.Logger,
 	tracer trace.Tracer,
 ) *AssignmentService {
 	return &AssignmentService{
 		assignmentRepository: assignmentRepository,
+		userRepository:       userRepository,
 		logger:               logger.With("layer", "application"),
 		tracer:               tracer,
 		now:                  func() time.Time { return time.Now().UTC() },
@@ -88,7 +91,11 @@ func (s AssignmentService) RequestAssignment(ctx context.Context, identity suppo
 	defer func() { support.EndSpan(span, err) }()
 	logger := support.AddPersistentAttributes(ctx, s.logger, "application")
 
-	if err = support.Authorize(identity, support.ActionRequestAssignment); err != nil {
+	user, err := loadUser(ctx, s.userRepository, identity)
+	if err != nil {
+		return nil, err
+	}
+	if err = support.Authorize(support.Role(user.Role), support.ActionRequestAssignment); err != nil {
 		logger.WarnContext(ctx, "assignment request denied", "error", err)
 		return nil, err
 	}
@@ -183,7 +190,11 @@ func (s AssignmentService) changeStatus(ctx context.Context, spanName string, id
 	defer func() { support.EndSpan(span, err) }()
 	logger := support.AddPersistentAttributes(ctx, s.logger, "application")
 
-	if err = support.Authorize(identity, action); err != nil {
+	user, err := loadUser(ctx, s.userRepository, identity)
+	if err != nil {
+		return nil, err
+	}
+	if err = support.Authorize(support.Role(user.Role), action); err != nil {
 		logger.WarnContext(ctx, "assignment status change denied", "assignment_id", id, "error", err)
 		return nil, err
 	}
@@ -192,7 +203,7 @@ func (s AssignmentService) changeStatus(ctx context.Context, spanName string, id
 		return nil, err
 	}
 	if ownAgencyOnly {
-		if err = support.RequireOwnAgency(identity, current.ResourceAgencyID); err != nil {
+		if err = support.RequireOwnAgency(user.AgencyID, current.ResourceAgencyID); err != nil {
 			logger.WarnContext(ctx, "assignment status change denied", "assignment_id", id, "error", err)
 			return nil, err
 		}

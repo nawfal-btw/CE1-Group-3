@@ -27,7 +27,7 @@ INSERT INTO agencies (id, name, agency_type) VALUES
     ('a0000000-0000-0000-0000-000000000004', 'Aalborg Dispatch Centre', 'dispatch')
 ON CONFLICT (id) DO NOTHING;
 
-INSERT INTO users (id, agency_id, name, email) VALUES
-    ('d0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 'Dana Dispatcher', 'dana@dispatch.example'),
-    ('e0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000002', 'Oliver Operator', 'oliver@ems.example')
+INSERT INTO users (id, agency_id, name, role) VALUES
+    ('d0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 'Dana Dispatcher', 'dispatcher'),
+    ('e0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000002', 'Oliver Responder', 'responder')
 ON CONFLICT (id) DO NOTHING;

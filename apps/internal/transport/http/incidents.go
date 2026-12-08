@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	application "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
+	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -259,12 +261,50 @@ func (h IncidentHandler) listIncidents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h IncidentHandler) resolveIncident(w http.ResponseWriter, r *http.Request) {
+	h.transitionIncident(w, r, "transport.ResolveIncident", func(ctx context.Context, identity support.Identity, id uuid.UUID) (*application.IncidentResult, error) {
+		return h.incidentService.ResolveIncident(ctx, identity, application.ResolveIncidentCommand{ID: id})
+	})
 }
 
 func (h IncidentHandler) cancelIncident(w http.ResponseWriter, r *http.Request) {
+	h.transitionIncident(w, r, "transport.CancelIncident", func(ctx context.Context, identity support.Identity, id uuid.UUID) (*application.IncidentResult, error) {
+		return h.incidentService.CancelIncident(ctx, identity, application.CancelIncidentCommand{ID: id})
+	})
 }
 
 func (h IncidentHandler) closeIncident(w http.ResponseWriter, r *http.Request) {
+	h.transitionIncident(w, r, "transport.CloseIncident", func(ctx context.Context, identity support.Identity, id uuid.UUID) (*application.IncidentResult, error) {
+		return h.incidentService.CloseIncident(ctx, identity, application.CloseIncidentCommand{ID: id})
+	})
+}
+
+type transitionIncident func(context.Context, support.Identity, uuid.UUID) (*application.IncidentResult, error)
+
+func (h IncidentHandler) transitionIncident(w http.ResponseWriter, r *http.Request, spanName string, transition transitionIncident) {
+	ctx, span := support.AddMetadataToReq(r, h.tracer, spanName)
+	var err error
+	defer func() { support.EndSpan(span, err) }()
+	identity, ok := support.IdentityFromContext(ctx)
+	if !ok {
+		err = errors.New("authenticated identity missing from request context")
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	id, err := uuid.Parse(r.PathValue("incidentID"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	incident, err := transition(ctx, identity, id)
+	if err != nil {
+		if errors.Is(err, domain.ErrInvalidIncidentState) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toIncidentResponse(incident))
 }
 
 // Helpers

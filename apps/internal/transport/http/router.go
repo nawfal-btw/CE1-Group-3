@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/google/uuid"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
@@ -19,6 +20,7 @@ type Handler struct {
 	operatorHandler   *OperatorHandler
 	resourceHandler   *ResourceHandler
 	siteAdminHandler  *SiteAdminHandler
+	userService       *application.UserService
 	authenticator     support.Authenticator
 	logger            *slog.Logger
 	tracer            trace.Tracer
@@ -32,6 +34,7 @@ func NewHandler(
 	operatorHandler *OperatorHandler,
 	resourceHandler *ResourceHandler,
 	siteAdminHandler *SiteAdminHandler,
+	userService *application.UserService,
 	authenticator support.Authenticator,
 	logger *slog.Logger,
 	tracer trace.Tracer,
@@ -43,6 +46,7 @@ func NewHandler(
 		operatorHandler:   operatorHandler,
 		resourceHandler:   resourceHandler,
 		siteAdminHandler:  siteAdminHandler,
+		userService:       userService,
 		authenticator:     authenticator,
 		logger:            logger,
 		tracer:            tracer,
@@ -52,7 +56,7 @@ func NewHandler(
 func (h Handler) Routes() http.Handler {
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("GET /api/v1/me", h.getCurrentUser)
+	mux.HandleFunc("GET /api/v1/me", h.getUserProfile)
 	optionRoutes(mux, h)
 	operationRoutes(mux, h)
 	siteAdminRoutes(mux, h)
@@ -132,21 +136,44 @@ func siteAdminRoutes(mux *http.ServeMux, h Handler) {
 	mux.HandleFunc("POST /api/v1/site-admin/agency/operators/{operatorId}/restore", h.siteAdminHandler.restoreOperator)
 }
 
-// meResponse is GET /api/v1/me: who is logged in, their agency and their roles.
-// The web app uses it to decide which buttons to show.
+// meResponse is GET /api/v1/me: identity claims plus the current user and agency profile.
 type meResponse struct {
-	ID       uuid.UUID `json:"id"`
-	AgencyID uuid.UUID `json:"agencyId"`
-	Role     string    `json:"role"`
+	UserName         string              `json:"userName"`
+	UserID           uuid.UUID           `json:"userID"`
+	Role             string              `json:"role"`
+	AgencyName       string              `json:"agencyName"`
+	AgencyID         uuid.UUID           `json:"agencyID"`
+	AgencyCoalitions []coalitionResponse `json:"agencyCoalitions"`
 }
 
-func (h Handler) getCurrentUser(w http.ResponseWriter, r *http.Request) {
+type coalitionResponse struct {
+	CoalitionName string    `json:"coalitionName"`
+	CoalitionID   uuid.UUID `json:"coalitionID"`
+}
+
+func (h Handler) getUserProfile(w http.ResponseWriter, r *http.Request) {
 	identity, ok := support.IdentityFromContext(r.Context())
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 		return
 	}
-	writeJSON(w, http.StatusOK, meResponse{ID: identity.SubjectID, AgencyID: identity.AgencyID, Role: string(identity.Role)})
+	currentUser, err := h.userService.GetUser(r.Context(), identity)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	coalitions := make([]coalitionResponse, len(currentUser.AgencyCoalitions))
+	for i, coalition := range currentUser.AgencyCoalitions {
+		coalitions[i] = coalitionResponse{CoalitionID: coalition.CoalitionID, CoalitionName: coalition.CoalitionName}
+	}
+	writeJSON(w, http.StatusOK, meResponse{
+		UserName:         currentUser.UserName,
+		UserID:           currentUser.UserID,
+		Role:             currentUser.Role,
+		AgencyName:       currentUser.AgencyName,
+		AgencyID:         currentUser.AgencyID,
+		AgencyCoalitions: coalitions,
+	})
 }
 
 func (h Handler) middleware(next http.Handler) http.Handler {

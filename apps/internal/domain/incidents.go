@@ -12,12 +12,14 @@ import (
 // errors.Is(err, ErrNotFound) also match them.
 var ErrInvalidIncident = fmt.Errorf("%w: incident", ErrInvalidEntry)
 var ErrIncidentNotFound = fmt.Errorf("incident %w", ErrNotFound)
+var ErrInvalidIncidentState = errors.New("invalid incident state")
 
 type (
 	IncidentID       uuid.UUID
 	IncidentType     string
 	IncidentPriority string
 	IncidentStatus   string
+	IncidentAction   string
 )
 
 const (
@@ -26,6 +28,12 @@ const (
 	IncidentStatusResolved   IncidentStatus = "resolved"
 	IncidentStatusCancelled  IncidentStatus = "cancelled"
 	IncidentStatusClosed     IncidentStatus = "closed"
+)
+
+const (
+	IncidentActionResolve IncidentAction = "resolve"
+	IncidentActionCancel  IncidentAction = "cancel"
+	IncidentActionClose   IncidentAction = "close"
 )
 
 type Incident struct {
@@ -216,6 +224,42 @@ func PatchIncident(patch *PatchIncidentDom, incident *Incident, options Incident
 		return nil, err
 	}
 	return &patched, nil
+}
+
+func TransitionIncident(incident *Incident, action IncidentAction, now time.Time) (*Incident, error) {
+	if incident == nil {
+		return nil, errors.Join(ErrInvalidIncident, ErrNilEntry)
+	}
+	transitioned := *incident
+	switch action {
+	case IncidentActionResolve:
+		if incident.Status != IncidentStatusInProgress {
+			return nil, invalidTransition(incident.Status, action)
+		}
+		transitioned.Status = IncidentStatusResolved
+		transitioned.ResolvedAtUTC = &now
+	case IncidentActionCancel:
+		if incident.Status != IncidentStatusOpen && incident.Status != IncidentStatusInProgress {
+			return nil, invalidTransition(incident.Status, action)
+		}
+		transitioned.Status = IncidentStatusCancelled
+		transitioned.CancelledAtUTC = &now
+	case IncidentActionClose:
+		if incident.Status != IncidentStatusResolved && incident.Status != IncidentStatusCancelled {
+			return nil, invalidTransition(incident.Status, action)
+		}
+		transitioned.Status = IncidentStatusClosed
+		transitioned.ClosedAtUTC = &now
+	default:
+		return nil, invalidTransition(incident.Status, action)
+	}
+	transitioned.UpdatedAtUTC = now
+	transitioned.Version++
+	return &transitioned, nil
+}
+
+func invalidTransition(status IncidentStatus, action IncidentAction) error {
+	return fmt.Errorf("%w: cannot %s an incident in %s", ErrInvalidIncidentState, action, status)
 }
 
 func GetIncident(incident *Incident, options IncidentOptions) (*Incident, error) {

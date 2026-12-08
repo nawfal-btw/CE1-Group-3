@@ -24,8 +24,6 @@ const (
 
 type Identity struct {
 	SubjectID uuid.UUID
-	Role      Role
-	AgencyID  uuid.UUID
 }
 
 type Action string
@@ -34,6 +32,9 @@ const (
 	ActionCreateIncident          Action = "create_incident"
 	ActionEditIncident            Action = "edit_incident"
 	ActionEditIncidentDescription Action = "edit_incident_description"
+	ActionResolveIncident         Action = "resolve_incident"
+	ActionCancelIncident          Action = "cancel_incident"
+	ActionCloseIncident           Action = "close_incident"
 	ActionRequestAssignment       Action = "request_assignment"
 	ActionRespondToAssignment     Action = "respond_to_assignment"
 	ActionCancelAssignment        Action = "cancel_assignment"
@@ -41,34 +42,34 @@ const (
 	ActionReadIncidents           Action = "read_incidents"
 )
 
-func Authorize(identity Identity, action Action) error {
+func Authorize(role Role, action Action) error {
 	switch action {
 	case ActionCreateIncident:
-		if identity.Role == RoleCallTaker {
+		if role == RoleCallTaker {
 			return nil
 		}
-	case ActionEditIncident, ActionEditIncidentDescription, ActionRequestAssignment:
-		if identity.Role == RoleDispatcher {
+	case ActionEditIncident, ActionEditIncidentDescription, ActionResolveIncident, ActionCancelIncident, ActionCloseIncident, ActionRequestAssignment:
+		if role == RoleDispatcher {
 			return nil
 		}
 	case ActionRespondToAssignment, ActionCompleteAssignment:
-		if identity.Role == RoleResponder {
+		if role == RoleResponder {
 			return nil
 		}
 	case ActionCancelAssignment:
-		if identity.Role == RoleDispatcher || identity.Role == RoleResponder {
+		if role == RoleDispatcher || role == RoleResponder {
 			return nil
 		}
 	case ActionReadIncidents:
-		if identity.Role == RoleDispatcher || identity.Role == RoleCallTaker || identity.Role == RoleResponder {
+		if role == RoleDispatcher || role == RoleCallTaker || role == RoleResponder {
 			return nil
 		}
 	}
 	return ErrUnauthorized
 }
 
-func RequireOwnAgency(identity Identity, agencyID uuid.UUID) error {
-	if identity.AgencyID != agencyID {
+func RequireOwnAgency(callerAgencyID, agencyID uuid.UUID) error {
+	if callerAgencyID != agencyID {
 		return ErrUnauthorized
 	}
 	return nil
@@ -90,13 +91,7 @@ type keycloakAuthenticator struct {
 	keys     keyfunc.Keyfunc
 }
 
-type keycloakClaims struct {
-	RealmAccess struct {
-		Roles []string `json:"roles"`
-	} `json:"realm_access"`
-	AgencyID string `json:"agency_id"`
-	jwt.RegisteredClaims
-}
+type keycloakClaims struct{ jwt.RegisteredClaims }
 
 func NewKeycloakAuthenticator(ctx context.Context, config KeycloakConfig) (Authenticator, error) {
 	if config.IssuerURL == "" || config.JWKSURL == "" || config.Audience == "" {
@@ -127,29 +122,7 @@ func (a *keycloakAuthenticator) Authenticate(ctx context.Context, authorization 
 	if err != nil {
 		return Identity{}, errors.New("invalid subject claim")
 	}
-	agencyID, err := uuid.Parse(claims.AgencyID)
-	if err != nil {
-		return Identity{}, errors.New("invalid agency_id claim")
-	}
-	role, err := recognisedRole(claims.RealmAccess.Roles)
-	if err != nil {
-		return Identity{}, err
-	}
-	return Identity{SubjectID: subjectID, Role: role, AgencyID: agencyID}, nil
-}
-
-func recognisedRole(roles []string) (Role, error) {
-	var recognised []Role
-	for _, role := range roles {
-		switch Role(role) {
-		case RoleDispatcher, RoleResponder, RoleCallTaker, RoleSiteAdministrator:
-			recognised = append(recognised, Role(role))
-		}
-	}
-	if len(recognised) != 1 {
-		return "", errors.New("access token must contain exactly one recognized role")
-	}
-	return recognised[0], nil
+	return Identity{SubjectID: subjectID}, nil
 }
 
 type identityContextKey struct{}

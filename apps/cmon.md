@@ -2,7 +2,7 @@
 
 ## Scope
 
-The MVP includes operational incident coordination, assignments, resource/personnel administration, Keycloak authentication, and filtered operational views. System administration, coalition management are out of scope.
+The MVP includes operational incident coordination, assignments, resource/operator administration, Keycloak authentication, and filtered operational views. System administration, coalition management are out of scope.
 
 ## Architecture
 
@@ -13,7 +13,7 @@ HTTP -> handler -> application service -> domain -> repository -> PostgreSQL
 - Transport authenticates, decodes/encodes HTTP, and maps application errors to HTTP responses.
 - Application services authorize, coordinate repositories, define transaction boundaries, and convert application/domain DTOs.
 - Domain code validates values, state transitions, and invariants. It has no HTTP, database, or identity-provider dependency.
-- Repositories translate domain/application DTOs to database queries and rows. They never decide permissions.
+- Repositories translate domain/application DTOs to database queries and rows. They never decide permissions. Prefer GORM models and query composition; use raw SQL only where the persistence contract cannot be expressed otherwise.
 - Dependencies point inward: transport imports application; application imports domain; repositories import domain; application owns repository interfaces.
 
 Each layer has its own DTO. The caller converts to the next layer's DTO. Repositories alone convert domain objects to/from database rows.
@@ -33,44 +33,47 @@ The API command is the composition root. It selects concrete infrastructure, wir
 
 ## Authentication And Identity
 
-Keycloak is the sole authentication authority.
+Keycloak is the sole authentication authority. PostgreSQL is the sole authority for application roles, agency membership, account status, and operational authorization facts.
 
 - Clients send `Authorization: Bearer <access-token>` on every protected request.
 - The Fyne client runs on vehicle terminals. A terminal lists its registered responders; a responder selects themselves and enters a 4-digit PIN, which Keycloak validates as part of authentication. A responder not registered on that terminal supplies their username and PIN instead.
-- Middleware validates issuer, signing key, expiry, audience, subject, and exactly one recognised role claim.
+- Middleware validates issuer, signing key, expiry, audience, and subject.
 - Invalid or malformed tokens return `401 Unauthorized`.
 - The token subject identifies the PostgreSQL user record used when issuing the token. The API does not load that record to validate an otherwise valid token.
-- Keycloak authenticates users and issues signed subject, role, and agency claims. PostgreSQL remains the source of agency membership and mutable operational relationships; Keycloak derives the agency claim through its identity integration when a session is issued or refreshed.
-- The request identity contains subject ID, role, and agency ID only, derived exclusively from validated token claims. Clients must not supply identity fields separately.
-- A token with valid signature, issuer, audience, expiry, subject, role, and agency claims is authenticated. The API does not re-check those claims against PostgreSQL for each request.
-- A role or agency change takes effect when Keycloak issues or refreshes a token. Logout must invalidate the user's authentication so a logged-out token cannot authorize another request.
+- Keycloak authenticates users and issues a signed subject claim. PostgreSQL stores the user's role and agency membership, which the application loads for each protected operational use case.
+- The request identity contains only the validated subject ID. Clients must not supply identity fields separately.
+- A token with valid signature, issuer, audience, expiry, and subject is authenticated. Application services load the caller's PostgreSQL user record before operational authorization. Authenticated identity and options endpoints may not require a user record.
+- Role and agency changes take effect as soon as they commit in PostgreSQL. Logout must invalidate the user's authentication so a logged-out token cannot authorize another request.
 - Coalition membership, ownership, assignment state, crew membership, and visibility grants are loaded from PostgreSQL as needed for authorization.
 
-Runtime configuration supplies the Keycloak issuer URL, JWKS URL, API audience, and client IDs. The exact values vary by environment; token behavior does not.
+Runtime configuration supplies the Keycloak issuer URL, JWKS URL, and API audience. The exact values vary by environment; token behavior does not.
 
 ## Roles And Agencies
 
-Each user has exactly one role.
+Each user has exactly one PostgreSQL-backed application role.
+
+- The controlled provisioning workflow creates the Keycloak account and the PostgreSQL user record together, assigning the role and agency membership before operational access.
+- Ordinary API request bodies never create or change a user's role or agency membership.
 
 | Role | Agency | MVP responsibility |
 |---|---|---|
 | Dispatcher | One EMS agency | Own and coordinate incidents; request resources. |
 | Responder | One EMS agency | Respond to and complete assignments; work as vehicle crew. |
 | Call-taker | One call-center agency | Read incidents and submit incident information. |
-| Site administrator | One agency | Manage that agency's profile, resources, and personnel. |
+| Site administrator | One agency | Manage that agency's profile, resources, and operators. |
 
-Agencies may belong to multiple preconfigured, read-only coalitions. Visibility and assignability use the union of an agency's coalition memberships: two agencies can access each other's agencies, incidents, personnel, and resources when they share at least one coalition. This applies regardless of how many coalitions either agency belongs to. Incidents do not capture or belong to a coalition. Personnel and resources belong to one agency while active.
+Agencies may belong to multiple preconfigured, read-only coalitions. Visibility and assignability use the union of an agency's coalition memberships: two agencies can access each other's agencies, incidents, operators, and resources when they share at least one coalition. This applies regardless of how many coalitions either agency belongs to. Incidents do not capture or belong to a coalition. Operators and resources belong to one agency while active.
 
 ## Authorization
 
-Authorization is enforced in the application layer through one shared policy. A validated role determines the actions and endpoints the caller may use; the caller's token subject and agency, coalition memberships, and loaded resource facts determine the allowed resource scope.
+Authorization is enforced in the application layer through one shared policy. The caller's PostgreSQL-backed role determines the actions and endpoints they may use; their authenticated token subject, PostgreSQL agency, coalition memberships, and loaded resource facts determine the allowed resource scope.
 
 - Handlers do not contain permission decisions.
-- Policies receive identity, named action, command context, and loaded resource facts where needed.
+- Policies receive the loaded caller user, named action, command context, and loaded resource facts where needed.
 - Policies return an action decision and, for reads, a generic visibility scope.
-- Scope contains identity facts and recognised access bases; repositories translate scope to SQL joins/predicates. Coalition scopes include the union of all coalitions for the caller's agency.
+- Scope contains caller-user facts and recognised access bases; repositories translate scope to SQL joins/predicates. Coalition scopes include the union of all coalitions for the caller's agency.
 - Repositories receive scope and filters, never HTTP requests, bearer tokens, or raw claims.
-- Collection reads are always database-scoped. Loading then filtering in memory is forbidden.
+- Collection and individual reads are always database-scoped. Loading then filtering in memory is forbidden.
 
 ### Lookup And Error Rules
 
@@ -102,7 +105,7 @@ Eligible values and associations, are specified within the database retrieved th
 
 ## Data Model Boundaries
 
-Migrations are the authoritative persistence contract. Domain and transport concepts must be deliberately mapped to that contract; do not infer fields, states, or relationships from documentation, naming, or a neighboring use case. Add forward-only migrations for new persistence requirements. Do not rewrite applied migrations in deployed environments.
+Migrations are the authoritative persistence contract. Domain and transport concepts must be deliberately mapped to that contract; do not infer fields, states, or relationships from documentation, naming, or a neighboring use case. While the MVP schema remains unreleased, update `000001_create_mvp_schema` for new persistence requirements. After deployment, add forward-only migrations and do not rewrite applied migrations.
 
 ## Incident Design
 
@@ -146,7 +149,7 @@ Contributions are the only non-owner mechanism for proposing canonical incident 
 
 Owners may patch canonical incident fields and review contributions in Open, In Progress, Resolved, and Cancelled states. Contributors may submit or edit unlocked contributions in those states. Closed incidents are immutable.
 
-## Resource, Personnel, And Assignment Design
+## Resource, Operator, And Assignment Design
 
 ### Resources
 
@@ -162,7 +165,7 @@ Owners may patch canonical incident fields and review contributions in Open, In 
 - Operators have availability `available` or `unavailable` and an account status: active/inactive lifecycle.
 - Inactive prevents new operational activity while retaining history. Restore does not restore past assignments or crew membership.
 - Site administrators create, update, archive, and restore operators in their own agency only.
-- Role changes are performed in Keycloak, not through an API request body.
+- Role changes are performed by the controlled provisioning workflow, not through ordinary API request bodies. That workflow creates the Keycloak account and PostgreSQL user record together.
 
 ### Assignments
 
@@ -189,9 +192,9 @@ All collection endpoints apply scope first, then filters. Filters may narrow but
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/v1/me` | Return subject, role, agency, and agency name. |
-| GET | `/api/v1/opt/incident` | Configured incident values. |
-| GET | `/api/v1/opt/assignments` | Configured assignment values. |
+| GET | `/api/v1/me` | Return user name and ID, role, agency name and ID, and agency coalitions. |
+| GET | `/api/v1/opt/incident` | Configured incident values. Available to any middleware-authenticated subject. |
+| GET | `/api/v1/opt/assignments` | Configured assignment values. Available to any middleware-authenticated subject. |
 
 ### Operational Incidents
 
@@ -237,13 +240,13 @@ All collection endpoints apply scope first, then filters. Filters may narrow but
 | GET | `/api/v1/ops/agencies` | Scoped agencies. Filters: `coalitionId`, `branch`, `limit`, `cursor`. |
 | GET | `/api/v1/ops/agencies/{agencyId}` | Scoped agency detail. |
 | GET | `/api/v1/ops/agencies/{agencyId}/resources` | Scoped agency resources. |
-| GET | `/api/v1/ops/agencies/{agencyId}/personnel` | Scoped agency personnel. |
+| GET | `/api/v1/ops/agencies/{agencyId}/operators` | Scoped agency operators. |
 | GET | `/api/v1/ops/resources` | Scoped resources. Filters: `agencyId`, `type`, `availability`, `incidentId`, `limit`, `cursor`. |
 | GET | `/api/v1/ops/resources/{resourceId}` | Scoped resource detail. |
 | GET | `/api/v1/ops/resources/{resourceId}/assignments` | Scoped resource history. |
-| GET | `/api/v1/ops/personnel` | Scoped personnel. Filters: `agencyId`, `role`, `availability`, `limit`, `cursor`. |
-| GET | `/api/v1/ops/personnel/{userId}` | Scoped personnel detail. |
-| GET | `/api/v1/ops/personnel/{userId}/assignments` | Scoped personnel assignment history. |
+| GET | `/api/v1/ops/operators` | Scoped operators. Filters: `agencyId`, `role`, `availability`, `limit`, `cursor`. |
+| GET | `/api/v1/ops/operators/{operatorId}` | Scoped operator detail. |
+| GET | `/api/v1/ops/operators/{operatorId}/assignments` | Scoped operator assignment history. |
 
 ### Site Administration
 
@@ -255,8 +258,8 @@ All collection endpoints apply scope first, then filters. Filters may narrow but
 | POST | `/api/v1/site-admin/agency/resources/{resourceId}/availability` | Set availability. |
 | POST | `/api/v1/site-admin/agency/resources/{resourceId}/archive` | Archive a resource without an active assignment and mark it nonoperational. |
 | POST | `/api/v1/site-admin/agency/resources/{resourceId}/restore` | Restore resource. |
-| GET/POST | `/api/v1/site-admin/agency/personnel` | List/onboard existing Keycloak subjects. |
-| GET/PATCH | `/api/v1/site-admin/agency/personnel/{userId}` | Read/update own personnel, excluding role. |
-| POST | `/api/v1/site-admin/agency/personnel/{userId}/status` | Set account status. |
-| POST | `/api/v1/site-admin/agency/personnel/{userId}/archive` | Archive inactive personnel. |
-| POST | `/api/v1/site-admin/agency/personnel/{userId}/restore` | Restore personnel. |
+| GET/POST | `/api/v1/site-admin/agency/operators` | List/onboard existing Keycloak subjects. |
+| GET/PATCH | `/api/v1/site-admin/agency/operators/{operatorId}` | Read/update own operator, excluding role. |
+| POST | `/api/v1/site-admin/agency/operators/{operatorId}/availability` | Set account status. |
+| POST | `/api/v1/site-admin/agency/operators/{operatorId}/archive` | Archive inactive operators. |
+| POST | `/api/v1/site-admin/agency/operators/{operatorId}/restore` | Restore operators. |
