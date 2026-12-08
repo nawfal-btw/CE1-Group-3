@@ -84,6 +84,22 @@ CREATE TABLE incidents (
     CONSTRAINT incidents_gis_pair CHECK ((latitude IS NULL) = (longitude IS NULL))
 );
 
+CREATE TABLE incident_options (
+    incident_type text,
+    priority text,
+    CONSTRAINT incident_options_one_value CHECK (
+        (incident_type IS NULL) <> (priority IS NULL)
+    )
+);
+
+CREATE UNIQUE INDEX incident_options_type_unique_idx
+    ON incident_options (incident_type)
+    WHERE incident_type IS NOT NULL;
+
+CREATE UNIQUE INDEX incident_options_priority_unique_idx
+    ON incident_options (priority)
+    WHERE priority IS NOT NULL;
+
 CREATE INDEX incidents_owner_status_created_idx
     ON incidents (owner_agency_id, status, created_at_utc DESC);
 

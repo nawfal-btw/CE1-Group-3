@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 	application "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
@@ -20,16 +21,19 @@ type IncidentHandler struct {
 }
 
 type createIncidentRequest struct {
-	Type        Option[int16]   `json:"type"`
-	Priority    Option[int8]    `json:"priority"`
-	Description Option[string]  `json:"description"`
-	Location    locationRequest `json:"location"`
+	OwnerUserID        uuid.UUID        `json:"ownerUserId"`
+	Type               string           `json:"type"`
+	Priority           string           `json:"priority"`
+	Description        Option[string]   `json:"description"`
+	Location           locationRequest  `json:"location"`
+	ProximateLandmarks Option[[]string] `json:"proximateLandmarks"`
 }
 type patchIncidentRequest struct {
-	Type        Option[int16]   `json:"type"`
-	Priority    Option[int8]    `json:"priority"`
-	Description Option[string]  `json:"description"`
-	Location    locationRequest `json:"location"`
+	Type               Option[string]   `json:"type"`
+	Priority           Option[string]   `json:"priority"`
+	Description        Option[string]   `json:"description"`
+	Location           locationRequest  `json:"location"`
+	ProximateLandmarks Option[[]string] `json:"proximateLandmarks"`
 }
 
 type listIncidentsRequest struct {
@@ -62,12 +66,27 @@ type patchContributionRequest struct {
 }
 
 type incidentResponse struct {
-	ID          uuid.UUID        `json:"id"`
-	Type        *int16           `json:"type"`
-	Status      *int8            `json:"status"`
-	Priority    *int8            `json:"priority"`
-	Location    locationResponse `json:"location"`
-	Description *string          `json:"description"`
+	ID                 uuid.UUID        `json:"id"`
+	OwnerUserID        uuid.UUID        `json:"ownerUserId"`
+	OwnerAgencyID      uuid.UUID        `json:"ownerAgencyId"`
+	CreatedByUserID    uuid.UUID        `json:"createdByUserId"`
+	Status             string           `json:"status"`
+	Type               string           `json:"type"`
+	Priority           string           `json:"priority"`
+	Description        *string          `json:"description"`
+	Location           locationResponse `json:"location"`
+	ProximateLandmarks []string         `json:"proximateLandmarks"`
+	CreatedAtUTC       time.Time        `json:"createdAtUtc"`
+	UpdatedAtUTC       time.Time        `json:"updatedAtUtc"`
+	ResolvedAtUTC      *time.Time       `json:"resolvedAtUtc"`
+	CancelledAtUTC     *time.Time       `json:"cancelledAtUtc"`
+	ClosedAtUTC        *time.Time       `json:"closedAtUtc"`
+	Version            int64            `json:"version"`
+}
+
+type incidentOptionsResponse struct {
+	Types      []string `json:"types"`
+	Priorities []string `json:"priorities"`
 }
 
 type locationRequest struct {
@@ -98,7 +117,7 @@ func (h IncidentHandler) createIncident(w http.ResponseWriter, r *http.Request) 
 	var err error
 	defer func() { support.EndSpan(span, err) }()
 	r = r.WithContext(ctx)
-	identity, ok := identityFromContext(r)
+	identity, ok := support.IdentityFromContext(r.Context())
 	if !ok {
 		err = errors.New("authenticated identity missing from request context")
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -120,12 +139,36 @@ func (h IncidentHandler) createIncident(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusCreated, toIncidentResponse(incident))
 }
 
+func (h IncidentHandler) getIncidentOptions(w http.ResponseWriter, r *http.Request) {
+	ctx, span := support.AddMetadataToReq(r, h.tracer, "transport.GetIncidentOptions")
+	var err error
+	defer func() { support.EndSpan(span, err) }()
+	r = r.WithContext(ctx)
+	identity, ok := support.IdentityFromContext(r.Context())
+	if !ok {
+		err = errors.New("authenticated identity missing from request context")
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	options, err := h.incidentService.GetIncidentOptions(ctx, identity)
+	if err != nil {
+		h.logger.ErrorContext(ctx, "incident options request failed", "error", err)
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, incidentOptionsResponse{
+		Types:      options.Types,
+		Priorities: options.Priorities,
+	})
+}
+
 func (h IncidentHandler) patchIncident(w http.ResponseWriter, r *http.Request) {
 	ctx, span := support.AddMetadataToReq(r, h.tracer, "transport.PatchIncident")
 	var err error
 	defer func() { support.EndSpan(span, err) }()
 	r = r.WithContext(ctx)
-	identity, ok := identityFromContext(r)
+	identity, ok := support.IdentityFromContext(r.Context())
 	if !ok {
 		err = errors.New("authenticated identity missing from request context")
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -158,7 +201,7 @@ func (h IncidentHandler) getIncident(w http.ResponseWriter, r *http.Request) {
 	var err error
 	defer func() { support.EndSpan(span, err) }()
 	r = r.WithContext(ctx)
-	identity, ok := identityFromContext(r)
+	identity, ok := support.IdentityFromContext(r.Context())
 	if !ok {
 		err = errors.New("authenticated identity missing from request context")
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -184,7 +227,7 @@ func (h IncidentHandler) listIncidents(w http.ResponseWriter, r *http.Request) {
 	var err error
 	defer func() { support.EndSpan(span, err) }()
 	r = r.WithContext(ctx)
-	identity, ok := identityFromContext(r)
+	identity, ok := support.IdentityFromContext(r.Context())
 	if !ok {
 		err = errors.New("authenticated identity missing from request context")
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -214,9 +257,11 @@ func (h IncidentHandler) closeIncident(w http.ResponseWriter, r *http.Request) {
 
 func toCreateIncidentCommand(request createIncidentRequest) application.CreateIncidentCommand {
 	return application.CreateIncidentCommand{
-		Type:        toAppOpt(request.Type),
-		Priority:    toAppOpt(request.Priority),
-		Description: toAppOpt(request.Description),
+		OwnerUserID:        request.OwnerUserID,
+		Type:               request.Type,
+		Priority:           request.Priority,
+		Description:        toAppOpt(request.Description),
+		ProximateLandmarks: toAppOpt(request.ProximateLandmarks),
 		Location: application.Location{
 			Latitude:            toAppOpt(request.Location.Latitude),
 			Longitude:           toAppOpt(request.Location.Longitude),
@@ -227,10 +272,11 @@ func toCreateIncidentCommand(request createIncidentRequest) application.CreateIn
 }
 func toPatchIncidentCommand(id uuid.UUID, request patchIncidentRequest) application.PatchIncidentCommand {
 	return application.PatchIncidentCommand{
-		ID:          id,
-		Type:        toAppOpt(request.Type),
-		Priority:    toAppOpt(request.Priority),
-		Description: toAppOpt(request.Description),
+		ID:                 id,
+		Type:               toAppOpt(request.Type),
+		Priority:           toAppOpt(request.Priority),
+		Description:        toAppOpt(request.Description),
+		ProximateLandmarks: toAppOpt(request.ProximateLandmarks),
 		Location: application.Location{
 			Latitude:            toAppOpt(request.Location.Latitude),
 			Longitude:           toAppOpt(request.Location.Longitude),
@@ -240,13 +286,23 @@ func toPatchIncidentCommand(id uuid.UUID, request patchIncidentRequest) applicat
 	}
 }
 
-func toIncidentResponse(incident *application.IncidentResponse) incidentResponse {
+func toIncidentResponse(incident *application.IncidentResult) incidentResponse {
 	return incidentResponse{
-		ID:          incident.ID,
-		Type:        incident.Type.Value,
-		Status:      incident.Status.Value,
-		Priority:    incident.Priority.Value,
-		Description: incident.Description.Value,
+		ID:                 incident.ID,
+		OwnerUserID:        incident.OwnerUserID,
+		OwnerAgencyID:      incident.OwnerAgencyID,
+		CreatedByUserID:    incident.CreatedByUserID,
+		Status:             incident.Status,
+		Type:               incident.Type,
+		Priority:           incident.Priority,
+		Description:        incident.Description.Value,
+		ProximateLandmarks: incident.ProximateLandmarks,
+		CreatedAtUTC:       incident.CreatedAtUTC,
+		UpdatedAtUTC:       incident.UpdatedAtUTC,
+		ResolvedAtUTC:      incident.ResolvedAtUTC,
+		CancelledAtUTC:     incident.CancelledAtUTC,
+		ClosedAtUTC:        incident.ClosedAtUTC,
+		Version:            incident.Version,
 		Location: locationResponse{
 			Latitude:            incident.Location.Latitude.Value,
 			Longitude:           incident.Location.Longitude.Value,

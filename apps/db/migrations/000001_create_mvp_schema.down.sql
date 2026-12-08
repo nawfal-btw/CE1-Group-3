@@ -6,6 +6,7 @@ DROP TABLE IF EXISTS incident_contributions;
 DROP TABLE IF EXISTS assignment_crew_members;
 DROP TABLE IF EXISTS assignments;
 DROP TABLE IF EXISTS incident_visibility;
+DROP TABLE IF EXISTS incident_options;
 DROP TABLE IF EXISTS incidents;
 DROP TABLE IF EXISTS resource_locations;
 DROP TABLE IF EXISTS resources;

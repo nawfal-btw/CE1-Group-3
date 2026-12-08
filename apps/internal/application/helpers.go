@@ -2,9 +2,7 @@ package application
 
 import (
 	"context"
-	"errors"
 
-	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
@@ -14,26 +12,7 @@ import (
 // recognises an error returned by the domain as application.ErrInvalidEntry or ErrNotFound.
 var ErrInvalidEntry = domain.ErrInvalidEntry
 var ErrNotFound = domain.ErrNotFound
-var ErrUnauthorized = errors.New("unauthorized")
-
-// Identity is the authenticated person making the request.
-// SubjectID and Roles come from authentication (the identity provider);
-// AgencyID is added from the users table, because the identity provider does not know it.
-type Identity struct {
-	SubjectID uuid.UUID
-	Roles     []string
-	AgencyID  uuid.UUID
-}
-
-// HasRole reports whether the person has the given role.
-func (i Identity) HasRole(role domain.Role) bool {
-	for _, r := range i.Roles {
-		if r == string(role) {
-			return true
-		}
-	}
-	return false
-}
+var ErrUnauthorized = support.ErrUnauthorized
 
 func traceDomain[T any](ctx context.Context, tracer trace.Tracer, name string, call func() (T, error),
 ) (T, error) {

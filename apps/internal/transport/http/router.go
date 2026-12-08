@@ -3,12 +3,10 @@
 package http
 
 import (
-	"errors"
 	"log/slog"
 	"net/http"
 
 	"github.com/google/uuid"
-	application "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
@@ -21,7 +19,7 @@ type Handler struct {
 	operatorHandler   *OperatorHandler
 	resourceHandler   *ResourceHandler
 	siteAdminHandler  *SiteAdminHandler
-	userService       *application.UserService
+	authenticator     support.Authenticator
 	logger            *slog.Logger
 	tracer            trace.Tracer
 	traceContext      propagation.TextMapPropagator
@@ -34,7 +32,7 @@ func NewHandler(
 	operatorHandler *OperatorHandler,
 	resourceHandler *ResourceHandler,
 	siteAdminHandler *SiteAdminHandler,
-	userService *application.UserService,
+	authenticator support.Authenticator,
 	logger *slog.Logger,
 	tracer trace.Tracer,
 	traceContext propagation.TextMapPropagator) *Handler {
@@ -46,7 +44,7 @@ func NewHandler(
 		resourceHandler:   resourceHandler,
 		siteAdminHandler:  siteAdminHandler,
 		sysAdminHandler:   sysAdminHandler,
-		userService:       userService,
+		authenticator:     authenticator,
 		logger:            logger,
 		tracer:            tracer,
 		traceContext:      traceContext}
@@ -57,6 +55,7 @@ func (h Handler) Routes() http.Handler {
 
 	mux.HandleFunc("GET /api/v1/me", h.getCurrentUser)
 	mux.HandleFunc("GET /api/v1/health", h.checkHealth)
+	optionRoutes(mux, h)
 	operationRoutes(mux, h)
 	siteAdminRoutes(mux, h)
 	sysAdminRoutes(mux, h)
@@ -66,8 +65,6 @@ func (h Handler) Routes() http.Handler {
 
 func operationRoutes(mux *http.ServeMux, h Handler) {
 	// Incidents
-	// The literal path "options" wins over the {incidentID} wildcard, so it is never parsed as an ID.
-	mux.HandleFunc("GET /api/v1/ops/incidents/options", h.incidentHandler.getIncidentOptions)
 	mux.HandleFunc("GET /api/v1/ops/incidents", h.incidentHandler.listIncidents)
 	mux.HandleFunc("POST /api/v1/ops/incidents", h.incidentHandler.createIncident)
 
@@ -108,6 +105,10 @@ func operationRoutes(mux *http.ServeMux, h Handler) {
 	mux.HandleFunc("GET /api/v1/ops/operators/{operatorId}/assignments", h.assignmentHandler.listOperatorAssignments)
 }
 
+func optionRoutes(mux *http.ServeMux, h Handler) {
+	mux.HandleFunc("GET /api/v1/opt/incident", h.incidentHandler.getIncidentOptions)
+}
+
 func siteAdminRoutes(mux *http.ServeMux, h Handler) {
 	// The singular /agency represents the site administrator's own agency.
 	mux.HandleFunc("GET /api/v1/site-admin/agency", h.siteAdminHandler.getAgencyProfile)
@@ -137,56 +138,35 @@ func siteAdminRoutes(mux *http.ServeMux, h Handler) {
 // meResponse is GET /api/v1/me: who is logged in, their agency and their roles.
 // The web app uses it to decide which buttons to show.
 type meResponse struct {
-	ID         uuid.UUID `json:"id"`
-	Name       string    `json:"name"`
-	AgencyID   uuid.UUID `json:"agencyId"`
-	AgencyName string    `json:"agencyName"`
-	Roles      []string  `json:"roles"`
+	ID       uuid.UUID `json:"id"`
+	AgencyID uuid.UUID `json:"agencyId"`
+	Role     string    `json:"role"`
 }
 
 func (h Handler) getCurrentUser(w http.ResponseWriter, r *http.Request) {
-	identity, ok := identityFromContext(r)
+	identity, ok := support.IdentityFromContext(r.Context())
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 		return
 	}
-	user, err := h.userService.GetUser(r.Context(), identity.SubjectID)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": http.StatusText(http.StatusInternalServerError)})
-		return
-	}
-	writeJSON(w, http.StatusOK, meResponse{ID: user.ID, Name: user.Name, AgencyID: user.AgencyID, AgencyName: user.AgencyName, Roles: identity.Roles})
+	writeJSON(w, http.StatusOK, meResponse{ID: identity.SubjectID, AgencyID: identity.AgencyID, Role: string(identity.Role)})
 }
 
 func (h Handler) middleware(next http.Handler) http.Handler {
 	return h.tracingMiddleware(h.authMiddleware(next))
 }
 
-// authMiddleware answers "who is making this request?" and rejects the request (401) if nobody is.
-//  1. Authenticate: get the person's ID and roles.
-//  2. Add their agency from the users table (the identity provider does not know it).
-//  3. Store the identity in the request context, where handlers read it with identityFromContext.
-//
-// It does NOT decide what the person may do: that is authorization, done by the application services.
+// authMiddleware validates the Keycloak token and stores its claims-derived identity.
+// Authorization remains in application services.
 func (h Handler) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		identity, err := devAuthenticate(r) // TODO(auth team): replace with the Keycloak session authenticator.
+		identity, err := h.authenticator.Authenticate(r.Context(), r.Header.Get("Authorization"))
 		if err != nil {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 			return
 		}
-		user, err := h.userService.GetUser(r.Context(), identity.SubjectID)
-		if errors.Is(err, application.ErrUserNotFound) {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unknown user"})
-			return
-		}
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": http.StatusText(http.StatusInternalServerError)})
-			return
-		}
-		identity.AgencyID = user.AgencyID
 
-		r = WithIdentity(r, identity)
+		r = r.WithContext(support.WithIdentity(r.Context(), identity))
 		ctx := support.WithUserID(r.Context(), identity.SubjectID.String())
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

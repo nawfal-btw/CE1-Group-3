@@ -88,7 +88,7 @@ type assignmentListResponse struct {
 var errBadRequest = errors.New("bad request")
 
 func (h AssignmentHandler) requestAssignment(w http.ResponseWriter, r *http.Request) {
-	h.serve(w, r, "transport.RequestAssignment", func(ctx context.Context, identity application.Identity) (int, any, error) {
+	h.serve(w, r, "transport.RequestAssignment", func(ctx context.Context, identity support.Identity) (int, any, error) {
 		incidentID, err := pathUUID(r, "incidentID")
 		if err != nil {
 			return 0, nil, fmt.Errorf("%w: %v", errBadRequest, err)
@@ -111,7 +111,7 @@ func (h AssignmentHandler) requestAssignment(w http.ResponseWriter, r *http.Requ
 }
 
 func (h AssignmentHandler) getAssignment(w http.ResponseWriter, r *http.Request) {
-	h.serve(w, r, "transport.GetAssignment", func(ctx context.Context, identity application.Identity) (int, any, error) {
+	h.serve(w, r, "transport.GetAssignment", func(ctx context.Context, identity support.Identity) (int, any, error) {
 		id, err := pathUUID(r, "assignmentId")
 		if err != nil {
 			return 0, nil, fmt.Errorf("%w: %v", errBadRequest, err)
@@ -125,7 +125,7 @@ func (h AssignmentHandler) getAssignment(w http.ResponseWriter, r *http.Request)
 }
 
 func (h AssignmentHandler) acceptAssignment(w http.ResponseWriter, r *http.Request) {
-	h.serve(w, r, "transport.AcceptAssignment", func(ctx context.Context, identity application.Identity) (int, any, error) {
+	h.serve(w, r, "transport.AcceptAssignment", func(ctx context.Context, identity support.Identity) (int, any, error) {
 		id, err := pathUUID(r, "assignmentId")
 		if err != nil {
 			return 0, nil, fmt.Errorf("%w: %v", errBadRequest, err)
@@ -156,7 +156,7 @@ func (h AssignmentHandler) completeAssignment(w http.ResponseWriter, r *http.Req
 }
 
 func (h AssignmentHandler) listAssignments(w http.ResponseWriter, r *http.Request) {
-	h.serve(w, r, "transport.ListAssignments", func(ctx context.Context, identity application.Identity) (int, any, error) {
+	h.serve(w, r, "transport.ListAssignments", func(ctx context.Context, identity support.Identity) (int, any, error) {
 		assignments, err := h.assignmentService.ListAssignments(ctx, identity)
 		if err != nil {
 			return 0, nil, err
@@ -179,8 +179,8 @@ func (h AssignmentHandler) listOperatorAssignments(w http.ResponseWriter, r *htt
 
 // changeStatus handles reject, cancel and complete: no body, only the {assignmentId} in the URL.
 func (h AssignmentHandler) changeStatus(w http.ResponseWriter, r *http.Request, spanName string,
-	change func(context.Context, application.Identity, uuid.UUID) (*application.Assignment, error)) {
-	h.serve(w, r, spanName, func(ctx context.Context, identity application.Identity) (int, any, error) {
+	change func(context.Context, support.Identity, uuid.UUID) (*application.Assignment, error)) {
+	h.serve(w, r, spanName, func(ctx context.Context, identity support.Identity) (int, any, error) {
 		id, err := pathUUID(r, "assignmentId")
 		if err != nil {
 			return 0, nil, fmt.Errorf("%w: %v", errBadRequest, err)
@@ -195,8 +195,8 @@ func (h AssignmentHandler) changeStatus(w http.ResponseWriter, r *http.Request, 
 
 // listBy handles the lists filtered by one ID from the URL (incident, resource or operator).
 func (h AssignmentHandler) listBy(w http.ResponseWriter, r *http.Request, spanName, pathName string,
-	load func(context.Context, application.Identity, uuid.UUID) ([]*application.Assignment, error)) {
-	h.serve(w, r, spanName, func(ctx context.Context, identity application.Identity) (int, any, error) {
+	load func(context.Context, support.Identity, uuid.UUID) ([]*application.Assignment, error)) {
+	h.serve(w, r, spanName, func(ctx context.Context, identity support.Identity) (int, any, error) {
 		id, err := pathUUID(r, pathName)
 		if err != nil {
 			return 0, nil, fmt.Errorf("%w: %v", errBadRequest, err)
@@ -212,14 +212,14 @@ func (h AssignmentHandler) listBy(w http.ResponseWriter, r *http.Request, spanNa
 // serve runs the steps every assignment endpoint shares: start the span, find the
 // authenticated identity, run the endpoint-specific work and write the JSON response or error.
 func (h AssignmentHandler) serve(w http.ResponseWriter, r *http.Request, spanName string,
-	work func(ctx context.Context, identity application.Identity) (status int, body any, err error)) {
+	work func(ctx context.Context, identity support.Identity) (status int, body any, err error)) {
 	ctx, span := support.AddMetadataToReq(r, h.tracer, spanName)
 	var err error
 	defer func() { support.EndSpan(span, err) }()
 	r = r.WithContext(ctx)
 	logger := support.AddPersistentAttributes(ctx, h.logger, "transport")
 
-	identity, ok := identityFromContext(r)
+	identity, ok := support.IdentityFromContext(r.Context())
 	if !ok {
 		err = errors.New("authenticated identity missing from request context")
 		writeAssignmentError(w, err)

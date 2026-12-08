@@ -83,12 +83,12 @@ func NewAssignmentService(
 }
 
 // RequestAssignment asks for a resource to be sent to an incident. The identity is the dispatcher.
-func (s AssignmentService) RequestAssignment(ctx context.Context, identity Identity, input RequestAssignmentCommand) (result *Assignment, err error) {
+func (s AssignmentService) RequestAssignment(ctx context.Context, identity support.Identity, input RequestAssignmentCommand) (result *Assignment, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.RequestAssignment")
 	defer func() { support.EndSpan(span, err) }()
 	logger := support.AddPersistentAttributes(ctx, s.logger, "application")
 
-	if err = authorize(identity, ActionRequestAssignment); err != nil {
+	if err = support.Authorize(identity, support.ActionRequestAssignment); err != nil {
 		logger.WarnContext(ctx, "assignment request denied", "error", err)
 		return nil, err
 	}
@@ -109,7 +109,7 @@ func (s AssignmentService) RequestAssignment(ctx context.Context, identity Ident
 	return fromDomainAssignment(stored), nil
 }
 
-func (s AssignmentService) GetAssignment(ctx context.Context, identity Identity, id uuid.UUID) (result *Assignment, err error) {
+func (s AssignmentService) GetAssignment(ctx context.Context, identity support.Identity, id uuid.UUID) (result *Assignment, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.GetAssignment")
 	defer func() { support.EndSpan(span, err) }()
 
@@ -121,46 +121,46 @@ func (s AssignmentService) GetAssignment(ctx context.Context, identity Identity,
 }
 
 // AcceptAssignment: an operator of the resource's agency agrees to send it.
-func (s AssignmentService) AcceptAssignment(ctx context.Context, identity Identity, input AcceptAssignmentCommand) (*Assignment, error) {
-	return s.changeStatus(ctx, "application.AcceptAssignment", identity, ActionRespondToAssignment, true, input.ID, func(a domain.Assignment, now time.Time) (domain.Assignment, error) {
+func (s AssignmentService) AcceptAssignment(ctx context.Context, identity support.Identity, input AcceptAssignmentCommand) (*Assignment, error) {
+	return s.changeStatus(ctx, "application.AcceptAssignment", identity, support.ActionRespondToAssignment, true, input.ID, func(a domain.Assignment, now time.Time) (domain.Assignment, error) {
 		return a.Accept(identity.SubjectID, input.ETA, now)
 	})
 }
 
 // RejectAssignment: an operator of the resource's agency refuses to send it.
-func (s AssignmentService) RejectAssignment(ctx context.Context, identity Identity, id uuid.UUID) (*Assignment, error) {
-	return s.changeStatus(ctx, "application.RejectAssignment", identity, ActionRespondToAssignment, true, id, func(a domain.Assignment, now time.Time) (domain.Assignment, error) {
+func (s AssignmentService) RejectAssignment(ctx context.Context, identity support.Identity, id uuid.UUID) (*Assignment, error) {
+	return s.changeStatus(ctx, "application.RejectAssignment", identity, support.ActionRespondToAssignment, true, id, func(a domain.Assignment, now time.Time) (domain.Assignment, error) {
 		return a.Reject(identity.SubjectID, now)
 	})
 }
 
 // CancelAssignment: the dispatcher withdraws the request, before or after it was accepted.
-func (s AssignmentService) CancelAssignment(ctx context.Context, identity Identity, id uuid.UUID) (*Assignment, error) {
-	return s.changeStatus(ctx, "application.CancelAssignment", identity, ActionCancelAssignment, false, id, func(a domain.Assignment, now time.Time) (domain.Assignment, error) {
+func (s AssignmentService) CancelAssignment(ctx context.Context, identity support.Identity, id uuid.UUID) (*Assignment, error) {
+	return s.changeStatus(ctx, "application.CancelAssignment", identity, support.ActionCancelAssignment, false, id, func(a domain.Assignment, now time.Time) (domain.Assignment, error) {
 		return a.Cancel(now)
 	})
 }
 
 // CompleteAssignment: an operator of the resource's agency reports the work is done.
-func (s AssignmentService) CompleteAssignment(ctx context.Context, identity Identity, id uuid.UUID) (*Assignment, error) {
-	return s.changeStatus(ctx, "application.CompleteAssignment", identity, ActionCompleteAssignment, true, id, func(a domain.Assignment, now time.Time) (domain.Assignment, error) {
+func (s AssignmentService) CompleteAssignment(ctx context.Context, identity support.Identity, id uuid.UUID) (*Assignment, error) {
+	return s.changeStatus(ctx, "application.CompleteAssignment", identity, support.ActionCompleteAssignment, true, id, func(a domain.Assignment, now time.Time) (domain.Assignment, error) {
 		return a.Complete(now)
 	})
 }
 
-func (s AssignmentService) ListIncidentAssignments(ctx context.Context, identity Identity, incidentID uuid.UUID) ([]*Assignment, error) {
+func (s AssignmentService) ListIncidentAssignments(ctx context.Context, identity support.Identity, incidentID uuid.UUID) ([]*Assignment, error) {
 	return s.list(ctx, "application.ListIncidentAssignments", func(ctx context.Context) ([]*domain.Assignment, error) {
 		return s.assignmentRepository.ListIncidentAssignments(ctx, domain.IncidentID(incidentID))
 	})
 }
 
-func (s AssignmentService) ListResourceAssignments(ctx context.Context, identity Identity, resourceID uuid.UUID) ([]*Assignment, error) {
+func (s AssignmentService) ListResourceAssignments(ctx context.Context, identity support.Identity, resourceID uuid.UUID) ([]*Assignment, error) {
 	return s.list(ctx, "application.ListResourceAssignments", func(ctx context.Context) ([]*domain.Assignment, error) {
 		return s.assignmentRepository.ListResourceAssignments(ctx, resourceID)
 	})
 }
 
-func (s AssignmentService) ListOperatorAssignments(ctx context.Context, identity Identity, operatorID uuid.UUID) ([]*Assignment, error) {
+func (s AssignmentService) ListOperatorAssignments(ctx context.Context, identity support.Identity, operatorID uuid.UUID) ([]*Assignment, error) {
 	return s.list(ctx, "application.ListOperatorAssignments", func(ctx context.Context) ([]*domain.Assignment, error) {
 		return s.assignmentRepository.ListOperatorAssignments(ctx, operatorID)
 	})
@@ -168,7 +168,7 @@ func (s AssignmentService) ListOperatorAssignments(ctx context.Context, identity
 
 // ListAssignments returns the assignments that need operational attention: the active ones.
 // TODO(auth): limit to assignments visible to the requester's dispatch centre and agencies.
-func (s AssignmentService) ListAssignments(ctx context.Context, identity Identity) ([]*Assignment, error) {
+func (s AssignmentService) ListAssignments(ctx context.Context, identity support.Identity) ([]*Assignment, error) {
 	return s.list(ctx, "application.ListAssignments", s.assignmentRepository.ListActiveAssignments)
 }
 
@@ -177,13 +177,13 @@ func (s AssignmentService) ListAssignments(ctx context.Context, identity Identit
 //
 // Steps: check the role -> load -> (if ownAgencyOnly) check the resource belongs to the user's
 // agency -> apply the domain rule -> save only if nobody changed the assignment meanwhile.
-func (s AssignmentService) changeStatus(ctx context.Context, spanName string, identity Identity, action Action, ownAgencyOnly bool,
+func (s AssignmentService) changeStatus(ctx context.Context, spanName string, identity support.Identity, action support.Action, ownAgencyOnly bool,
 	id uuid.UUID, change func(domain.Assignment, time.Time) (domain.Assignment, error)) (result *Assignment, err error) {
 	ctx, span := s.tracer.Start(ctx, spanName)
 	defer func() { support.EndSpan(span, err) }()
 	logger := support.AddPersistentAttributes(ctx, s.logger, "application")
 
-	if err = authorize(identity, action); err != nil {
+	if err = support.Authorize(identity, action); err != nil {
 		logger.WarnContext(ctx, "assignment status change denied", "assignment_id", id, "error", err)
 		return nil, err
 	}
@@ -192,7 +192,7 @@ func (s AssignmentService) changeStatus(ctx context.Context, spanName string, id
 		return nil, err
 	}
 	if ownAgencyOnly {
-		if err = requireOwnAgency(identity, current.ResourceAgencyID, action); err != nil {
+		if err = support.RequireOwnAgency(identity, current.ResourceAgencyID); err != nil {
 			logger.WarnContext(ctx, "assignment status change denied", "assignment_id", id, "error", err)
 			return nil, err
 		}
