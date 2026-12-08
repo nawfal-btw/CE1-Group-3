@@ -2,7 +2,10 @@ package application
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -59,6 +62,20 @@ type IncidentOptionsResult struct {
 	Priorities []string
 }
 
+type ListIncidentsCommand struct {
+	Statuses      []string
+	OwnerAgencyID *uuid.UUID
+	Priorities    []string
+	Types         []string
+	Limit         int
+	Cursor        *string
+}
+
+type ListIncidentsResult struct {
+	Incidents  []IncidentResult
+	NextCursor *string
+}
+
 type Location struct {
 	Latitude            Option[float64]
 	Longitude           Option[float64]
@@ -74,6 +91,7 @@ type IncidentService struct {
 }
 type IncidentRepository interface {
 	GetIncident(context.Context, domain.IncidentID) (*domain.Incident, error)
+	ListIncidents(context.Context, domain.ListIncidentsDom) ([]*domain.Incident, *domain.IncidentCursor, error)
 	GetIncidentOptions(context.Context) (domain.IncidentOptions, error)
 	GetUserAgencyID(context.Context, uuid.UUID) (uuid.UUID, error)
 	CreateIncident(context.Context, *domain.CreateIncidentDom, domain.IncidentOptions) (*domain.Incident, error)
@@ -198,18 +216,106 @@ func (s IncidentService) GetIncident(ctx context.Context, identity support.Ident
 	return fromDomainIncident(incident), nil
 }
 
-func (s IncidentService) ListIncidents(ctx context.Context, identity support.Identity) (_ []IncidentResult, err error) {
+func (s IncidentService) ListIncidents(ctx context.Context, identity support.Identity, input ListIncidentsCommand) (_ *ListIncidentsResult, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.ListIncidents")
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
-	incidents, err := s.incidentRepository.ListIncidents()
+	if err = support.Authorize(identity, support.ActionReadIncidents); err != nil {
+		return nil, err
+	}
+	filter, err := s.toListIncidentsDom(ctx, identity, input)
+	if err != nil {
+		return nil, err
+	}
+	incidents, nextCursor, err := s.incidentRepository.ListIncidents(ctx, filter)
 	if err != nil {
 		s.logger.WarnContext(ctx, "incident error", "user_id", identity.SubjectID, "error", err)
+		return nil, err
 	}
-	incidentResponse := make([]IncidentResult, len(incidents))
+	result := &ListIncidentsResult{Incidents: make([]IncidentResult, len(incidents))}
 	for i, n := range incidents {
-		incidentResponse[i] = *fromDomainIncident(n)
+		result.Incidents[i] = *fromDomainIncident(n)
 	}
-	return incidentResponse, err
+	if nextCursor != nil {
+		cursor, err := encodeIncidentCursor(*nextCursor)
+		if err != nil {
+			return nil, err
+		}
+		result.NextCursor = &cursor
+	}
+	return result, nil
+}
+
+func (s IncidentService) toListIncidentsDom(ctx context.Context, identity support.Identity, input ListIncidentsCommand) (domain.ListIncidentsDom, error) {
+	if input.Limit < 1 || input.Limit > 100 {
+		return domain.ListIncidentsDom{}, fmt.Errorf("%w: limit must be between 1 and 100", ErrInvalidEntry)
+	}
+	filter := domain.ListIncidentsDom{OwnerAgencyID: input.OwnerAgencyID, Limit: input.Limit}
+	switch identity.Role {
+	case support.RoleDispatcher, support.RoleCallTaker:
+		filter.Scope = domain.IncidentVisibilityScope{AgencyID: identity.AgencyID, IncludeCoalitions: true}
+	case support.RoleResponder:
+		filter.Scope = domain.IncidentVisibilityScope{UserID: identity.SubjectID, IncludeInvolvement: true}
+	}
+	for _, status := range input.Statuses {
+		parsed := domain.IncidentStatus(status)
+		if parsed != domain.IncidentStatusOpen && parsed != domain.IncidentStatusInProgress && parsed != domain.IncidentStatusResolved && parsed != domain.IncidentStatusCancelled && parsed != domain.IncidentStatusClosed {
+			return domain.ListIncidentsDom{}, fmt.Errorf("%w: invalid incident status %q", ErrInvalidEntry, status)
+		}
+		filter.Statuses = append(filter.Statuses, parsed)
+	}
+	if len(input.Priorities) > 0 || len(input.Types) > 0 {
+		options, err := s.incidentRepository.GetIncidentOptions(ctx)
+		if err != nil {
+			return domain.ListIncidentsDom{}, err
+		}
+		for _, priority := range input.Priorities {
+			value := domain.IncidentPriority(priority)
+			if err := domain.ValidateIncidentPriorityValue(value, options.Priorities); err != nil {
+				return domain.ListIncidentsDom{}, err
+			}
+			filter.Priorities = append(filter.Priorities, value)
+		}
+		for _, incidentType := range input.Types {
+			value := domain.IncidentType(incidentType)
+			if err := domain.ValidateIncidentTypeValue(value, options.Types); err != nil {
+				return domain.ListIncidentsDom{}, err
+			}
+			filter.Types = append(filter.Types, value)
+		}
+	}
+	if input.Cursor != nil {
+		cursor, err := decodeIncidentCursor(*input.Cursor)
+		if err != nil {
+			return domain.ListIncidentsDom{}, err
+		}
+		filter.Cursor = &cursor
+	}
+	return filter, nil
+}
+
+type incidentCursorPayload struct {
+	CreatedAtUTC time.Time `json:"createdAtUtc"`
+	ID           uuid.UUID `json:"id"`
+}
+
+func encodeIncidentCursor(cursor domain.IncidentCursor) (string, error) {
+	encoded, err := json.Marshal(incidentCursorPayload{CreatedAtUTC: cursor.CreatedAtUTC, ID: uuid.UUID(cursor.ID)})
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(encoded), nil
+}
+
+func decodeIncidentCursor(value string) (domain.IncidentCursor, error) {
+	decoded, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil {
+		return domain.IncidentCursor{}, fmt.Errorf("%w: invalid cursor", ErrInvalidEntry)
+	}
+	var payload incidentCursorPayload
+	if err = json.Unmarshal(decoded, &payload); err != nil || payload.ID == uuid.Nil || payload.CreatedAtUTC.IsZero() {
+		return domain.IncidentCursor{}, fmt.Errorf("%w: invalid cursor", ErrInvalidEntry)
+	}
+	return domain.IncidentCursor{CreatedAtUTC: payload.CreatedAtUTC, ID: domain.IncidentID(payload.ID)}, nil
 }
 
 // patchAction says which permission a patch needs: changing only the description is allowed to

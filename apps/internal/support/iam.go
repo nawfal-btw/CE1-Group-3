@@ -38,6 +38,7 @@ const (
 	ActionRespondToAssignment     Action = "respond_to_assignment"
 	ActionCancelAssignment        Action = "cancel_assignment"
 	ActionCompleteAssignment      Action = "complete_assignment"
+	ActionReadIncidents           Action = "read_incidents"
 )
 
 func Authorize(identity Identity, action Action) error {
@@ -56,6 +57,10 @@ func Authorize(identity Identity, action Action) error {
 		}
 	case ActionCancelAssignment:
 		if identity.Role == RoleDispatcher || identity.Role == RoleResponder {
+			return nil
+		}
+	case ActionReadIncidents:
+		if identity.Role == RoleDispatcher || identity.Role == RoleCallTaker || identity.Role == RoleResponder {
 			return nil
 		}
 	}

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -87,6 +89,11 @@ type incidentResponse struct {
 type incidentOptionsResponse struct {
 	Types      []string `json:"types"`
 	Priorities []string `json:"priorities"`
+}
+
+type incidentListResponse struct {
+	Incidents  []incidentResponse `json:"incidents"`
+	NextCursor *string            `json:"nextCursor"`
 }
 
 type locationRequest struct {
@@ -233,15 +240,22 @@ func (h IncidentHandler) listIncidents(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	incidents, err := h.incidentService.ListIncidents(ctx, identity)
+	command, err := toListIncidentsCommand(r)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	incidents, err := h.incidentService.ListIncidents(ctx, identity, command)
 	if err != nil {
 		h.logger.WarnContext(ctx, "retrieving incidents resulted in error", "error", err)
+		writeError(w, err)
+		return
 	}
-	incidentsResponse := make([]incidentResponse, len(incidents))
-	for i, n := range incidents {
+	incidentsResponse := make([]incidentResponse, len(incidents.Incidents))
+	for i, n := range incidents.Incidents {
 		incidentsResponse[i] = toIncidentResponse(&n)
 	}
-	writeJSON(w, http.StatusOK, incidentsResponse)
+	writeJSON(w, http.StatusOK, incidentListResponse{Incidents: incidentsResponse, NextCursor: incidents.NextCursor})
 }
 
 func (h IncidentHandler) resolveIncident(w http.ResponseWriter, r *http.Request) {
@@ -284,6 +298,50 @@ func toPatchIncidentCommand(id uuid.UUID, request patchIncidentRequest) applicat
 			LocationDescription: toAppOpt(request.Location.LocationDescription),
 		},
 	}
+}
+
+func toListIncidentsCommand(r *http.Request) (application.ListIncidentsCommand, error) {
+	query := r.URL.Query()
+	limit := 50
+	if rawLimit := query.Get("limit"); rawLimit != "" {
+		parsed, err := strconv.Atoi(rawLimit)
+		if err != nil {
+			return application.ListIncidentsCommand{}, errors.New("limit must be an integer")
+		}
+		limit = parsed
+	}
+	command := application.ListIncidentsCommand{
+		Statuses:   queryValues(query["status"]),
+		Priorities: queryValues(query["priority"]),
+		Types:      queryValues(query["type"]),
+		Limit:      limit,
+	}
+	if len(command.Statuses) == 0 {
+		command.Statuses = []string{"open", "in_progress", "cancelled"}
+	}
+	if agencyID := query.Get("agencyId"); agencyID != "" {
+		parsed, err := uuid.Parse(agencyID)
+		if err != nil {
+			return application.ListIncidentsCommand{}, errors.New("agencyId must be a UUID")
+		}
+		command.OwnerAgencyID = &parsed
+	}
+	if cursor := query.Get("cursor"); cursor != "" {
+		command.Cursor = &cursor
+	}
+	return command, nil
+}
+
+func queryValues(values []string) []string {
+	var result []string
+	for _, value := range values {
+		for _, part := range strings.Split(value, ",") {
+			if part != "" {
+				result = append(result, part)
+			}
+		}
+	}
+	return result
 }
 
 func toIncidentResponse(incident *application.IncidentResult) incidentResponse {

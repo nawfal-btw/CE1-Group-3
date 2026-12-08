@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -159,6 +160,70 @@ func (r *IncidentRepository) GetIncidentOptions(ctx context.Context) (options do
 		}
 	}
 	return options, nil
+}
+
+func (r *IncidentRepository) ListIncidents(ctx context.Context, filter domain.ListIncidentsDom) (incidents []*domain.Incident, nextCursor *domain.IncidentCursor, err error) {
+	ctx, span := r.tracer.Start(ctx, "repository.ListIncidents")
+	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
+
+	query := r.orm.WithContext(ctx).Table("incidents AS i")
+	var visibility []string
+	var visibilityArgs []any
+	if filter.Scope.IncludeCoalitions {
+		visibility = append(visibility, `i.owner_agency_id = ? OR EXISTS (
+			SELECT 1 FROM agencies caller
+			JOIN agencies owner ON owner.id = i.owner_agency_id
+			WHERE caller.id = ? AND caller.coalition_ids && owner.coalition_ids
+		)`)
+		visibilityArgs = append(visibilityArgs, filter.Scope.AgencyID, filter.Scope.AgencyID)
+	}
+	if filter.Scope.IncludeInvolvement {
+		visibility = append(visibility, `EXISTS (
+			SELECT 1 FROM assignments a
+			WHERE a.incident_id = i.id AND a.status = 'accepted' AND a.accepted_by_user_id = ?
+		) OR EXISTS (
+			SELECT 1 FROM assignment_crew_members cm
+			JOIN assignments a ON a.id = cm.assignment_id
+			WHERE a.incident_id = i.id AND a.status = 'accepted'
+			AND cm.user_id = ? AND cm.left_at_utc IS NULL
+		)`)
+		visibilityArgs = append(visibilityArgs, filter.Scope.UserID, filter.Scope.UserID)
+	}
+	if len(visibility) == 0 {
+		return []*domain.Incident{}, nil, nil
+	}
+	query = query.Where("("+strings.Join(visibility, ") OR (")+")", visibilityArgs...)
+
+	if len(filter.Statuses) > 0 {
+		query = query.Where("i.status IN ?", filter.Statuses)
+	}
+	if filter.OwnerAgencyID != nil {
+		query = query.Where("i.owner_agency_id = ?", *filter.OwnerAgencyID)
+	}
+	if len(filter.Priorities) > 0 {
+		query = query.Where("i.priority IN ?", filter.Priorities)
+	}
+	if len(filter.Types) > 0 {
+		query = query.Where("i.incident_type IN ?", filter.Types)
+	}
+	if filter.Cursor != nil {
+		query = query.Where("(i.created_at_utc, i.id) < (?, ?)", filter.Cursor.CreatedAtUTC, uuid.UUID(filter.Cursor.ID))
+	}
+
+	var rows []incidentRow
+	if err = query.Order("i.created_at_utc DESC, i.id DESC").Limit(filter.Limit + 1).Find(&rows).Error; err != nil {
+		return nil, nil, err
+	}
+	if len(rows) > filter.Limit {
+		rows = rows[:filter.Limit]
+		last := rows[len(rows)-1]
+		nextCursor = &domain.IncidentCursor{CreatedAtUTC: last.CreatedAtUTC.UTC(), ID: domain.IncidentID(last.ID)}
+	}
+	incidents = make([]*domain.Incident, len(rows))
+	for i, row := range rows {
+		incidents[i] = rowToIncident(row)
+	}
+	return incidents, nextCursor, nil
 }
 
 func (r *IncidentRepository) GetUserAgencyID(ctx context.Context, userID uuid.UUID) (agencyID uuid.UUID, err error) {

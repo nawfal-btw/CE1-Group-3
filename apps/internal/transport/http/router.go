@@ -43,7 +43,6 @@ func NewHandler(
 		operatorHandler:   operatorHandler,
 		resourceHandler:   resourceHandler,
 		siteAdminHandler:  siteAdminHandler,
-		sysAdminHandler:   sysAdminHandler,
 		authenticator:     authenticator,
 		logger:            logger,
 		tracer:            tracer,
@@ -54,11 +53,9 @@ func (h Handler) Routes() http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/v1/me", h.getCurrentUser)
-	mux.HandleFunc("GET /api/v1/health", h.checkHealth)
 	optionRoutes(mux, h)
 	operationRoutes(mux, h)
 	siteAdminRoutes(mux, h)
-	sysAdminRoutes(mux, h)
 
 	return h.middleware(mux)
 }

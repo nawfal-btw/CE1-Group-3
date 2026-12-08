@@ -54,6 +54,28 @@ type IncidentOptions struct {
 	Priorities []IncidentPriority
 }
 
+type IncidentVisibilityScope struct {
+	AgencyID           uuid.UUID
+	UserID             uuid.UUID
+	IncludeCoalitions  bool
+	IncludeInvolvement bool
+}
+
+type IncidentCursor struct {
+	CreatedAtUTC time.Time
+	ID           IncidentID
+}
+
+type ListIncidentsDom struct {
+	Scope         IncidentVisibilityScope
+	Statuses      []IncidentStatus
+	OwnerAgencyID *uuid.UUID
+	Priorities    []IncidentPriority
+	Types         []IncidentType
+	Limit         int
+	Cursor        *IncidentCursor
+}
+
 type PatchIncidentDom struct {
 	ID                 uuid.UUID
 	Type               Option[IncidentType]
