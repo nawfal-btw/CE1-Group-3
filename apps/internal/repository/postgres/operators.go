@@ -20,12 +20,13 @@ type OperatorRepository struct {
 }
 
 type operatorRow struct {
-	ID           uuid.UUID `gorm:"column:id"`
-	Name         string    `gorm:"column:name"`
-	Role         string    `gorm:"column:role"`
-	AgencyID     uuid.UUID `gorm:"column:agency_id"`
-	IsAvailable  bool      `gorm:"column:is_available"`
-	CreatedAtUTC time.Time `gorm:"column:created_at_utc"`
+	ID            uuid.UUID  `gorm:"column:id"`
+	Name          string     `gorm:"column:name"`
+	Role          string     `gorm:"column:role"`
+	AgencyID      uuid.UUID  `gorm:"column:agency_id"`
+	IsAvailable   bool       `gorm:"column:is_available"`
+	CreatedAtUTC  time.Time  `gorm:"column:created_at_utc"`
+	ArchivedAtUTC *time.Time `gorm:"column:archived_at_utc"`
 }
 
 func NewOperatorRepository(
@@ -128,5 +129,5 @@ func (r *OperatorRepository) visibilityQuery(ctx context.Context, scope domain.O
 }
 
 func rowToOperator(row operatorRow) *domain.Operator {
-	return &domain.Operator{ID: row.ID, Name: row.Name, Role: row.Role, AgencyID: row.AgencyID, IsAvailable: row.IsAvailable, CreatedAtUTC: row.CreatedAtUTC}
+	return &domain.Operator{ID: row.ID, Name: row.Name, Role: row.Role, AgencyID: row.AgencyID, IsAvailable: row.IsAvailable, CreatedAtUTC: row.CreatedAtUTC, ArchivedAtUTC: row.ArchivedAtUTC}
 }

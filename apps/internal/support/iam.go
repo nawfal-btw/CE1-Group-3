@@ -2,8 +2,11 @@ package support
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/MicahParks/keyfunc/v3"
@@ -109,6 +112,148 @@ type KeycloakConfig struct {
 	IssuerURL string
 	JWKSURL   string
 	Audience  string
+}
+
+type OperatorAccount struct {
+	Username string
+	PIN      string
+	Name     string
+}
+
+// OperatorProvisioner creates and removes Keycloak accounts on behalf of the controlled
+// site-administrator onboarding workflow.
+type OperatorProvisioner interface {
+	ProvisionOperator(context.Context, OperatorAccount) (uuid.UUID, error)
+	DeleteOperator(context.Context, uuid.UUID) error
+}
+
+type KeycloakAdminConfig struct {
+	IssuerURL    string
+	ClientID     string
+	ClientSecret string
+}
+
+type keycloakOperatorProvisioner struct {
+	issuerURL    string
+	clientID     string
+	clientSecret string
+	httpClient   *http.Client
+}
+
+func NewKeycloakOperatorProvisioner(config KeycloakAdminConfig) (OperatorProvisioner, error) {
+	if config.IssuerURL == "" || config.ClientID == "" || config.ClientSecret == "" {
+		return nil, errors.New("keycloak issuer URL, admin client ID, and admin client secret are required")
+	}
+	if _, err := realmFromIssuer(config.IssuerURL); err != nil {
+		return nil, err
+	}
+	return &keycloakOperatorProvisioner{issuerURL: strings.TrimRight(config.IssuerURL, "/"), clientID: config.ClientID, clientSecret: config.ClientSecret, httpClient: http.DefaultClient}, nil
+}
+
+func (p *keycloakOperatorProvisioner) ProvisionOperator(ctx context.Context, account OperatorAccount) (uuid.UUID, error) {
+	if account.Username == "" || account.PIN == "" || account.Name == "" {
+		return uuid.Nil, errors.New("operator username, PIN, and name are required")
+	}
+	token, err := p.accessToken(ctx)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	payload := struct {
+		Username    string `json:"username"`
+		Enabled     bool   `json:"enabled"`
+		FirstName   string `json:"firstName"`
+		Credentials []struct {
+			Type      string `json:"type"`
+			Value     string `json:"value"`
+			Temporary bool   `json:"temporary"`
+		} `json:"credentials"`
+	}{Username: account.Username, Enabled: true, FirstName: account.Name}
+	payload.Credentials = append(payload.Credentials, struct {
+		Type      string `json:"type"`
+		Value     string `json:"value"`
+		Temporary bool   `json:"temporary"`
+	}{Type: "password", Value: account.PIN, Temporary: false})
+	body, _ := json.Marshal(payload)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.adminUsersURL(), strings.NewReader(string(body)))
+	if err != nil {
+		return uuid.Nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	response, err := p.httpClient.Do(req)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusCreated {
+		return uuid.Nil, fmt.Errorf("create Keycloak operator: unexpected status %d", response.StatusCode)
+	}
+	location := response.Header.Get("Location")
+	id, err := uuid.Parse(location[strings.LastIndex(location, "/")+1:])
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("create Keycloak operator: invalid subject ID: %w", err)
+	}
+	return id, nil
+}
+
+func (p *keycloakOperatorProvisioner) DeleteOperator(ctx context.Context, id uuid.UUID) error {
+	token, err := p.accessToken(ctx)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, p.adminUsersURL()+"/"+id.String(), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	response, err := p.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("delete Keycloak operator: unexpected status %d", response.StatusCode)
+	}
+	return nil
+}
+
+func (p *keycloakOperatorProvisioner) accessToken(ctx context.Context) (string, error) {
+	form := url.Values{"grant_type": {"client_credentials"}, "client_id": {p.clientID}, "client_secret": {p.clientSecret}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.issuerURL+"/protocol/openid-connect/token", strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response, err := p.httpClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("get Keycloak admin token: unexpected status %d", response.StatusCode)
+	}
+	var token struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&token); err != nil || token.AccessToken == "" {
+		return "", errors.New("decode Keycloak admin token")
+	}
+	return token.AccessToken, nil
+}
+
+func (p *keycloakOperatorProvisioner) adminUsersURL() string {
+	realm, _ := realmFromIssuer(p.issuerURL)
+	base := p.issuerURL[:strings.LastIndex(p.issuerURL, "/realms/")]
+	return base + "/admin/realms/" + realm + "/users"
+}
+
+func realmFromIssuer(issuer string) (string, error) {
+	marker := "/realms/"
+	index := strings.LastIndex(strings.TrimRight(issuer, "/"), marker)
+	if index == -1 || issuer[index+len(marker):] == "" || strings.Contains(issuer[index+len(marker):], "/") {
+		return "", errors.New("keycloak issuer URL must end with /realms/{realm}")
+	}
+	return issuer[index+len(marker):], nil
 }
 
 type Authenticator interface {

@@ -33,6 +33,7 @@ type resourceRow struct {
 	Attributes     json.RawMessage `gorm:"column:attributes"`
 	CreatedAtUTC   time.Time       `gorm:"column:created_at_utc"`
 	UpdatedAtUTC   time.Time       `gorm:"column:updated_at_utc"`
+	ArchivedAtUTC  *time.Time      `gorm:"column:archived_at_utc"`
 }
 
 func NewResourceRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Tracer) *ResourceRepository {
@@ -164,7 +165,7 @@ func (r *ResourceRepository) resourceVisibilityQuery(ctx context.Context, scope 
 }
 
 func rowToResource(row resourceRow) *domain.Resource {
-	return &domain.Resource{ID: domain.ResourceID(row.ID), AgencyID: row.AgencyID, DisplayName: row.DisplayName, CanonicalType: row.CanonicalType, IsAvailable: row.IsAvailable, IsOperational: row.IsOperational, MannedByUserID: row.MannedByUserID, Attributes: row.Attributes, CreatedAtUTC: row.CreatedAtUTC, UpdatedAtUTC: row.UpdatedAtUTC}
+	return &domain.Resource{ID: domain.ResourceID(row.ID), AgencyID: row.AgencyID, DisplayName: row.DisplayName, CanonicalType: row.CanonicalType, IsAvailable: row.IsAvailable, IsOperational: row.IsOperational, MannedByUserID: row.MannedByUserID, Attributes: row.Attributes, CreatedAtUTC: row.CreatedAtUTC, UpdatedAtUTC: row.UpdatedAtUTC, ArchivedAtUTC: row.ArchivedAtUTC}
 }
 
 func (resourceRow) TableName() string {

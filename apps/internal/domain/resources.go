@@ -21,6 +21,7 @@ type Resource struct {
 	IsOperational  bool
 	MannedByUserID *uuid.UUID
 	Attributes     json.RawMessage
+	ArchivedAtUTC  *time.Time
 	CreatedAtUTC   time.Time
 	UpdatedAtUTC   time.Time
 }

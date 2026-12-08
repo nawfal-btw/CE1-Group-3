@@ -8,12 +8,13 @@ import (
 )
 
 type Operator struct {
-	ID           uuid.UUID
-	Name         string
-	Role         string
-	AgencyID     uuid.UUID
-	IsAvailable  bool
-	CreatedAtUTC time.Time
+	ID            uuid.UUID
+	Name          string
+	Role          string
+	AgencyID      uuid.UUID
+	IsAvailable   bool
+	CreatedAtUTC  time.Time
+	ArchivedAtUTC *time.Time
 }
 
 type OperatorVisibilityScope struct {
