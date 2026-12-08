@@ -162,17 +162,34 @@ type AssignmentRepository interface {
 	DecideAssignmentProposal(context.Context, domain.AssignmentProposalID, domain.AssignmentProposalAction, uuid.UUID) (*domain.AssignmentProposal, error)
 }
 
+// TransactionManager is application-owned so multi-resource use cases can define their
+// atomic boundary without depending on a database package.
+type TransactionManager interface {
+	WithinTransaction(context.Context, func(context.Context) error) error
+}
+
 type AssignmentService struct {
 	assignmentRepository AssignmentRepository
+	incidentRepository   IncidentRepository
 	userRepository       UserRepository
+	transactionManager   TransactionManager
 	logger               *slog.Logger
 	tracer               trace.Tracer
 }
 
-func NewAssignmentService(assignmentRepository AssignmentRepository, userRepository UserRepository, logger *slog.Logger, tracer trace.Tracer) *AssignmentService {
+func NewAssignmentService(
+	assignmentRepository AssignmentRepository,
+	incidentRepository IncidentRepository,
+	userRepository UserRepository,
+	transactionManager TransactionManager,
+	logger *slog.Logger,
+	tracer trace.Tracer,
+) *AssignmentService {
 	return &AssignmentService{
 		assignmentRepository: assignmentRepository,
+		incidentRepository:   incidentRepository,
 		userRepository:       userRepository,
+		transactionManager:   transactionManager,
 		logger:               logger.With("layer", "application"),
 		tracer:               tracer,
 	}

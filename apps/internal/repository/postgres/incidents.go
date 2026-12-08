@@ -48,14 +48,6 @@ type incidentOptionRow struct {
 	Priority     *string `gorm:"column:priority"`
 }
 
-type incidentAuditEventRow struct {
-	ID          uuid.UUID `gorm:"column:id;type:uuid;primaryKey"`
-	IncidentID  uuid.UUID `gorm:"column:incident_id;type:uuid"`
-	ActorUserID uuid.UUID `gorm:"column:actor_user_id;type:uuid"`
-	EventType   string    `gorm:"column:event_type"`
-	OccurredAt  time.Time `gorm:"column:occurred_at_utc"`
-}
-
 func NewIncidentRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Tracer) *IncidentRepository {
 	return &IncidentRepository{
 		orm:    orm,
@@ -178,13 +170,7 @@ func (r *IncidentRepository) TransitionIncident(ctx context.Context, id domain.I
 				return txErr
 			}
 		}
-		return tx.Create(&incidentAuditEventRow{
-			ID:          uuid.New(),
-			IncidentID:  uuid.UUID(id),
-			ActorUserID: actorUserID,
-			EventType:   "incident_" + string(action),
-			OccurredAt:  transitioned.UpdatedAtUTC,
-		}).Error
+		return nil
 	})
 	return transitioned, err
 }
@@ -305,10 +291,6 @@ func (incidentRow) TableName() string {
 
 func (incidentOptionRow) TableName() string {
 	return "incident_options"
-}
-
-func (incidentAuditEventRow) TableName() string {
-	return "incident_audit_events"
 }
 
 func incidentToRow(incident *domain.Incident) incidentRow {

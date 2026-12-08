@@ -94,10 +94,9 @@ Policies may use these facts when constructing scope or deciding actions:
 - Resource allocation and accepted assignment.
 - Active assignment crew membership.
 
-## Transactions and Audit
+## Transactions
 
 - A use case changing multiple resources runs in one database transaction at the application-service boundary. All changes commit or all roll back.
-- Persist one append-only audit record for every authorization-relevant incident action: lifecycle transition, contribution decision, and assignment release.
 
 ## Operational Rule Configuration
 
@@ -128,7 +127,6 @@ Contributions are the only non-owner mechanism for proposing canonical incident 
 | Before review | Contributor may edit or cancel. |
 | Review | Owner starts review, permanently locking the contribution. |
 | Decision | Owner accepts the proposed override or rejects each proposed field independently. Accepting a status override performs the corresponding lifecycle transition and all of its atomic effects. |
-| Audit | Original content and all decisions persist permanently. |
 
 - Only the contribution author and incident owner may read a contribution.
 - The author may edit or cancel only before review locks it.
@@ -153,8 +151,9 @@ Owners may patch canonical incident fields and review contributions in Open, In 
 
 ### Resources
 
-- A resource belongs to an agency and has identifying, classification, and descriptive data. Its persisted shape follows the migration contract.
-- Availability and operational status are distinct. Availability is `available` when a vehicle is assigned and `unavailable` when it is unassigned. Operational status is `operational` when the vehicle is functional and ready for action, or `nonoperational` when it cannot be used.
+- A resource is a vehicle equipped with one terminal. It belongs to an agency and has identifying, classification, and descriptive data. Its persisted shape follows the migration contract.
+- Availability and operational status are distinct. Availability is `available` when a vehicle is unassigned and `unavailable` when it has an active assignment. Operational status is `operational` when the vehicle is functional and ready for action, or `nonoperational` when it cannot be used.
+- `resources.manned_by_user_id` records the responder currently authenticated at that resource's terminal. A resource is manned exactly when this value is non-null, and a responder may man only one resource at a time. The terminal authentication flow establishes and clears this PostgreSQL-backed operational fact.
 - A vehicle with a requested or accepted assignment cannot receive another assignment. A nonoperational vehicle cannot be requested.
 - Archiving prevents selection and new assignments. A resource or operator with an active assignment cannot be archived.
 - Archiving a vehicle sets its operational status to nonoperational.
@@ -162,7 +161,7 @@ Owners may patch canonical incident fields and review contributions in Open, In 
 
 ### Operators
 
-- Operators have availability `available` or `unavailable` and an account status: active/inactive lifecycle.
+- Operators have an account status: active/inactive lifecycle.
 - Inactive prevents new operational activity while retaining history. Restore does not restore past assignments or crew membership.
 - Site administrators create, update, archive, and restore operators in their own agency only.
 - Role changes are performed by the controlled provisioning workflow, not through ordinary API request bodies. That workflow creates the Keycloak account and PostgreSQL user record together.
@@ -173,14 +172,16 @@ Owners may patch canonical incident fields and review contributions in Open, In 
 |---|---|
 | Requested | Accept(Responder), reject(Responder), cancel(Dispatcher) |
 | Accepted | Complete(Accepting responder), cancel(Accepting responder or Dispatcher) |
-| Rejected, Cancelled, Completed | Terminal |
+| Rejected, Cancelled, Completed, Freed | Terminal |
 
 - One resource may have one active assignment (`requested` or `accepted`) at a time.
 - The dispatcher owner may request another resource. A responder with an accepted assignment may submit an additional-resource proposal, but the dispatcher must confirm it before the request is created.
-- Each resource request targets one vehicle resource. A resource cannot be requested unless a responder is logged into its terminal; that logged-in responder is the only responder who may accept or reject the request on the resource's behalf.
+- Each resource request targets one vehicle resource. A resource cannot be requested unless `manned_by_user_id` identifies a responder authenticated at its terminal; that responder is the only responder who may accept or reject the request on the resource's behalf.
 - Completing releases only that resource and does not change incident state.
-- Before acceptance, only the responder logged into the requested resource's terminal may view, accept, or reject the request. The dispatcher owner may cancel it.
+- Resolving or cancelling an incident atomically frees all of its active assignments.
+- Before acceptance, only the responder logged into the requested resource's terminal may accept or reject the request. The dispatcher owner may view and cancel it.
 - Acceptance records that responder as the accepting responder and makes them involved in the incident. Only the accepting responder may complete or cancel the assignment or add or remove active crew members.
+- Acceptance automatically adds the accepting responder to the assignment's active crew.
 - A dispatcher may cancel an assignment in either requested or accepted state.
 - For an additional-resource proposal, dispatcher confirmation occurs before an assignment is created. The proposal does not reserve a resource, expose a requested assignment, or create responder involvement until the dispatcher confirms it.
 
@@ -194,7 +195,6 @@ All collection endpoints apply scope first, then filters. Filters may narrow but
 |---|---|---|
 | GET | `/api/v1/me` | Return user name and ID, role, agency name and ID, and agency coalitions. |
 | GET | `/api/v1/opt/incident` | Configured incident values. Available to any middleware-authenticated subject. |
-| GET | `/api/v1/opt/assignments` | Configured assignment values. Available to any middleware-authenticated subject. |
 
 ### Operational Incidents
 
@@ -205,10 +205,13 @@ All collection endpoints apply scope first, then filters. Filters may narrow but
 | GET | `/api/v1/ops/incidents/{incidentId}` | Scoped incident detail. |
 | PATCH | `/api/v1/ops/incidents/{incidentId}` | Owner updates canonical fields. |
 | POST | `/api/v1/ops/incidents/{incidentId}/resolve` | Resolve and release active assignments. |
-| POST | `/api/v1/ops/incidents/{incidentId}/cancel` | Cancel and release active assignments. |
+| POST | `/api/v1/ops/incidents/{incidentId}/cancel` | Cancel the incident and free active assignments. |
 | POST | `/api/v1/ops/incidents/{incidentId}/close` | Close resolved/cancelled incident after review. |
 | GET | `/api/v1/ops/incidents/{incidentId}/assignments` | Scoped incident assignments. Filters: `status`, `limit`, `cursor`. |
 | POST | `/api/v1/ops/incidents/{incidentId}/assignments` | Dispatcher requests a staffed vehicle resource. |
+| GET/POST | `/api/v1/ops/incidents/{incidentId}/assignment-proposals` | List proposals or let an accepting responder propose an additional resource. |
+| POST | `/api/v1/ops/incidents/{incidentId}/assignment-proposals/{proposalId}/confirm` | Dispatcher confirms a proposal and creates the request. |
+| POST | `/api/v1/ops/incidents/{incidentId}/assignment-proposals/{proposalId}/reject` | Dispatcher rejects a proposal. |
 
 ### Contributions 
 
@@ -232,6 +235,7 @@ All collection endpoints apply scope first, then filters. Filters may narrow but
 | POST | `/api/v1/ops/assignments/{assignmentId}/cancel` | Cancel non-terminal assignment. |
 | POST | `/api/v1/ops/assignments/{assignmentId}/complete` | Complete accepted assignment. |
 | GET/POST | `/api/v1/ops/assignments/{assignmentId}/crew` | List crew or add responder to accepted assignment. |
+| DELETE | `/api/v1/ops/assignments/{assignmentId}/crew/{userId}` | Remove a responder from the active crew. |
 
 ### Operational Reference Views
 

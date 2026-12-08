@@ -34,6 +34,7 @@ const (
 	IncidentActionResolve IncidentAction = "resolve"
 	IncidentActionCancel  IncidentAction = "cancel"
 	IncidentActionClose   IncidentAction = "close"
+	IncidentActionStart   IncidentAction = "start"
 )
 
 type Incident struct {
@@ -235,6 +236,11 @@ func TransitionIncident(incident *Incident, action IncidentAction, now time.Time
 	}
 	transitioned := *incident
 	switch action {
+	case IncidentActionStart:
+		if incident.Status != IncidentStatusOpen {
+			return nil, invalidTransition(incident.Status, action)
+		}
+		transitioned.Status = IncidentStatusInProgress
 	case IncidentActionResolve:
 		if incident.Status != IncidentStatusInProgress {
 			return nil, invalidTransition(incident.Status, action)

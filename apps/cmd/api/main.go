@@ -107,11 +107,12 @@ func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, config 
 	}
 	incidentRepository := repository.NewIncidentRepository(db, logger, tracer)
 	userRepository := repository.NewUserRepository(db, logger, tracer)
-	incidentService := application.NewIncidentService(incidentRepository, userRepository, logger, tracer, otel.Meter("incident-api"))
+	incidentService := application.NewIncidentService(incidentRepository, userRepository, logger, tracer)
 	incidentHandler := transport.NewIncidentHandler(incidentService, logger, tracer)
 
 	assignmentRepository := repository.NewAssignmentRepository(db, logger, tracer)
-	assignmentService := application.NewAssignmentService(assignmentRepository, userRepository, logger, tracer)
+	transactionManager := repository.NewTransactionManager(db)
+	assignmentService := application.NewAssignmentService(assignmentRepository, incidentRepository, userRepository, transactionManager, logger, tracer)
 	assignmentHandler := transport.NewAssignmentHandler(assignmentService, logger, tracer)
 
 	agencyRepository := repository.NewAgencyRepository(db, logger, tracer)

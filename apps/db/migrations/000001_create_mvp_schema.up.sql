@@ -31,7 +31,6 @@ CREATE TABLE users (
     agency_id uuid NOT NULL REFERENCES agencies (id),
     name text NOT NULL,
     role text NOT NULL CHECK (role IN ('dispatcher', 'responder', 'call_taker', 'site_administrator')),
-    is_available boolean NOT NULL DEFAULT true,
     archived_at_utc timestamptz,
     created_at_utc timestamptz NOT NULL DEFAULT now(),
     updated_at_utc timestamptz NOT NULL DEFAULT now()
@@ -225,28 +224,3 @@ CREATE TABLE incident_contribution_fields (
         OR (decision IN ('merged', 'rejected') AND decided_at_utc IS NOT NULL AND decided_by_user_id IS NOT NULL)
     )
 );
-
-CREATE TABLE incident_audit_events (
-    id uuid PRIMARY KEY,
-    incident_id uuid NOT NULL REFERENCES incidents (id) ON DELETE CASCADE,
-    actor_user_id uuid REFERENCES users (id),
-    event_type text NOT NULL,
-    occurred_at_utc timestamptz NOT NULL DEFAULT now(),
-    data jsonb
-);
-
-CREATE INDEX incident_audit_events_incident_occurred_idx
-    ON incident_audit_events (incident_id, occurred_at_utc DESC);
-
-CREATE FUNCTION prevent_incident_audit_event_mutation()
-RETURNS trigger
-LANGUAGE plpgsql
-AS $$
-BEGIN
-    RAISE EXCEPTION 'incident_audit_events is append-only';
-END;
-$$;
-
-CREATE TRIGGER incident_audit_events_append_only
-    BEFORE UPDATE OR DELETE ON incident_audit_events
-    FOR EACH ROW EXECUTE FUNCTION prevent_incident_audit_event_mutation();

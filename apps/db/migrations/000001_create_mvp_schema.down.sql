@@ -1,6 +1,3 @@
-DROP TRIGGER IF EXISTS incident_audit_events_append_only ON incident_audit_events;
-DROP FUNCTION IF EXISTS prevent_incident_audit_event_mutation();
-DROP TABLE IF EXISTS incident_audit_events;
 DROP TABLE IF EXISTS incident_contribution_fields;
 DROP TABLE IF EXISTS incident_contributions;
 DROP TABLE IF EXISTS assignment_crew_members;
