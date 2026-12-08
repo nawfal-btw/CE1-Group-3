@@ -17,6 +17,3 @@ DROP TYPE IF EXISTS incident_contribution_status;
 DROP TYPE IF EXISTS assignment_status;
 DROP TYPE IF EXISTS incident_visibility_access_basis;
 DROP TYPE IF EXISTS incident_status;
-DROP TYPE IF EXISTS resource_operational_status;
-DROP TYPE IF EXISTS resource_availability;
-DROP TYPE IF EXISTS user_availability;

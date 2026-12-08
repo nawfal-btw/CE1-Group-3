@@ -3,12 +3,15 @@
 package postgres
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
 )
@@ -17,6 +20,36 @@ type ResourceRepository struct {
 	orm    *gorm.DB
 	logger *slog.Logger
 	tracer trace.Tracer
+}
+
+func (r *ResourceRepository) GetResource(ctx context.Context, id domain.ResourceID) (resource *domain.Resource, err error) {
+	ctx, span := r.tracer.Start(ctx, "repository.GetResource")
+	defer func() { support.EndSpan(span, err) }()
+
+	var row resourceRow
+	err = r.orm.WithContext(ctx).Where("id = ?", uuid.UUID(id)).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, domain.ErrResourceNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return rowToResource(row), nil
+}
+
+func (r *ResourceRepository) GetResourceLocation(ctx context.Context, id domain.ResourceID) (location *domain.ResourceLocation, err error) {
+	ctx, span := r.tracer.Start(ctx, "repository.GetResourceLocation")
+	defer func() { support.EndSpan(span, err) }()
+
+	var row resourceLocationRow
+	err = r.orm.WithContext(ctx).Where("resource_id = ?", uuid.UUID(id)).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return rowToResourceLocation(row), nil
 }
 
 // resourceRow is the repository-owned representation of resources. It maps

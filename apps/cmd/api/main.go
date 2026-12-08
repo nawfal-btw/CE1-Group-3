@@ -112,10 +112,6 @@ func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer) (*trans
 	siteService := application.NewSiteService(siteRepository, logger, tracer)
 	siteAdminHandler := transport.NewSiteAdminHandler(siteService, logger, tracer)
 
-	systemRepository := repository.NewSystemRepository(db, logger, tracer)
-	systemService := application.NewSystemService(systemRepository, logger, tracer)
-	sysAdminHandler := transport.NewSysAdminHandler(systemService, logger, tracer)
-
 	userRepository := repository.NewUserRepository(db, logger, tracer)
 	userService := application.NewUserService(userRepository, logger, tracer)
 
@@ -126,7 +122,6 @@ func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer) (*trans
 		operatorHandler,
 		resourceHandler,
 		siteAdminHandler,
-		sysAdminHandler,
 		userService,
 		logger,
 		tracer,

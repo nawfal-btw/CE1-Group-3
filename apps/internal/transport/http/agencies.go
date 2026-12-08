@@ -23,6 +23,10 @@ type listAgenciesRequest struct {
 	Branch      *string    `json:"branch"`
 }
 
+type listAgencyResourcesRequest struct {
+	paginationRequest
+}
+
 // patchAgencyProfileRequest exposes the mutable agency profile fields. Agency type and
 // coalition membership are not mutable through the MVP API.
 type patchAgencyProfileRequest struct {
@@ -46,4 +50,7 @@ func (h AgencyHandler) listVisibleAgencies(w http.ResponseWriter, r *http.Reques
 }
 
 func (h AgencyHandler) getOperationalAgency(w http.ResponseWriter, r *http.Request) {
+}
+
+func (h AgencyHandler) listAgencyResources(w http.ResponseWriter, r *http.Request) {
 }

@@ -1,6 +1,3 @@
-CREATE TYPE user_availability AS ENUM ('available', 'unavailable');
-CREATE TYPE resource_availability AS ENUM ('assigned', 'unassigned');
-CREATE TYPE resource_operational_status AS ENUM ('active', 'out_of_service');
 CREATE TYPE incident_status AS ENUM ('open', 'in_progress', 'resolved', 'cancelled', 'closed');
 CREATE TYPE incident_visibility_access_basis AS ENUM (
     'owner', 'coalition', 'resource_request', 'accepted_assignment'
@@ -32,7 +29,7 @@ CREATE TABLE users (
     id uuid PRIMARY KEY,
     agency_id uuid NOT NULL REFERENCES agencies (id),
     name text NOT NULL,
-    availability user_availability NOT NULL DEFAULT 'available',
+    is_available boolean NOT NULL DEFAULT true,
     archived_at_utc timestamptz,
     created_at_utc timestamptz NOT NULL DEFAULT now(),
     updated_at_utc timestamptz NOT NULL DEFAULT now()
@@ -45,8 +42,8 @@ CREATE TABLE resources (
     agency_id uuid NOT NULL REFERENCES agencies (id),
     display_name text NOT NULL,
     canonical_type text NOT NULL,
-    availability resource_availability NOT NULL DEFAULT 'available',
-    operational_status resource_operational_status NOT NULL DEFAULT 'active',
+    is_available boolean NOT NULL DEFAULT true,
+    is_operational boolean NOT NULL DEFAULT true,
     attributes jsonb,
     archived_at_utc timestamptz,
     created_at_utc timestamptz NOT NULL DEFAULT now(),

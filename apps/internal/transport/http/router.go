@@ -21,7 +21,6 @@ type Handler struct {
 	operatorHandler   *OperatorHandler
 	resourceHandler   *ResourceHandler
 	siteAdminHandler  *SiteAdminHandler
-	sysAdminHandler   *SysAdminHandler
 	userService       *application.UserService
 	logger            *slog.Logger
 	tracer            trace.Tracer
@@ -35,7 +34,6 @@ func NewHandler(
 	operatorHandler *OperatorHandler,
 	resourceHandler *ResourceHandler,
 	siteAdminHandler *SiteAdminHandler,
-	sysAdminHandler *SysAdminHandler,
 	userService *application.UserService,
 	logger *slog.Logger,
 	tracer trace.Tracer,
@@ -96,7 +94,7 @@ func operationRoutes(mux *http.ServeMux, h Handler) {
 	mux.HandleFunc("GET /api/v1/ops/agencies", h.agencyHandler.listVisibleAgencies)
 	mux.HandleFunc("GET /api/v1/ops/agencies/{agencyId}", h.agencyHandler.getOperationalAgency)
 
-	mux.HandleFunc("GET /api/v1/ops/agencies/{agencyId}/resources", h.resourceHandler.listAgencyResources)
+	mux.HandleFunc("GET /api/v1/ops/agencies/{agencyId}/resources", h.agencyHandler.listAgencyResources)
 	mux.HandleFunc("GET /api/v1/ops/agencies/{agencyId}/operators", h.operatorHandler.listAgencyOperators)
 
 	// Operational resource views
@@ -136,10 +134,6 @@ func siteAdminRoutes(mux *http.ServeMux, h Handler) {
 	mux.HandleFunc("POST /api/v1/site-admin/agency/operators/{operatorId}/restore", h.siteAdminHandler.restoreOperator)
 }
 
-func sysAdminRoutes(mux *http.ServeMux, h Handler) {
-	mux.HandleFunc("GET /api/v1/sys-admin", h.sysAdminHandler.getOverview)
-}
-
 // meResponse is GET /api/v1/me: who is logged in, their agency and their roles.
 // The web app uses it to decide which buttons to show.
 type meResponse struct {
@@ -162,12 +156,6 @@ func (h Handler) getCurrentUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, meResponse{ID: user.ID, Name: user.Name, AgencyID: user.AgencyID, AgencyName: user.AgencyName, Roles: identity.Roles})
-}
-
-func (h Handler) checkHealth(w http.ResponseWriter, r *http.Request) {
-}
-
-func (h SysAdminHandler) getOverview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Handler) middleware(next http.Handler) http.Handler {

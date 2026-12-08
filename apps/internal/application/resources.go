@@ -13,34 +13,6 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-type CreateResourceCommand struct {
-	DisplayName       string
-	CanonicalType     string
-	OperationalStatus string
-	Attributes        json.RawMessage
-}
-
-type PatchResourceCommand struct {
-	ID                uuid.UUID
-	DisplayName       Option[string]
-	CanonicalType     Option[string]
-	OperationalStatus Option[string]
-	Attributes        Option[json.RawMessage]
-}
-
-type SetResourceAvailabilityCommand struct {
-	ID                uuid.UUID
-	OperationalStatus string
-}
-
-type ArchiveResourceCommand struct {
-	ID uuid.UUID
-}
-
-type RestoreResourceCommand struct {
-	ID uuid.UUID
-}
-
 type ResourceResult struct {
 	ID                uuid.UUID
 	AgencyID          uuid.UUID
@@ -63,12 +35,7 @@ type ResourceLocationResult struct {
 // ResourceRepository is owned by the application layer. Its PostgreSQL
 // implementation translates these domain DTOs to rows and queries.
 type ResourceRepository interface {
-	CreateResource(context.Context, *domain.CreateResourceDom) (*domain.Resource, error)
 	GetResource(context.Context, domain.ResourceID) (*domain.Resource, error)
-	PatchResource(context.Context, *domain.PatchResourceDom) (*domain.Resource, error)
-	SetResourceOperationalStatus(context.Context, domain.ResourceID, domain.ResourceOperationalStatus) (*domain.Resource, error)
-	ArchiveResource(context.Context, domain.ResourceID) (*domain.Resource, error)
-	RestoreResource(context.Context, domain.ResourceID) (*domain.Resource, error)
 	GetResourceLocation(context.Context, domain.ResourceID) (*domain.ResourceLocation, error)
 }
 
@@ -87,27 +54,6 @@ func NewResourceService(
 		resourceRepository: resourceRepository,
 		logger:             logger.With("layer", "application"),
 		tracer:             tracer,
-	}
-}
-
-func toCreateResourceDom(agencyID uuid.UUID, command CreateResourceCommand) domain.CreateResourceDom {
-	return domain.CreateResourceDom{
-		ID:                domain.ResourceID(uuid.New()),
-		AgencyID:          agencyID,
-		DisplayName:       command.DisplayName,
-		CanonicalType:     command.CanonicalType,
-		OperationalStatus: domain.ResourceOperationalStatus(command.OperationalStatus),
-		Attributes:        command.Attributes,
-	}
-}
-
-func toPatchResourceDom(command PatchResourceCommand) domain.PatchResourceDom {
-	return domain.PatchResourceDom{
-		ID:                domain.ResourceID(command.ID),
-		DisplayName:       toDomainOption(command.DisplayName, func(value string) string { return value }),
-		CanonicalType:     toDomainOption(command.CanonicalType, func(value string) string { return value }),
-		OperationalStatus: toDomainOption(command.OperationalStatus, func(value string) domain.ResourceOperationalStatus { return domain.ResourceOperationalStatus(value) }),
-		Attributes:        toDomainOption(command.Attributes, func(value json.RawMessage) json.RawMessage { return value }),
 	}
 }
 
