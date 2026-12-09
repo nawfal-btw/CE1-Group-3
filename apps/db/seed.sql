@@ -1,33 +1,176 @@
--- Development data: agencies and resources with fixed IDs, so the web app can offer them
--- (see SEED_RESOURCES in web/src/pages/IncidentPage.jsx) and tests can refer to them.
---
--- NOT a migration: it only inserts example rows into a local database. Run it after the
--- migrations, from the apps/ folder:
---   docker compose exec -T db psql -U anakin -d death-star < db/seed.sql
---
--- Safe to run again: ON CONFLICT DO NOTHING skips rows that already exist.
+-- Local development fixtures. IDs and timestamps are deterministic so requests can refer to
+-- records directly and cursor pagination has a stable order. Every statement is rerunnable.
 
-INSERT INTO agencies (id, name, agency_type) VALUES
-    ('a0000000-0000-0000-0000-000000000001', 'Fire Aalborg',         'fire'),
-    ('a0000000-0000-0000-0000-000000000002', 'Region Nord EMS',      'ems'),
-    ('a0000000-0000-0000-0000-000000000003', 'North Jutland Police', 'police')
-ON CONFLICT (id) DO NOTHING;
+INSERT INTO coalitions (id, name, description, agency_member_ids, created_at_utc, updated_at_utc) VALUES
+    ('c0000000-0000-0000-0000-000000000001', 'North Jutland Mutual Aid', 'Fire, EMS, and dispatch mutual aid network', ARRAY[
+        'a0000000-0000-0000-0000-000000000001'::uuid,
+        'a0000000-0000-0000-0000-000000000002'::uuid,
+        'a0000000-0000-0000-0000-000000000004'::uuid
+    ], '2026-01-01 08:00:00+00', '2026-01-01 08:00:00+00'),
+    ('c0000000-0000-0000-0000-000000000002', 'Coastal Response Group', 'EMS and police coastal response network', ARRAY[
+        'a0000000-0000-0000-0000-000000000002'::uuid,
+        'a0000000-0000-0000-0000-000000000003'::uuid
+    ], '2026-01-01 08:05:00+00', '2026-01-01 08:05:00+00')
+ON CONFLICT (id) DO UPDATE SET
+    name = EXCLUDED.name,
+    description = EXCLUDED.description,
+    agency_member_ids = EXCLUDED.agency_member_ids,
+    updated_at_utc = EXCLUDED.updated_at_utc;
 
-INSERT INTO resources (id, agency_id, display_name, canonical_type) VALUES
-    ('b0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', 'Fire Engine 1', 'fire_engine'),
-    ('b0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'Fire Engine 2', 'fire_engine'),
-    ('b0000000-0000-0000-0000-000000000003', 'a0000000-0000-0000-0000-000000000002', 'Ambulance 12',  'ambulance'),
-    ('b0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000002', 'Ambulance 14',  'ambulance'),
-    ('b0000000-0000-0000-0000-000000000005', 'a0000000-0000-0000-0000-000000000003', 'Patrol Car 7',  'police_car')
-ON CONFLICT (id) DO NOTHING;
+-- Dispatch directly sees fire and EMS through coalition 1. Police only shares coalition 2 with
+-- EMS, proving that coalition visibility is direct rather than transitive. Skagen is isolated.
+INSERT INTO agencies (id, name, description, agency_type, coalition_ids, created_at_utc, updated_at_utc) VALUES
+    ('a0000000-0000-0000-0000-000000000001', 'Fire Aalborg', 'Urban fire and rescue service', 'fire', ARRAY['c0000000-0000-0000-0000-000000000001'::uuid], '2026-01-01 09:00:00+00', '2026-01-01 09:00:00+00'),
+    ('a0000000-0000-0000-0000-000000000002', 'Region Nord EMS', 'Regional emergency medical service', 'ems', ARRAY['c0000000-0000-0000-0000-000000000001'::uuid, 'c0000000-0000-0000-0000-000000000002'::uuid], '2026-01-01 09:05:00+00', '2026-01-01 09:05:00+00'),
+    ('a0000000-0000-0000-0000-000000000003', 'North Jutland Police', 'Police emergency response unit', 'police', ARRAY['c0000000-0000-0000-0000-000000000002'::uuid], '2026-01-01 09:10:00+00', '2026-01-01 09:10:00+00'),
+    ('a0000000-0000-0000-0000-000000000004', 'Aalborg Dispatch Centre', 'Regional emergency call and dispatch centre', 'dispatch', ARRAY['c0000000-0000-0000-0000-000000000001'::uuid], '2026-01-01 09:15:00+00', '2026-01-01 09:15:00+00'),
+    ('a0000000-0000-0000-0000-000000000005', 'Skagen Independent Rescue', 'Isolated control agency for visibility tests', 'rescue', '{}', '2026-01-01 09:20:00+00', '2026-01-01 09:20:00+00')
+ON CONFLICT (id) DO UPDATE SET
+    name = EXCLUDED.name,
+    description = EXCLUDED.description,
+    agency_type = EXCLUDED.agency_type,
+    coalition_ids = EXCLUDED.coalition_ids,
+    updated_at_utc = EXCLUDED.updated_at_utc;
 
--- A dispatch centre and the two development users offered on the login page
--- (see DEV_USERS in internal/transport/http/dev_auth.go and web/src/pages/LoginPage.jsx).
-INSERT INTO agencies (id, name, agency_type) VALUES
-    ('a0000000-0000-0000-0000-000000000004', 'Aalborg Dispatch Centre', 'dispatch')
-ON CONFLICT (id) DO NOTHING;
+-- Four accounts have matching Keycloak users: dispatcher, responder, calltaker, and siteadmin.
+-- The remaining users provide ownership, crew, archive, and visibility test cases.
+INSERT INTO users (id, agency_id, name, role, archived_at_utc, created_at_utc, updated_at_utc) VALUES
+    ('d0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 'Dana Dispatcher', 'dispatcher', NULL, '2026-01-02 08:00:00+00', '2026-01-02 08:00:00+00'),
+    ('e0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000002', 'Oliver Responder', 'responder', NULL, '2026-01-02 08:05:00+00', '2026-01-02 08:05:00+00'),
+    ('f0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 'Casey Calltaker', 'call_taker', NULL, '2026-01-02 08:10:00+00', '2026-01-02 08:10:00+00'),
+    ('c0000000-0000-0000-0000-000000000010', 'a0000000-0000-0000-0000-000000000001', 'Sam Site Administrator', 'site_administrator', NULL, '2026-01-02 08:15:00+00', '2026-01-02 08:15:00+00'),
+    ('d0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000004', 'Morgan Dispatcher', 'dispatcher', NULL, '2026-01-02 08:20:00+00', '2026-01-02 08:20:00+00'),
+    ('d0000000-0000-0000-0000-000000000003', 'a0000000-0000-0000-0000-000000000002', 'Emil EMS Dispatcher', 'dispatcher', NULL, '2026-01-02 08:25:00+00', '2026-01-02 08:25:00+00'),
+    ('d0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005', 'Sofie Skagen Dispatcher', 'dispatcher', NULL, '2026-01-02 08:30:00+00', '2026-01-02 08:30:00+00'),
+    ('e0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000002', 'Freja Paramedic', 'responder', NULL, '2026-01-02 08:35:00+00', '2026-01-02 08:35:00+00'),
+    ('e0000000-0000-0000-0000-000000000003', 'a0000000-0000-0000-0000-000000000001', 'Lucas Firefighter', 'responder', NULL, '2026-01-02 08:40:00+00', '2026-01-02 08:40:00+00'),
+    ('e0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000003', 'Nora Retired Officer', 'responder', '2026-02-01 12:00:00+00', '2026-01-02 08:45:00+00', '2026-02-01 12:00:00+00')
+ON CONFLICT (id) DO UPDATE SET
+    agency_id = EXCLUDED.agency_id,
+    name = EXCLUDED.name,
+    role = EXCLUDED.role,
+    archived_at_utc = EXCLUDED.archived_at_utc,
+    updated_at_utc = EXCLUDED.updated_at_utc;
 
-INSERT INTO users (id, agency_id, name, role) VALUES
-    ('d0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 'Dana Dispatcher', 'dispatcher'),
-    ('e0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000002', 'Oliver Responder', 'responder')
-ON CONFLICT (id) DO NOTHING;
+INSERT INTO incident_options (incident_type, priority) VALUES
+    ('structure_fire', NULL),
+    ('medical_emergency', NULL),
+    ('traffic_collision', NULL),
+    ('hazmat', NULL),
+    ('water_rescue', NULL),
+    (NULL, 'low'),
+    (NULL, 'medium'),
+    (NULL, 'high'),
+    (NULL, 'critical')
+ON CONFLICT DO NOTHING;
+
+-- Resources cover available, unavailable, unmanned, nonoperational, archived, coalition-visible,
+-- and hidden records. One terminal per responder satisfies the partial unique manning index.
+INSERT INTO resources (id, agency_id, display_name, canonical_type, is_available, is_operational, manned_by_user_id, attributes, archived_at_utc, created_at_utc, updated_at_utc) VALUES
+    ('b0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', 'Engine A1', 'fire_engine', false, true, 'e0000000-0000-0000-0000-000000000003', '{"radioCallsign":"ENGINE-A1","waterLitres":3000}', NULL, '2026-01-03 08:00:00+00', '2026-03-01 10:00:00+00'),
+    ('b0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'Ladder A2', 'ladder_truck', true, true, NULL, '{"radioCallsign":"LADDER-A2","ladderMetres":32}', NULL, '2026-01-03 08:05:00+00', '2026-01-03 08:05:00+00'),
+    ('b0000000-0000-0000-0000-000000000003', 'a0000000-0000-0000-0000-000000000002', 'Ambulance 12', 'ambulance', false, true, 'e0000000-0000-0000-0000-000000000001', '{"radioCallsign":"AMB-12","advancedLifeSupport":true}', NULL, '2026-01-03 08:10:00+00', '2026-03-01 10:05:00+00'),
+    ('b0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000002', 'Ambulance 14', 'ambulance', true, false, NULL, '{"radioCallsign":"AMB-14","maintenanceReason":"oxygen system inspection"}', NULL, '2026-01-03 08:15:00+00', '2026-02-20 09:00:00+00'),
+    ('b0000000-0000-0000-0000-000000000005', 'a0000000-0000-0000-0000-000000000003', 'Patrol Car 7', 'police_car', true, true, NULL, '{"radioCallsign":"PATROL-7"}', NULL, '2026-01-03 08:20:00+00', '2026-01-03 08:20:00+00'),
+    ('b0000000-0000-0000-0000-000000000006', 'a0000000-0000-0000-0000-000000000001', 'Retired Tanker 3', 'water_tanker', true, false, NULL, NULL, '2026-02-15 12:00:00+00', '2026-01-03 08:25:00+00', '2026-02-15 12:00:00+00'),
+    ('b0000000-0000-0000-0000-000000000007', 'a0000000-0000-0000-0000-000000000002', 'Rapid Response 2', 'rapid_response', true, true, 'e0000000-0000-0000-0000-000000000002', '{"radioCallsign":"RR-2","doctorOnBoard":true}', NULL, '2026-01-03 08:30:00+00', '2026-01-03 08:30:00+00'),
+    ('b0000000-0000-0000-0000-000000000008', 'a0000000-0000-0000-0000-000000000005', 'Skagen Rescue Boat', 'rescue_boat', true, true, NULL, '{"radioCallsign":"SKAGEN-BOAT","capacity":8}', NULL, '2026-01-03 08:35:00+00', '2026-01-03 08:35:00+00')
+ON CONFLICT (id) DO UPDATE SET
+    agency_id = EXCLUDED.agency_id,
+    display_name = EXCLUDED.display_name,
+    canonical_type = EXCLUDED.canonical_type,
+    is_available = EXCLUDED.is_available,
+    is_operational = EXCLUDED.is_operational,
+    manned_by_user_id = EXCLUDED.manned_by_user_id,
+    attributes = EXCLUDED.attributes,
+    archived_at_utc = EXCLUDED.archived_at_utc,
+    updated_at_utc = EXCLUDED.updated_at_utc;
+
+INSERT INTO resource_locations (resource_id, latitude, longitude, recorded_at_utc) VALUES
+    ('b0000000-0000-0000-0000-000000000001', 57.0488, 9.9217, '2026-03-01 10:00:00+00'),
+    ('b0000000-0000-0000-0000-000000000003', 57.0440, 9.9110, '2026-03-01 10:05:00+00'),
+    ('b0000000-0000-0000-0000-000000000007', 57.0310, 9.9500, '2026-03-01 10:10:00+00')
+ON CONFLICT (resource_id) DO UPDATE SET
+    latitude = EXCLUDED.latitude,
+    longitude = EXCLUDED.longitude,
+    recorded_at_utc = EXCLUDED.recorded_at_utc;
+
+-- Dana owns the first five incidents and can mutate those in valid states. Morgan's incident is
+-- visible but not mutable by Dana. EMS is coalition-visible; Skagen is deliberately hidden.
+INSERT INTO incidents (id, owner_user_id, owner_agency_id, created_by_user_id, status, incident_type, priority, description, latitude, longitude, address, proximate_landmarks, location_description, created_at_utc, updated_at_utc, resolved_at_utc, cancelled_at_utc, closed_at_utc, version) VALUES
+    ('10000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 'f0000000-0000-0000-0000-000000000001', 'open', 'structure_fire', 'critical', 'Smoke visible from a third-floor apartment', 57.0488, 9.9217, '12 Vesterbro, Aalborg', ARRAY['Aalborg Congress Centre', 'Kennedy Arkaden'], 'Rear courtyard access is narrow', '2026-03-01 09:00:00+00', '2026-03-01 09:00:00+00', NULL, NULL, NULL, 1),
+    ('10000000-0000-0000-0000-000000000002', 'd0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 'f0000000-0000-0000-0000-000000000001', 'in_progress', 'medical_emergency', 'high', 'Cyclist struck by vehicle; conscious but injured', 57.0440, 9.9110, 'Boulevarden and Danmarksgade, Aalborg', ARRAY['Budolfi Church'], 'Patient is on the east pavement', '2026-03-01 09:10:00+00', '2026-03-01 09:25:00+00', NULL, NULL, NULL, 2),
+    ('10000000-0000-0000-0000-000000000003', 'd0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 'f0000000-0000-0000-0000-000000000001', 'resolved', 'hazmat', 'medium', 'Small diesel spill contained by fire crew', 57.0600, 9.9300, 'Aalborg Harbour', ARRAY['Harbour office'], NULL, '2026-02-28 14:00:00+00', '2026-02-28 15:30:00+00', '2026-02-28 15:30:00+00', NULL, NULL, 3),
+    ('10000000-0000-0000-0000-000000000004', 'd0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 'f0000000-0000-0000-0000-000000000001', 'cancelled', 'traffic_collision', 'low', 'Duplicate report; no collision found', NULL, NULL, 'E45 northbound exit 24', NULL, NULL, '2026-02-28 16:00:00+00', '2026-02-28 16:10:00+00', NULL, '2026-02-28 16:10:00+00', NULL, 2),
+    ('10000000-0000-0000-0000-000000000005', 'd0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 'f0000000-0000-0000-0000-000000000001', 'closed', 'water_rescue', 'high', 'Kayaker recovered safely', 57.0660, 9.9000, NULL, ARRAY['Aalborg Marina'], 'West side of the marina', '2026-02-27 11:00:00+00', '2026-02-27 13:00:00+00', '2026-02-27 12:30:00+00', NULL, '2026-02-27 13:00:00+00', 4),
+    ('10000000-0000-0000-0000-000000000006', 'd0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000004', 'f0000000-0000-0000-0000-000000000001', 'open', 'medical_emergency', 'medium', 'Welfare check requested by neighbour', NULL, NULL, '4 Kastetvej, Aalborg', NULL, NULL, '2026-03-01 09:30:00+00', '2026-03-01 09:30:00+00', NULL, NULL, NULL, 1),
+    ('10000000-0000-0000-0000-000000000007', 'd0000000-0000-0000-0000-000000000003', 'a0000000-0000-0000-0000-000000000002', 'f0000000-0000-0000-0000-000000000001', 'open', 'traffic_collision', 'high', 'Two-car collision with possible entrapment', 57.0200, 9.9400, 'Hobrovej, Aalborg', ARRAY['Aalborg Zoo'], NULL, '2026-03-01 09:40:00+00', '2026-03-01 09:40:00+00', NULL, NULL, NULL, 1),
+    ('10000000-0000-0000-0000-000000000008', 'd0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005', 'd0000000-0000-0000-0000-000000000004', 'open', 'water_rescue', 'critical', 'Fishing vessel taking on water', 57.7200, 10.5900, 'Skagen Harbour', ARRAY['Grey Lighthouse'], NULL, '2026-03-01 09:50:00+00', '2026-03-01 09:50:00+00', NULL, NULL, NULL, 1)
+ON CONFLICT (id) DO UPDATE SET
+    owner_user_id = EXCLUDED.owner_user_id,
+    owner_agency_id = EXCLUDED.owner_agency_id,
+    created_by_user_id = EXCLUDED.created_by_user_id,
+    status = EXCLUDED.status,
+    incident_type = EXCLUDED.incident_type,
+    priority = EXCLUDED.priority,
+    description = EXCLUDED.description,
+    latitude = EXCLUDED.latitude,
+    longitude = EXCLUDED.longitude,
+    address = EXCLUDED.address,
+    proximate_landmarks = EXCLUDED.proximate_landmarks,
+    location_description = EXCLUDED.location_description,
+    updated_at_utc = EXCLUDED.updated_at_utc,
+    resolved_at_utc = EXCLUDED.resolved_at_utc,
+    cancelled_at_utc = EXCLUDED.cancelled_at_utc,
+    closed_at_utc = EXCLUDED.closed_at_utc,
+    version = EXCLUDED.version;
+
+INSERT INTO incident_visibility (incident_id, agency_id, access_basis, granted_at_utc, revoked_at_utc) VALUES
+    ('10000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 'owner', '2026-03-01 09:00:00+00', NULL),
+    ('10000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', 'coalition', '2026-03-01 09:00:00+00', NULL),
+    ('10000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000002', 'accepted_assignment', '2026-03-01 09:25:00+00', NULL)
+ON CONFLICT (incident_id, agency_id, access_basis) DO UPDATE SET
+    granted_at_utc = EXCLUDED.granted_at_utc,
+    revoked_at_utc = EXCLUDED.revoked_at_utc;
+
+-- Requested and accepted are active and each use a different resource. Remaining assignments
+-- exercise every historical state and can be selected with repeated status query parameters.
+INSERT INTO assignments (id, incident_id, resource_id, requested_by_user_id, status, requested_at_utc, accepted_by_user_id, accepted_at_utc, rejected_by_user_id, rejected_at_utc, cancelled_by_user_id, cancelled_at_utc, completed_by_user_id, completed_at_utc, freed_by_user_id, freed_at_utc, eta_utc, request_note) VALUES
+    ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 'b0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'requested', '2026-03-01 09:05:00+00', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Approach from Vesterbro; courtyard access restricted'),
+    ('20000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000002', 'b0000000-0000-0000-0000-000000000003', 'd0000000-0000-0000-0000-000000000001', 'accepted', '2026-03-01 09:15:00+00', 'e0000000-0000-0000-0000-000000000001', '2026-03-01 09:20:00+00', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '2026-03-01 09:32:00+00', 'Possible leg injury; police controlling traffic'),
+    ('20000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000001', 'b0000000-0000-0000-0000-000000000002', 'd0000000-0000-0000-0000-000000000001', 'rejected', '2026-03-01 09:06:00+00', NULL, NULL, 'e0000000-0000-0000-0000-000000000003', '2026-03-01 09:07:00+00', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Ladder initially requested but not required'),
+    ('20000000-0000-0000-0000-000000000004', '10000000-0000-0000-0000-000000000004', 'b0000000-0000-0000-0000-000000000004', 'd0000000-0000-0000-0000-000000000001', 'cancelled', '2026-02-28 16:02:00+00', NULL, NULL, NULL, NULL, 'd0000000-0000-0000-0000-000000000001', '2026-02-28 16:10:00+00', NULL, NULL, NULL, NULL, NULL, 'Cancelled with duplicate incident'),
+    ('20000000-0000-0000-0000-000000000005', '10000000-0000-0000-0000-000000000005', 'b0000000-0000-0000-0000-000000000007', 'd0000000-0000-0000-0000-000000000001', 'completed', '2026-02-27 11:05:00+00', 'e0000000-0000-0000-0000-000000000002', '2026-02-27 11:10:00+00', NULL, NULL, NULL, NULL, 'e0000000-0000-0000-0000-000000000002', '2026-02-27 12:25:00+00', NULL, NULL, '2026-02-27 11:20:00+00', 'Meet harbour master at west pontoon'),
+    ('20000000-0000-0000-0000-000000000006', '10000000-0000-0000-0000-000000000003', 'b0000000-0000-0000-0000-000000000005', 'd0000000-0000-0000-0000-000000000001', 'freed', '2026-02-28 14:05:00+00', 'e0000000-0000-0000-0000-000000000004', '2026-02-28 14:15:00+00', NULL, NULL, NULL, NULL, NULL, NULL, 'd0000000-0000-0000-0000-000000000001', '2026-02-28 15:30:00+00', '2026-02-28 14:25:00+00', 'Traffic exclusion around spill')
+ON CONFLICT (id) DO UPDATE SET
+    incident_id = EXCLUDED.incident_id,
+    resource_id = EXCLUDED.resource_id,
+    requested_by_user_id = EXCLUDED.requested_by_user_id,
+    status = EXCLUDED.status,
+    requested_at_utc = EXCLUDED.requested_at_utc,
+    accepted_by_user_id = EXCLUDED.accepted_by_user_id,
+    accepted_at_utc = EXCLUDED.accepted_at_utc,
+    rejected_by_user_id = EXCLUDED.rejected_by_user_id,
+    rejected_at_utc = EXCLUDED.rejected_at_utc,
+    cancelled_by_user_id = EXCLUDED.cancelled_by_user_id,
+    cancelled_at_utc = EXCLUDED.cancelled_at_utc,
+    completed_by_user_id = EXCLUDED.completed_by_user_id,
+    completed_at_utc = EXCLUDED.completed_at_utc,
+    freed_by_user_id = EXCLUDED.freed_by_user_id,
+    freed_at_utc = EXCLUDED.freed_at_utc,
+    eta_utc = EXCLUDED.eta_utc,
+    request_note = EXCLUDED.request_note;
+
+-- The accepting responder and Freja are active crew. Lucas is retained as removal history.
+INSERT INTO assignment_crew_members (id, assignment_id, user_id, added_by_user_id, joined_at_utc, left_at_utc, removed_by_user_id) VALUES
+    ('30000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000002', 'e0000000-0000-0000-0000-000000000001', 'e0000000-0000-0000-0000-000000000001', '2026-03-01 09:20:00+00', NULL, NULL),
+    ('30000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000002', 'e0000000-0000-0000-0000-000000000002', 'e0000000-0000-0000-0000-000000000001', '2026-03-01 09:22:00+00', NULL, NULL),
+    ('30000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000002', 'e0000000-0000-0000-0000-000000000003', 'e0000000-0000-0000-0000-000000000001', '2026-03-01 09:21:00+00', '2026-03-01 09:24:00+00', 'e0000000-0000-0000-0000-000000000001'),
+    ('30000000-0000-0000-0000-000000000004', '20000000-0000-0000-0000-000000000005', 'e0000000-0000-0000-0000-000000000002', 'e0000000-0000-0000-0000-000000000002', '2026-02-27 11:10:00+00', '2026-02-27 12:25:00+00', 'e0000000-0000-0000-0000-000000000002')
+ON CONFLICT (id) DO UPDATE SET
+    assignment_id = EXCLUDED.assignment_id,
+    user_id = EXCLUDED.user_id,
+    added_by_user_id = EXCLUDED.added_by_user_id,
+    joined_at_utc = EXCLUDED.joined_at_utc,
+    left_at_utc = EXCLUDED.left_at_utc,
+    removed_by_user_id = EXCLUDED.removed_by_user_id;

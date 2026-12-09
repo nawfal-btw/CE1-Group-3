@@ -129,25 +129,27 @@ type OperatorProvisioner interface {
 
 type KeycloakAdminConfig struct {
 	IssuerURL    string
+	BaseURL      string
 	ClientID     string
 	ClientSecret string
 }
 
 type keycloakOperatorProvisioner struct {
 	issuerURL    string
+	baseURL      string
 	clientID     string
 	clientSecret string
 	httpClient   *http.Client
 }
 
 func NewKeycloakOperatorProvisioner(config KeycloakAdminConfig) (OperatorProvisioner, error) {
-	if config.IssuerURL == "" || config.ClientID == "" || config.ClientSecret == "" {
-		return nil, errors.New("keycloak issuer URL, admin client ID, and admin client secret are required")
+	if config.IssuerURL == "" || config.BaseURL == "" || config.ClientID == "" || config.ClientSecret == "" {
+		return nil, errors.New("keycloak issuer URL, admin base URL, admin client ID, and admin client secret are required")
 	}
 	if _, err := realmFromIssuer(config.IssuerURL); err != nil {
 		return nil, err
 	}
-	return &keycloakOperatorProvisioner{issuerURL: strings.TrimRight(config.IssuerURL, "/"), clientID: config.ClientID, clientSecret: config.ClientSecret, httpClient: http.DefaultClient}, nil
+	return &keycloakOperatorProvisioner{issuerURL: strings.TrimRight(config.IssuerURL, "/"), baseURL: strings.TrimRight(config.BaseURL, "/"), clientID: config.ClientID, clientSecret: config.ClientSecret, httpClient: http.DefaultClient}, nil
 }
 
 func (p *keycloakOperatorProvisioner) ProvisionOperator(ctx context.Context, account OperatorAccount) (uuid.UUID, error) {
@@ -219,7 +221,8 @@ func (p *keycloakOperatorProvisioner) DeleteOperator(ctx context.Context, id uui
 
 func (p *keycloakOperatorProvisioner) accessToken(ctx context.Context) (string, error) {
 	form := url.Values{"grant_type": {"client_credentials"}, "client_id": {p.clientID}, "client_secret": {p.clientSecret}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.issuerURL+"/protocol/openid-connect/token", strings.NewReader(form.Encode()))
+	realm, _ := realmFromIssuer(p.issuerURL)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/realms/"+realm+"/protocol/openid-connect/token", strings.NewReader(form.Encode()))
 	if err != nil {
 		return "", err
 	}
@@ -243,8 +246,7 @@ func (p *keycloakOperatorProvisioner) accessToken(ctx context.Context) (string, 
 
 func (p *keycloakOperatorProvisioner) adminUsersURL() string {
 	realm, _ := realmFromIssuer(p.issuerURL)
-	base := p.issuerURL[:strings.LastIndex(p.issuerURL, "/realms/")]
-	return base + "/admin/realms/" + realm + "/users"
+	return p.baseURL + "/admin/realms/" + realm + "/users"
 }
 
 func realmFromIssuer(issuer string) (string, error) {

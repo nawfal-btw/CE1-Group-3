@@ -1,0 +1,6 @@
+.git
+db
+keycloak
+ui
+compose.yaml
+*.md

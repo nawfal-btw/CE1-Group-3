@@ -1,77 +1,96 @@
-name: skywalker
+name: emergency-coordination
 
 services:
   api:
-    build: 
-      context: .
-      dockerfile: ./api/Dockerfile
-    image: api:latest
-    ports:
-      - "8080:8080"
-    environment:
-      DATABASE_URL: "postgres://anakin:skywalker@db:5432/death-star?sslmode=disable"
-      HTTP_ADDR: ":8080"
-    depends_on:
-      db:
-        condition: service_healthy
-
-  web:
     build:
-      context: ./web
+      context: .
       dockerfile: Dockerfile
-    image: web:latest
     ports:
-      - "5173:5173"
-    depends_on:
-      - api
-
-  db:
-    image: postgres:18
-    restart: unless-stopped
-    shm_size: 128mb
+      - "4000:4000"
     environment:
-      POSTGRES_PASSWORD: skywalker
-      POSTGRES_USER: anakin
-      POSTGRES_DB: death-star
+      DATABASE_URL: postgres://emergency:emergency@postgres:5432/emergency?sslmode=disable
+      KEYCLOAK_ISSUER_URL: http://localhost:8080/realms/emergency
+      KEYCLOAK_JWKS_URL: http://keycloak:8080/realms/emergency/protocol/openid-connect/certs
+      KEYCLOAK_AUDIENCE: emergency-api
+      KEYCLOAK_ADMIN_URL: http://keycloak:8080
+      KEYCLOAK_ADMIN_CLIENT_ID: emergency-api-admin
+      KEYCLOAK_ADMIN_CLIENT_SECRET: local-admin-secret
+    depends_on:
+      keycloak:
+        condition: service_healthy
+      seed:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17
     ports:
       - "5432:5432"
+    environment:
+      POSTGRES_DB: emergency
+      POSTGRES_USER: emergency
+      POSTGRES_PASSWORD: emergency
     volumes:
-      - postgres_data:/var/lib/postgresql
+      - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U anakin -d death-star"]
+      test: ["CMD-SHELL", "pg_isready -U emergency -d emergency"]
       interval: 5s
       timeout: 5s
       retries: 10
-      start_period: 10s
+    restart: unless-stopped
 
-  # Applies every migration in db/migrations that the database does not have yet, then exits.
-  # golang-migrate records the applied version in the schema_migrations table, so running it
-  # again only applies new files.
   migrate:
     image: migrate/migrate:v4.18.3
     volumes:
       - ./db/migrations:/migrations:ro
     command:
-      - "-path=/migrations"
-      - "-database=postgres://anakin:skywalker@db:5432/death-star?sslmode=disable"
-      - "up"
+      - -path=/migrations
+      - -database=postgres://emergency:emergency@postgres:5432/emergency?sslmode=disable
+      - up
     depends_on:
-      db:
+      postgres:
         condition: service_healthy
     restart: "no"
 
-  # Web UI to browse and edit the database: http://localhost:8081
-  # Log in with System "PostgreSQL", Server "db", Username "anakin", Password "skywalker",
-  # Database "death-star".
-  adminer:
-    image: adminer:5
-    ports:
-      - "8081:8080"
+  seed:
+    image: postgres:17
     environment:
-      ADMINER_DEFAULT_SERVER: db
+      PGPASSWORD: emergency
+    volumes:
+      - ./db/seed.sql:/seed.sql:ro
+    command: ["psql", "-h", "postgres", "-U", "emergency", "-d", "emergency", "-v", "ON_ERROR_STOP=1", "-f", "/seed.sql"]
     depends_on:
-      db:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.3.3
+    command: ["start-dev", "--import-realm"]
+    ports:
+      - "8080:8080"
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/emergency
+      KC_DB_USERNAME: emergency
+      KC_DB_PASSWORD: emergency
+      KC_HOSTNAME: http://localhost:8080
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HEALTH_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+    volumes:
+      - ./keycloak/emergency-realm.json:/opt/keycloak/data/import/emergency-realm.json:ro
+    depends_on:
+      postgres:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9000; printf \"GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n\" >&3; read -r status <&3; [[ $$status == *\"200\"* ]]'"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 20s
+    restart: unless-stopped
 
 volumes:
   postgres_data:
