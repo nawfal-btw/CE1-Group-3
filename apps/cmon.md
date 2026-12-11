@@ -137,14 +137,14 @@ Owners may patch canonical incident fields in Open, In Progress, Resolved, and C
 - Availability and operational status are distinct. Availability is `available` when a vehicle is unassigned and `unavailable` when it has an active assignment. Operational status is `operational` when the vehicle is functional and ready for action, or `nonoperational` when it cannot be used.
 - `resources.manned_by_user_id` records the responder currently authenticated at that resource's terminal. A resource is manned exactly when this value is non-null, and a responder may man only one resource at a time. The terminal authentication flow establishes and clears this PostgreSQL-backed operational fact.
 - A vehicle with a requested or accepted assignment cannot receive another assignment. A nonoperational vehicle cannot be requested.
-- Archiving prevents selection and new assignments.
+- Archiving prevents selection and new assignments. A resource or operator with an active assignment cannot be archived.
 - Archiving a vehicle sets its operational status to nonoperational.
 - Site administrators administer only resources in their agency.
 
 ### Operators
 
-- Operator availability is derived from the resource currently assigned to the operator, when applicable. There is no separate active/inactive account-status field.
-- Restore does not restore past assignments or crew membership.
+- Operators have an account status: active/inactive lifecycle.
+- Inactive prevents new operational activity while retaining history. Restore does not restore past assignments or crew membership.
 - Site administrators create, update, archive, and restore operators in their own agency only.
 - Role changes are performed by the controlled provisioning workflow, not through ordinary API request bodies. That workflow creates the Keycloak account and PostgreSQL user record together.
 
@@ -224,12 +224,13 @@ All collection endpoints apply scope first, then filters. Filters may narrow but
 | Method | Path | Purpose |
 |---|---|---|
 | GET/PATCH | `/api/v1/site-admin/agency` | Read/update own agency profile. |
-| GET/POST | `/api/v1/site-admin/agency/resources` | List/onboard own-agency resources. Lists accept `includeArchived`. |
+| GET/POST | `/api/v1/site-admin/agency/resources` | List/onboard own-agency resources. |
 | GET/PATCH | `/api/v1/site-admin/agency/resources/{resourceId}` | Read/update own resource. |
-| POST | `/api/v1/site-admin/agency/resources/{resourceId}/operational-status` | Set `isOperational`. |
-| POST | `/api/v1/site-admin/agency/resources/{resourceId}/archive` | Archive a resource and mark it nonoperational. |
+| POST | `/api/v1/site-admin/agency/resources/{resourceId}/availability` | Set availability. |
+| POST | `/api/v1/site-admin/agency/resources/{resourceId}/archive` | Archive a resource without an active assignment and mark it nonoperational. |
 | POST | `/api/v1/site-admin/agency/resources/{resourceId}/restore` | Restore resource. |
-| GET/POST | `/api/v1/site-admin/agency/operators` | List/onboard own-agency operators. Lists accept `includeArchived`; onboarding provisions the Keycloak account and PostgreSQL user record together. |
+| GET/POST | `/api/v1/site-admin/agency/operators` | List/onboard existing Keycloak subjects. |
 | GET/PATCH | `/api/v1/site-admin/agency/operators/{operatorId}` | Read/update own operator, excluding role. |
+| POST | `/api/v1/site-admin/agency/operators/{operatorId}/availability` | Set account status. |
 | POST | `/api/v1/site-admin/agency/operators/{operatorId}/archive` | Archive inactive operators. |
 | POST | `/api/v1/site-admin/agency/operators/{operatorId}/restore` | Restore operators. |

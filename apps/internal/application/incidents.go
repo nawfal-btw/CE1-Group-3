@@ -20,20 +20,18 @@ type Option[T any] struct {
 }
 
 type CreateIncidentCommand struct {
-	OwnerUserID        uuid.UUID
-	Type               string
-	Priority           string
-	Description        Option[string]
-	Location           Location
-	ProximateLandmarks Option[[]string]
+	OwnerUserID uuid.UUID
+	Type        string
+	Priority    string
+	Description Option[string]
+	Location    Location
 }
 type PatchIncidentCommand struct {
-	ID                 uuid.UUID
-	Type               Option[string]
-	Priority           Option[string]
-	Location           Location
-	Description        Option[string]
-	ProximateLandmarks Option[[]string]
+	ID          uuid.UUID
+	Type        Option[string]
+	Priority    Option[string]
+	Location    Location
+	Description Option[string]
 }
 
 type ResolveIncidentCommand struct {
@@ -49,22 +47,21 @@ type CloseIncidentCommand struct {
 }
 
 type IncidentResult struct {
-	ID                 uuid.UUID
-	OwnerUserID        uuid.UUID
-	OwnerAgencyID      uuid.UUID
-	CreatedByUserID    uuid.UUID
-	Status             string
-	Type               string
-	Priority           string
-	Description        Option[string]
-	Location           Location
-	ProximateLandmarks []string
-	CreatedAtUTC       time.Time
-	UpdatedAtUTC       time.Time
-	ResolvedAtUTC      *time.Time
-	CancelledAtUTC     *time.Time
-	ClosedAtUTC        *time.Time
-	Version            int64
+	ID              uuid.UUID
+	OwnerUserID     uuid.UUID
+	OwnerAgencyID   uuid.UUID
+	CreatedByUserID uuid.UUID
+	Status          string
+	Type            string
+	Priority        string
+	Description     Option[string]
+	Location        Location
+	CreatedAtUTC    time.Time
+	UpdatedAtUTC    time.Time
+	ResolvedAtUTC   *time.Time
+	CancelledAtUTC  *time.Time
+	ClosedAtUTC     *time.Time
+	Version         int64
 }
 
 type IncidentOptionsResult struct {
@@ -428,9 +425,6 @@ func toPatchIncidentDom(input PatchIncidentCommand) domain.PatchIncidentDom {
 		Type:        toDomainOption(input.Type, func(value string) domain.IncidentType { return domain.IncidentType(value) }),
 		Priority:    toDomainOption(input.Priority, func(value string) domain.IncidentPriority { return domain.IncidentPriority(value) }),
 		Description: toDomainOption(input.Description, func(value string) string { return value }),
-		ProximateLandmarks: toDomainOption(input.ProximateLandmarks, func(value []string) []string {
-			return value
-		}),
 		Location: domain.Location{
 			Latitude:            toDomainOption(input.Location.Latitude, func(value float64) float64 { return value }),
 			Longitude:           toDomainOption(input.Location.Longitude, func(value float64) float64 { return value }),
@@ -441,13 +435,12 @@ func toPatchIncidentDom(input PatchIncidentCommand) domain.PatchIncidentDom {
 }
 func toCreateIncidentDom(input CreateIncidentCommand, createdByUserID, ownerAgencyID uuid.UUID) domain.CreateIncidentDom {
 	return domain.CreateIncidentDom{
-		OwnerUserID:        input.OwnerUserID,
-		OwnerAgencyID:      ownerAgencyID,
-		CreatedByUserID:    createdByUserID,
-		Type:               domain.IncidentType(input.Type),
-		Priority:           domain.IncidentPriority(input.Priority),
-		Description:        toDomainOption(input.Description, func(value string) string { return value }),
-		ProximateLandmarks: toDomainOption(input.ProximateLandmarks, func(value []string) []string { return value }),
+		OwnerUserID:     input.OwnerUserID,
+		OwnerAgencyID:   ownerAgencyID,
+		CreatedByUserID: createdByUserID,
+		Type:            domain.IncidentType(input.Type),
+		Priority:        domain.IncidentPriority(input.Priority),
+		Description:     toDomainOption(input.Description, func(value string) string { return value }),
 		Location: domain.Location{
 			Latitude:            toDomainOption(input.Location.Latitude, func(value float64) float64 { return value }),
 			Longitude:           toDomainOption(input.Location.Longitude, func(value float64) float64 { return value }),
@@ -476,18 +469,12 @@ func fromDomainIncident(incident *domain.Incident) *IncidentResult {
 		Type:            string(incident.Type),
 		Priority:        string(incident.Priority),
 		Description:     fromDomainOption(incident.Description, func(value string) string { return value }),
-		ProximateLandmarks: func() []string {
-			if incident.ProximateLandmarks.Value == nil {
-				return nil
-			}
-			return *incident.ProximateLandmarks.Value
-		}(),
-		CreatedAtUTC:   incident.CreatedAtUTC,
-		UpdatedAtUTC:   incident.UpdatedAtUTC,
-		ResolvedAtUTC:  incident.ResolvedAtUTC,
-		CancelledAtUTC: incident.CancelledAtUTC,
-		ClosedAtUTC:    incident.ClosedAtUTC,
-		Version:        incident.Version,
+		CreatedAtUTC:    incident.CreatedAtUTC,
+		UpdatedAtUTC:    incident.UpdatedAtUTC,
+		ResolvedAtUTC:   incident.ResolvedAtUTC,
+		CancelledAtUTC:  incident.CancelledAtUTC,
+		ClosedAtUTC:     incident.ClosedAtUTC,
+		Version:         incident.Version,
 		Location: Location{
 			Latitude:            fromDomainOption(incident.Location.Latitude, func(value float64) float64 { return value }),
 			Longitude:           fromDomainOption(incident.Location.Longitude, func(value float64) float64 { return value }),

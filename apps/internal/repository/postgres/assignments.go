@@ -43,7 +43,9 @@ type assignmentRow struct {
 	FreedAtUTC        *time.Time `gorm:"column:freed_at_utc"`
 	ETAUTC            *time.Time `gorm:"column:eta_utc"`
 	RequestNote       *string    `gorm:"column:request_note"`
-	ResourceAgencyID  uuid.UUID  `gorm:"column:resource_agency_id"`
+	// This value is projected from resources when assignments are read; it is
+	// not an assignments table column and must never be included in INSERTs.
+	ResourceAgencyID  uuid.UUID  `gorm:"column:resource_agency_id;->"`
 }
 
 type resourceAvailabilityRow struct {

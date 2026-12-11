@@ -80,7 +80,7 @@ services:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: admin
     volumes:
-      - ./keycloak/emergency-realm.json:/opt/keycloak/data/import/emergency-realm.json:ro
+      - ./keycloak/config/emergency-realm.json:/opt/keycloak/data/import/emergency-realm.json:ro
     depends_on:
       postgres:
         condition: service_healthy

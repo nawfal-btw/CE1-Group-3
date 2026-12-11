@@ -23,19 +23,17 @@ type IncidentHandler struct {
 }
 
 type createIncidentRequest struct {
-	OwnerUserID        uuid.UUID        `json:"ownerUserId"`
-	Type               string           `json:"type"`
-	Priority           string           `json:"priority"`
-	Description        Option[string]   `json:"description"`
-	Location           locationRequest  `json:"location"`
-	ProximateLandmarks Option[[]string] `json:"proximateLandmarks"`
+	OwnerUserID uuid.UUID       `json:"ownerUserId"`
+	Type        string          `json:"type"`
+	Priority    string          `json:"priority"`
+	Description Option[string]  `json:"description"`
+	Location    locationRequest `json:"location"`
 }
 type patchIncidentRequest struct {
-	Type               Option[string]   `json:"type"`
-	Priority           Option[string]   `json:"priority"`
-	Description        Option[string]   `json:"description"`
-	Location           locationRequest  `json:"location"`
-	ProximateLandmarks Option[[]string] `json:"proximateLandmarks"`
+	Type        Option[string]  `json:"type"`
+	Priority    Option[string]  `json:"priority"`
+	Description Option[string]  `json:"description"`
+	Location    locationRequest `json:"location"`
 }
 
 type listIncidentsRequest struct {
@@ -48,22 +46,21 @@ type listIncidentsRequest struct {
 }
 
 type incidentResponse struct {
-	ID                 uuid.UUID        `json:"id"`
-	OwnerUserID        uuid.UUID        `json:"ownerUserId"`
-	OwnerAgencyID      uuid.UUID        `json:"ownerAgencyId"`
-	CreatedByUserID    uuid.UUID        `json:"createdByUserId"`
-	Status             string           `json:"status"`
-	Type               string           `json:"type"`
-	Priority           string           `json:"priority"`
-	Description        *string          `json:"description"`
-	Location           locationResponse `json:"location"`
-	ProximateLandmarks []string         `json:"proximateLandmarks"`
-	CreatedAtUTC       time.Time        `json:"createdAtUtc"`
-	UpdatedAtUTC       time.Time        `json:"updatedAtUtc"`
-	ResolvedAtUTC      *time.Time       `json:"resolvedAtUtc"`
-	CancelledAtUTC     *time.Time       `json:"cancelledAtUtc"`
-	ClosedAtUTC        *time.Time       `json:"closedAtUtc"`
-	Version            int64            `json:"version"`
+	ID              uuid.UUID        `json:"id"`
+	OwnerUserID     uuid.UUID        `json:"ownerUserId"`
+	OwnerAgencyID   uuid.UUID        `json:"ownerAgencyId"`
+	CreatedByUserID uuid.UUID        `json:"createdByUserId"`
+	Status          string           `json:"status"`
+	Type            string           `json:"type"`
+	Priority        string           `json:"priority"`
+	Description     *string          `json:"description"`
+	Location        locationResponse `json:"location"`
+	CreatedAtUTC    time.Time        `json:"createdAtUtc"`
+	UpdatedAtUTC    time.Time        `json:"updatedAtUtc"`
+	ResolvedAtUTC   *time.Time       `json:"resolvedAtUtc"`
+	CancelledAtUTC  *time.Time       `json:"cancelledAtUtc"`
+	ClosedAtUTC     *time.Time       `json:"closedAtUtc"`
+	Version         int64            `json:"version"`
 }
 
 type incidentOptionsResponse struct {
@@ -288,11 +285,10 @@ func (h IncidentHandler) transitionIncident(w http.ResponseWriter, r *http.Reque
 
 func toCreateIncidentCommand(request createIncidentRequest) application.CreateIncidentCommand {
 	return application.CreateIncidentCommand{
-		OwnerUserID:        request.OwnerUserID,
-		Type:               request.Type,
-		Priority:           request.Priority,
-		Description:        toAppOpt(request.Description),
-		ProximateLandmarks: toAppOpt(request.ProximateLandmarks),
+		OwnerUserID: request.OwnerUserID,
+		Type:        request.Type,
+		Priority:    request.Priority,
+		Description: toAppOpt(request.Description),
 		Location: application.Location{
 			Latitude:            toAppOpt(request.Location.Latitude),
 			Longitude:           toAppOpt(request.Location.Longitude),
@@ -303,11 +299,10 @@ func toCreateIncidentCommand(request createIncidentRequest) application.CreateIn
 }
 func toPatchIncidentCommand(id uuid.UUID, request patchIncidentRequest) application.PatchIncidentCommand {
 	return application.PatchIncidentCommand{
-		ID:                 id,
-		Type:               toAppOpt(request.Type),
-		Priority:           toAppOpt(request.Priority),
-		Description:        toAppOpt(request.Description),
-		ProximateLandmarks: toAppOpt(request.ProximateLandmarks),
+		ID:          id,
+		Type:        toAppOpt(request.Type),
+		Priority:    toAppOpt(request.Priority),
+		Description: toAppOpt(request.Description),
 		Location: application.Location{
 			Latitude:            toAppOpt(request.Location.Latitude),
 			Longitude:           toAppOpt(request.Location.Longitude),
@@ -374,21 +369,20 @@ func queryValues(values []string) []string {
 
 func toIncidentResponse(incident *application.IncidentResult) incidentResponse {
 	return incidentResponse{
-		ID:                 incident.ID,
-		OwnerUserID:        incident.OwnerUserID,
-		OwnerAgencyID:      incident.OwnerAgencyID,
-		CreatedByUserID:    incident.CreatedByUserID,
-		Status:             incident.Status,
-		Type:               incident.Type,
-		Priority:           incident.Priority,
-		Description:        incident.Description.Value,
-		ProximateLandmarks: incident.ProximateLandmarks,
-		CreatedAtUTC:       incident.CreatedAtUTC,
-		UpdatedAtUTC:       incident.UpdatedAtUTC,
-		ResolvedAtUTC:      incident.ResolvedAtUTC,
-		CancelledAtUTC:     incident.CancelledAtUTC,
-		ClosedAtUTC:        incident.ClosedAtUTC,
-		Version:            incident.Version,
+		ID:              incident.ID,
+		OwnerUserID:     incident.OwnerUserID,
+		OwnerAgencyID:   incident.OwnerAgencyID,
+		CreatedByUserID: incident.CreatedByUserID,
+		Status:          incident.Status,
+		Type:            incident.Type,
+		Priority:        incident.Priority,
+		Description:     incident.Description.Value,
+		CreatedAtUTC:    incident.CreatedAtUTC,
+		UpdatedAtUTC:    incident.UpdatedAtUTC,
+		ResolvedAtUTC:   incident.ResolvedAtUTC,
+		CancelledAtUTC:  incident.CancelledAtUTC,
+		ClosedAtUTC:     incident.ClosedAtUTC,
+		Version:         incident.Version,
 		Location: locationResponse{
 			Latitude:            incident.Location.Latitude.Value,
 			Longitude:           incident.Location.Longitude.Value,

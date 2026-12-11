@@ -33,7 +33,6 @@ type incidentRow struct {
 	Latitude            *float64   `gorm:"column:latitude"`
 	Longitude           *float64   `gorm:"column:longitude"`
 	Address             *string    `gorm:"column:address"`
-	ProximateLandmarks  *[]string  `gorm:"column:proximate_landmarks;type:text[]"`
 	LocationDescription *string    `gorm:"column:location_description"`
 	CreatedAtUTC        time.Time  `gorm:"column:created_at_utc;default:CURRENT_TIMESTAMP"`
 	UpdatedAtUTC        time.Time  `gorm:"column:updated_at_utc;default:CURRENT_TIMESTAMP"`
@@ -306,7 +305,6 @@ func incidentToRow(incident *domain.Incident) incidentRow {
 		Latitude:            domOptToColVal(incident.Location.Latitude, func(value float64) float64 { return value }),
 		Longitude:           domOptToColVal(incident.Location.Longitude, func(value float64) float64 { return value }),
 		Address:             domOptToColVal(incident.Location.Address, func(value string) string { return value }),
-		ProximateLandmarks:  domOptToColVal(incident.ProximateLandmarks, func(value []string) []string { return value }),
 		LocationDescription: domOptToColVal(incident.Location.LocationDescription, func(value string) string { return value }),
 		CreatedAtUTC:        incident.CreatedAtUTC,
 		UpdatedAtUTC:        incident.UpdatedAtUTC,
@@ -319,15 +317,14 @@ func incidentToRow(incident *domain.Incident) incidentRow {
 
 func rowToIncident(row incidentRow) *domain.Incident {
 	return &domain.Incident{
-		ID:                 domain.IncidentID(row.ID),
-		OwnerUserID:        row.OwnerUserID,
-		OwnerAgencyID:      row.OwnerAgencyID,
-		CreatedByUserID:    row.CreatedByUserID,
-		Status:             domain.IncidentStatus(row.Status),
-		Type:               domain.IncidentType(row.IncidentType),
-		Priority:           domain.IncidentPriority(row.Priority),
-		Description:        colValToDomOpt(row.Description, func(value string) string { return value }),
-		ProximateLandmarks: colValToDomOpt(row.ProximateLandmarks, func(value []string) []string { return value }),
+		ID:              domain.IncidentID(row.ID),
+		OwnerUserID:     row.OwnerUserID,
+		OwnerAgencyID:   row.OwnerAgencyID,
+		CreatedByUserID: row.CreatedByUserID,
+		Status:          domain.IncidentStatus(row.Status),
+		Type:            domain.IncidentType(row.IncidentType),
+		Priority:        domain.IncidentPriority(row.Priority),
+		Description:     colValToDomOpt(row.Description, func(value string) string { return value }),
 		Location: domain.Location{
 			Latitude:            colValToDomOpt(row.Latitude, func(value float64) float64 { return value }),
 			Longitude:           colValToDomOpt(row.Longitude, func(value float64) float64 { return value }),
