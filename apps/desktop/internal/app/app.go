@@ -1,0 +1,70 @@
+// Package app exposes authenticated API operations to the Wails frontend.
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/url"
+	"sync"
+
+	"github.com/nawfal-btw/CE1-Group-3/apps/desktop/internal/api"
+	"github.com/nawfal-btw/CE1-Group-3/apps/desktop/internal/auth"
+	"github.com/nawfal-btw/CE1-Group-3/apps/desktop/internal/config"
+)
+
+type App struct {
+	cfg    config.Config
+	auth   *auth.Manager
+	mu     sync.RWMutex
+	client *api.Client
+}
+
+func New(cfg config.Config, manager *auth.Manager) *App { return &App{cfg: cfg, auth: manager} }
+func (a *App) Startup(context.Context) {
+	if token, err := a.auth.StoredToken(context.Background()); err == nil && token != nil {
+		a.client = api.New(a.cfg.APIURL, a.auth.AccessToken)
+	}
+}
+func (a *App) Login() error {
+	if _, err := a.auth.Login(context.Background(), auth.OpenBrowser); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	a.client = api.New(a.cfg.APIURL, a.auth.AccessToken)
+	a.mu.Unlock()
+	return nil
+}
+func (a *App) Logout() error                     { a.mu.Lock(); a.client = nil; a.mu.Unlock(); return a.auth.Clear() }
+func (a *App) Profile() (json.RawMessage, error) { return a.Request("GET", "/me", nil, nil) }
+func (a *App) TerminalResourceID() string        { return a.cfg.TerminalResourceID }
+
+// Request mirrors api-contract.md and keeps bearer tokens out of JavaScript.
+func (a *App) Request(method, path string, query map[string][]string, body json.RawMessage) (json.RawMessage, error) {
+	a.mu.RLock()
+	client := a.client
+	a.mu.RUnlock()
+	if client == nil {
+		return nil, authRequired{}
+	}
+	// JavaScript uses null for a bodyless request. Keep it bodyless rather than
+	// forwarding JSON `null` to endpoints whose contract explicitly has no body.
+	if bytes.Equal(bytes.TrimSpace(body), []byte("null")) {
+		body = nil
+	}
+	// Wails serialises a JavaScript string argument as a JSON string. The
+	// frontend supplies JSON text for the generic bridge, so unwrap that text
+	// before forwarding it as an HTTP JSON object.
+	if len(body) > 0 && bytes.TrimSpace(body)[0] == '"' {
+		var payload string
+		if err := json.Unmarshal(body, &payload); err != nil {
+			return nil, err
+		}
+		body = json.RawMessage(payload)
+	}
+	return client.Request(context.Background(), method, path, url.Values(query), body)
+}
+
+type authRequired struct{}
+
+func (authRequired) Error() string { return "not signed in" }
