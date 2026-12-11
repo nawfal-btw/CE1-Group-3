@@ -14,17 +14,18 @@ import (
 )
 
 type Handler struct {
-	agencyHandler     *AgencyHandler
-	assignmentHandler *AssignmentHandler
-	incidentHandler   *IncidentHandler
-	operatorHandler   *OperatorHandler
-	resourceHandler   *ResourceHandler
-	siteAdminHandler  *SiteAdminHandler
-	userService       *application.UserService
-	authenticator     support.Authenticator
-	logger            *slog.Logger
-	tracer            trace.Tracer
-	traceContext      propagation.TextMapPropagator
+	agencyHandler      *AgencyHandler
+	assignmentHandler  *AssignmentHandler
+	incidentHandler    *IncidentHandler
+	operatorHandler    *OperatorHandler
+	resourceHandler    *ResourceHandler
+	siteAdminHandler   *SiteAdminHandler
+	locationGPSHandler *LocationGPSHandler
+	userService        *application.UserService
+	authenticator      support.Authenticator
+	logger             *slog.Logger
+	tracer             trace.Tracer
+	traceContext       propagation.TextMapPropagator
 }
 
 func NewHandler(
@@ -34,23 +35,25 @@ func NewHandler(
 	operatorHandler *OperatorHandler,
 	resourceHandler *ResourceHandler,
 	siteAdminHandler *SiteAdminHandler,
+	locationGPSHandler *LocationGPSHandler,
 	userService *application.UserService,
 	authenticator support.Authenticator,
 	logger *slog.Logger,
 	tracer trace.Tracer,
 	traceContext propagation.TextMapPropagator) *Handler {
 	return &Handler{
-		agencyHandler:     agencyHandler,
-		assignmentHandler: assignmentHandler,
-		incidentHandler:   incidentHandler,
-		operatorHandler:   operatorHandler,
-		resourceHandler:   resourceHandler,
-		siteAdminHandler:  siteAdminHandler,
-		userService:       userService,
-		authenticator:     authenticator,
-		logger:            logger,
-		tracer:            tracer,
-		traceContext:      traceContext}
+		agencyHandler:      agencyHandler,
+		assignmentHandler:  assignmentHandler,
+		incidentHandler:    incidentHandler,
+		operatorHandler:    operatorHandler,
+		resourceHandler:    resourceHandler,
+		siteAdminHandler:   siteAdminHandler,
+		locationGPSHandler: locationGPSHandler,
+		userService:        userService,
+		authenticator:      authenticator,
+		logger:             logger,
+		tracer:             tracer,
+		traceContext:       traceContext}
 }
 
 func (h Handler) Routes() http.Handler {
@@ -108,6 +111,9 @@ func operationRoutes(mux *http.ServeMux, h Handler) {
 	mux.HandleFunc("GET /api/v1/ops/operators", h.operatorHandler.listVisibleOperators)
 	mux.HandleFunc("GET /api/v1/ops/operators/{operatorId}", h.operatorHandler.getOperationalOperator)
 	mux.HandleFunc("GET /api/v1/ops/operators/{operatorId}/activeAssignment", h.operatorHandler.getActiveAssignment)
+
+	//location_gps views
+	mux.HandleFunc("POST /api/v1/ops/locations", h.locationGPSHandler.postLocation)
 }
 
 func optionRoutes(mux *http.ServeMux, h Handler) {

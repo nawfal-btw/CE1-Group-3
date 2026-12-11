@@ -1,0 +1,536 @@
+{
+  "info": {
+    "name": "Emergency Endpoints",
+    "description": "API collection for local docker compose stack (rasmus). Run Auth → Get Token first, then any API request.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:4000" },
+    { "key": "keycloakUrl", "value": "http://localhost:8080" },
+    { "key": "token", "value": "" },
+    { "key": "username", "value": "dispatcher" },
+    { "key": "password", "value": "dispatcher" },
+    { "key": "incidentId", "value": "" },
+    { "key": "assignmentId", "value": "" },
+    { "key": "agencyId", "value": "" },
+    { "key": "resourceId", "value": "" },
+    { "key": "operatorId", "value": "" },
+    { "key": "userId", "value": "" }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }]
+  },
+  "item": [
+    {
+      "name": "Auth (Keycloak)",
+      "item": [
+        {
+          "name": "Get Token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const json = pm.response.json();",
+                  "  pm.collectionVariables.set('token', json.access_token);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "client_id", "value": "emergency-api" },
+                { "key": "username", "value": "{{username}}" },
+                { "key": "password", "value": "{{password}}" },
+                { "key": "grant_type", "value": "password" }
+              ]
+            },
+            "url": "{{keycloakUrl}}/realms/emergency/protocol/openid-connect/token",
+            "description": "Password = username for: dispatcher, responder, calltaker, siteadmin. Saves access_token to {{token}}."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Me",
+      "item": [
+        {
+          "name": "GET me",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/me"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Options",
+      "item": [
+        {
+          "name": "GET incident options",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/opt/incident"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ops - Incidents",
+      "item": [
+        {
+          "name": "GET list incidents",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/incidents"
+          }
+        },
+        {
+          "name": "POST create incident",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": 1,\n  \"priority\": 1,\n  \"description\": \"Postman test incident\",\n  \"location\": {\n    \"latitude\": 57.0488,\n    \"longitude\": 9.9217,\n    \"address\": \"Aalborg\",\n    \"locationDescription\": \"City center\"\n  }\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/ops/incidents"
+          }
+        },
+        {
+          "name": "GET incident by id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/incidents/{{incidentId}}"
+          }
+        },
+        {
+          "name": "PATCH incident",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"Updated from Postman\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/ops/incidents/{{incidentId}}"
+          }
+        },
+        {
+          "name": "POST resolve incident",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/incidents/{{incidentId}}/resolve"
+          }
+        },
+        {
+          "name": "POST cancel incident",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/incidents/{{incidentId}}/cancel"
+          }
+        },
+        {
+          "name": "POST close incident",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/incidents/{{incidentId}}/close"
+          }
+        },
+        {
+          "name": "GET incident assignments",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/incidents/{{incidentId}}/assignments"
+          }
+        },
+        {
+          "name": "POST request assignment",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"resourceId\": \"{{resourceId}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/ops/incidents/{{incidentId}}/assignments"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ops - Assignments",
+      "item": [
+        {
+          "name": "GET list assignments",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/assignments"
+          }
+        },
+        {
+          "name": "GET assignment by id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/assignments/{{assignmentId}}"
+          }
+        },
+        {
+          "name": "POST accept assignment",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/assignments/{{assignmentId}}/accept"
+          }
+        },
+        {
+          "name": "POST reject assignment",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/assignments/{{assignmentId}}/reject"
+          }
+        },
+        {
+          "name": "POST cancel assignment",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/assignments/{{assignmentId}}/cancel"
+          }
+        },
+        {
+          "name": "POST complete assignment",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/assignments/{{assignmentId}}/complete"
+          }
+        },
+        {
+          "name": "GET assignment crew",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/assignments/{{assignmentId}}/crew"
+          }
+        },
+        {
+          "name": "POST add assignment crew member",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"{{userId}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/ops/assignments/{{assignmentId}}/crew"
+          }
+        },
+        {
+          "name": "DELETE remove assignment crew member",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/assignments/{{assignmentId}}/crew/{{userId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ops - Agencies",
+      "item": [
+        {
+          "name": "GET list agencies",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/agencies"
+          }
+        },
+        {
+          "name": "GET agency by id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/agencies/{{agencyId}}"
+          }
+        },
+        {
+          "name": "GET agency resources",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/agencies/{{agencyId}}/resources"
+          }
+        },
+        {
+          "name": "GET agency operators",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/agencies/{{agencyId}}/operators"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ops - Resources",
+      "item": [
+        {
+          "name": "GET list resources",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/resources"
+          }
+        },
+        {
+          "name": "GET resource by id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/resources/{{resourceId}}"
+          }
+        },
+        {
+          "name": "PUT man resource",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"operatorId\": \"{{operatorId}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/ops/resources/{{resourceId}}/manning"
+          }
+        },
+        {
+          "name": "DELETE unman resource",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/resources/{{resourceId}}/manning"
+          }
+        },
+        {
+          "name": "GET resource assignments",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/resources/{{resourceId}}/assignments"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ops - Operators",
+      "item": [
+        {
+          "name": "GET list operators",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/operators"
+          }
+        },
+        {
+          "name": "GET operator by id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/operators/{{operatorId}}"
+          }
+        },
+        {
+          "name": "GET operator active assignment",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/ops/operators/{{operatorId}}/activeAssignment"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Site-admin - Agency",
+      "item": [
+        {
+          "name": "GET agency profile",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/site-admin/agency"
+          }
+        },
+        {
+          "name": "PATCH agency profile",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Updated agency name\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/site-admin/agency"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Site-admin - Resources",
+      "item": [
+        {
+          "name": "GET list agency resources",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/site-admin/agency/resources"
+          }
+        },
+        {
+          "name": "POST create resource",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"displayName\": \"Ambulance Postman\",\n  \"canonicalType\": \"ambulance\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/site-admin/agency/resources"
+          }
+        },
+        {
+          "name": "GET resource by id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/site-admin/agency/resources/{{resourceId}}"
+          }
+        },
+        {
+          "name": "PATCH resource",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"displayName\": \"Ambulance Updated\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/site-admin/agency/resources/{{resourceId}}"
+          }
+        },
+        {
+          "name": "POST set operational status",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"operationalStatus\": \"active\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/site-admin/agency/resources/{{resourceId}}/operational-status"
+          }
+        },
+        {
+          "name": "POST archive resource",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/site-admin/agency/resources/{{resourceId}}/archive"
+          }
+        },
+        {
+          "name": "POST restore resource",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/site-admin/agency/resources/{{resourceId}}/restore"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Site-admin - Operators",
+      "item": [
+        {
+          "name": "GET list agency operators",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/site-admin/agency/operators"
+          }
+        },
+        {
+          "name": "POST create operator",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"displayName\": \"Operator Postman\",\n  \"email\": \"operator.postman@example.com\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/site-admin/agency/operators"
+          }
+        },
+        {
+          "name": "GET operator by id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/site-admin/agency/operators/{{operatorId}}"
+          }
+        },
+        {
+          "name": "PATCH operator",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"displayName\": \"Operator Updated\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/site-admin/agency/operators/{{operatorId}}"
+          }
+        },
+        {
+          "name": "POST archive operator",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/site-admin/agency/operators/{{operatorId}}/archive"
+          }
+        },
+        {
+          "name": "POST restore operator",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/site-admin/agency/operators/{{operatorId}}/restore"
+          }
+        }
+      ]
+    }
+  ]
+}

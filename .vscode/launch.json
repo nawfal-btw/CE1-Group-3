@@ -1,0 +1,23 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+      {
+        "name": "Debug API",
+        "type": "go",
+        "request": "launch",
+        "mode": "auto",
+        "program": "${workspaceFolder}/apps/cmd/api",
+        "cwd": "${workspaceFolder}/apps",
+        "args": ["-port", "4000"],
+        "env": {
+          "DATABASE_URL": "postgres://emergency:emergency@localhost:5432/emergency?sslmode=disable",
+          "KEYCLOAK_ISSUER_URL": "http://localhost:8080/realms/emergency",
+          "KEYCLOAK_JWKS_URL": "http://localhost:8080/realms/emergency/protocol/openid-connect/certs",
+          "KEYCLOAK_AUDIENCE": "emergency-api",
+          "KEYCLOAK_ADMIN_URL": "http://localhost:8080",
+          "KEYCLOAK_ADMIN_CLIENT_ID": "emergency-api-admin",
+          "KEYCLOAK_ADMIN_CLIENT_SECRET": "local-admin-secret"
+        }
+      }
+    ]
+  }

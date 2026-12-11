@@ -142,6 +142,9 @@ func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, config 
 	siteService := application.NewSiteService(siteRepository, userRepository, operatorProvisioner, logger, tracer)
 	siteAdminHandler := transport.NewSiteAdminHandler(siteService, logger, tracer)
 
+	locationGPSService := application.NewLocationGPSService(logger, tracer)
+	locationGPSHandler := transport.NewLocationGPSHandler(locationGPSService, logger, tracer)
+
 	handler := transport.NewHandler(
 		agencyHandler,
 		assignmentHandler,
@@ -149,6 +152,7 @@ func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, config 
 		operatorHandler,
 		resourceHandler,
 		siteAdminHandler,
+		locationGPSHandler,
 		userService,
 		authenticator,
 		logger,

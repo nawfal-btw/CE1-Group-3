@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
@@ -22,25 +23,25 @@ type IncidentRepository struct {
 }
 
 type incidentRow struct {
-	ID                  uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
-	OwnerUserID         uuid.UUID  `gorm:"column:owner_user_id;type:uuid"`
-	OwnerAgencyID       uuid.UUID  `gorm:"column:owner_agency_id;type:uuid"`
-	CreatedByUserID     uuid.UUID  `gorm:"column:created_by_user_id;type:uuid"`
-	Status              string     `gorm:"column:status"`
-	IncidentType        string     `gorm:"column:incident_type"`
-	Priority            string     `gorm:"column:priority"`
-	Description         *string    `gorm:"column:description"`
-	Latitude            *float64   `gorm:"column:latitude"`
-	Longitude           *float64   `gorm:"column:longitude"`
-	Address             *string    `gorm:"column:address"`
-	ProximateLandmarks  *[]string  `gorm:"column:proximate_landmarks;type:text[]"`
-	LocationDescription *string    `gorm:"column:location_description"`
-	CreatedAtUTC        time.Time  `gorm:"column:created_at_utc;default:CURRENT_TIMESTAMP"`
-	UpdatedAtUTC        time.Time  `gorm:"column:updated_at_utc;default:CURRENT_TIMESTAMP"`
-	ResolvedAtUTC       *time.Time `gorm:"column:resolved_at_utc"`
-	CancelledAtUTC      *time.Time `gorm:"column:cancelled_at_utc"`
-	ClosedAtUTC         *time.Time `gorm:"column:closed_at_utc"`
-	Version             int64      `gorm:"column:version"`
+	ID                  uuid.UUID      `gorm:"column:id;type:uuid;primaryKey"`
+	OwnerUserID         uuid.UUID      `gorm:"column:owner_user_id;type:uuid"`
+	OwnerAgencyID       uuid.UUID      `gorm:"column:owner_agency_id;type:uuid"`
+	CreatedByUserID     uuid.UUID      `gorm:"column:created_by_user_id;type:uuid"`
+	Status              string         `gorm:"column:status"`
+	IncidentType        string         `gorm:"column:incident_type"`
+	Priority            string         `gorm:"column:priority"`
+	Description         *string        `gorm:"column:description"`
+	Latitude            *float64       `gorm:"column:latitude"`
+	Longitude           *float64       `gorm:"column:longitude"`
+	Address             *string        `gorm:"column:address"`
+	ProximateLandmarks  pq.StringArray `gorm:"column:proximate_landmarks;type:text[]"`
+	LocationDescription *string        `gorm:"column:location_description"`
+	CreatedAtUTC        time.Time      `gorm:"column:created_at_utc;default:CURRENT_TIMESTAMP"`
+	UpdatedAtUTC        time.Time      `gorm:"column:updated_at_utc;default:CURRENT_TIMESTAMP"`
+	ResolvedAtUTC       *time.Time     `gorm:"column:resolved_at_utc"`
+	CancelledAtUTC      *time.Time     `gorm:"column:cancelled_at_utc"`
+	ClosedAtUTC         *time.Time     `gorm:"column:closed_at_utc"`
+	Version             int64          `gorm:"column:version"`
 }
 
 type incidentOptionRow struct {
@@ -306,7 +307,7 @@ func incidentToRow(incident *domain.Incident) incidentRow {
 		Latitude:            domOptToColVal(incident.Location.Latitude, func(value float64) float64 { return value }),
 		Longitude:           domOptToColVal(incident.Location.Longitude, func(value float64) float64 { return value }),
 		Address:             domOptToColVal(incident.Location.Address, func(value string) string { return value }),
-		ProximateLandmarks:  domOptToColVal(incident.ProximateLandmarks, func(value []string) []string { return value }),
+		ProximateLandmarks:  domOptToStringArray(incident.ProximateLandmarks),
 		LocationDescription: domOptToColVal(incident.Location.LocationDescription, func(value string) string { return value }),
 		CreatedAtUTC:        incident.CreatedAtUTC,
 		UpdatedAtUTC:        incident.UpdatedAtUTC,
@@ -327,7 +328,7 @@ func rowToIncident(row incidentRow) *domain.Incident {
 		Type:               domain.IncidentType(row.IncidentType),
 		Priority:           domain.IncidentPriority(row.Priority),
 		Description:        colValToDomOpt(row.Description, func(value string) string { return value }),
-		ProximateLandmarks: colValToDomOpt(row.ProximateLandmarks, func(value []string) []string { return value }),
+		ProximateLandmarks: stringArrayToDomOpt(row.ProximateLandmarks),
 		Location: domain.Location{
 			Latitude:            colValToDomOpt(row.Latitude, func(value float64) float64 { return value }),
 			Longitude:           colValToDomOpt(row.Longitude, func(value float64) float64 { return value }),
@@ -359,4 +360,19 @@ func colValToDomOpt[Column, Domain any](value *Column, convert func(Column) Doma
 	}
 	converted := convert(*value)
 	return domain.Option[Domain]{Value: &converted, Set: true}
+}
+
+func domOptToStringArray(option domain.Option[[]string]) pq.StringArray {
+	if !option.Set || option.Value == nil {
+		return nil
+	}
+	return pq.StringArray(*option.Value)
+}
+
+func stringArrayToDomOpt(value pq.StringArray) domain.Option[[]string] {
+	if value == nil {
+		return domain.Option[[]string]{}
+	}
+	copied := []string(value)
+	return domain.Option[[]string]{Value: &copied, Set: true}
 }
