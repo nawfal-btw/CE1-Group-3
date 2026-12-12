@@ -42,14 +42,13 @@ type CreateIncident struct {
 	Location    Location `json:"location"`
 }
 type Assignment struct {
-	ID               string     `json:"id"`
-	IncidentID       string     `json:"incidentId"`
-	ResourceID       string     `json:"resourceId"`
-	ResourceAgencyID string     `json:"resourceAgencyId"`
-	Status           string     `json:"status"`
-	RequestedAt      time.Time  `json:"requestedAtUtc"`
-	ETA              *time.Time `json:"etaUtc"`
-	RequestNote      *string    `json:"requestNote"`
+	ID               string    `json:"id"`
+	IncidentID       string    `json:"incidentId"`
+	ResourceID       string    `json:"resourceId"`
+	ResourceAgencyID string    `json:"resourceAgencyId"`
+	Status           string    `json:"status"`
+	RequestedAt      time.Time `json:"requestedAtUtc"`
+	RequestNote      *string   `json:"requestNote"`
 }
 type AssignmentPage struct {
 	Assignments []Assignment `json:"assignments"`

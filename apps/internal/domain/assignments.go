@@ -53,7 +53,6 @@ type Assignment struct {
 	CompletedAtUTC    *time.Time
 	FreedByUserID     *uuid.UUID
 	FreedAtUTC        *time.Time
-	ETAUTC            *time.Time
 	RequestNote       Option[string]
 }
 
@@ -176,7 +175,7 @@ func RequestAssignment(request *RequestAssignmentDom) (*Assignment, error) {
 	return assignment, nil
 }
 
-func TransitionAssignment(assignment *Assignment, action AssignmentAction, actorUserID uuid.UUID, eta *time.Time, now time.Time) (*Assignment, error) {
+func TransitionAssignment(assignment *Assignment, action AssignmentAction, actorUserID uuid.UUID, now time.Time) (*Assignment, error) {
 	if err := ValidateAssignment(assignment); err != nil {
 		return nil, err
 	}
@@ -193,7 +192,6 @@ func TransitionAssignment(assignment *Assignment, action AssignmentAction, actor
 		transitioned.Status = AssignmentStatusAccepted
 		transitioned.AcceptedByUserID = &actorUserID
 		transitioned.AcceptedAtUTC = &now
-		transitioned.ETAUTC = eta
 	case AssignmentActionReject:
 		if assignment.Status != AssignmentStatusRequested {
 			return nil, invalidAssignmentTransition(assignment.Status, action)

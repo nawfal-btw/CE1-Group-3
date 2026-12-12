@@ -3,7 +3,6 @@
 package http
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -100,30 +99,46 @@ func (h ResourceHandler) listVisibleResources(w http.ResponseWriter, r *http.Req
 }
 
 func (h ResourceHandler) manResource(w http.ResponseWriter, r *http.Request) {
-	h.setResourceManning(w, r, "transport.ManResource", h.resourceService.ManResource)
-}
-
-func (h ResourceHandler) unmanResource(w http.ResponseWriter, r *http.Request) {
-	h.setResourceManning(w, r, "transport.UnmanResource", h.resourceService.UnmanResource)
-}
-
-type resourceManningOperation func(context.Context, support.Identity, uuid.UUID) (*application.ResourceResult, error)
-
-func (h ResourceHandler) setResourceManning(w http.ResponseWriter, r *http.Request, spanName string, operation resourceManningOperation) {
-	ctx, span := support.AddMetadataToReq(r, h.tracer, spanName)
+	ctx, span := support.AddMetadataToReq(r, h.tracer, "transport.ManResource")
 	var err error
 	defer func() { support.EndSpan(span, err) }()
+
 	identity, ok := support.IdentityFromContext(ctx)
 	if !ok {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "authenticated identity missing from request context"})
+		err = errors.New("authenticated identity missing from request context")
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	id, err := pathUUID(r, "resourceId")
+	resourceID, err := pathUUID(r, "resourceId")
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	resource, err := operation(ctx, identity, id)
+	resource, err := h.resourceService.ManResource(ctx, identity, resourceID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toResourceResponse(resource))
+}
+
+func (h ResourceHandler) unmanResource(w http.ResponseWriter, r *http.Request) {
+	ctx, span := support.AddMetadataToReq(r, h.tracer, "transport.UnmanResource")
+	var err error
+	defer func() { support.EndSpan(span, err) }()
+
+	identity, ok := support.IdentityFromContext(ctx)
+	if !ok {
+		err = errors.New("authenticated identity missing from request context")
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	resourceID, err := pathUUID(r, "resourceId")
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	resource, err := h.resourceService.UnmanResource(ctx, identity, resourceID)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -166,5 +181,16 @@ func toListResourcesCommand(r *http.Request) (application.ListResourcesCommand, 
 }
 
 func toResourceResponse(resource *application.ResourceResult) resourceResponse {
-	return resourceResponse{ID: resource.ID, AgencyID: resource.AgencyID, DisplayName: resource.DisplayName, CanonicalType: resource.CanonicalType, Availability: resource.Availability, OperationalStatus: resource.OperationalStatus, MannedByUserID: resource.MannedByUserID, Attributes: resource.Attributes, CreatedAtUTC: resource.CreatedAtUTC, UpdatedAtUTC: resource.UpdatedAtUTC}
+	return resourceResponse{
+		ID:                resource.ID,
+		AgencyID:          resource.AgencyID,
+		DisplayName:       resource.DisplayName,
+		CanonicalType:     resource.CanonicalType,
+		Availability:      resource.Availability,
+		OperationalStatus: resource.OperationalStatus,
+		MannedByUserID:    resource.MannedByUserID,
+		Attributes:        resource.Attributes,
+		CreatedAtUTC:      resource.CreatedAtUTC,
+		UpdatedAtUTC:      resource.UpdatedAtUTC,
+	}
 }

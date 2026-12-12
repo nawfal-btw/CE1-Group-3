@@ -8,7 +8,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
+	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 )
+
+var errBadRequest = errors.New("bad request")
 
 // Option records whether a JSON property was present. A JSON null value is
 // represented by Set=true and Value=nil.
@@ -76,6 +79,10 @@ func pathUUID(r *http.Request, name string) (uuid.UUID, error) {
 // Errors that are not recognised are our fault (500): their details are logged, not sent.
 func writeError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, errBadRequest):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	case errors.Is(err, domain.ErrInvalidAssignmentState):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	case errors.Is(err, application.ErrInvalidEntry):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()}) // 400: the data broke a rule
 	case errors.Is(err, application.ErrNotFound):

@@ -75,8 +75,20 @@ type SiteService struct {
 	tracer         trace.Tracer
 }
 
-func NewSiteService(repository SiteRepository, users UserRepository, provisioner support.OperatorProvisioner, logger *slog.Logger, tracer trace.Tracer) *SiteService {
-	return &SiteService{siteRepository: repository, userRepository: users, provisioner: provisioner, logger: logger.With("layer", "application"), tracer: tracer}
+func NewSiteService(
+	repository SiteRepository,
+	users UserRepository,
+	provisioner support.OperatorProvisioner,
+	logger *slog.Logger,
+	tracer trace.Tracer,
+) *SiteService {
+	return &SiteService{
+		siteRepository: repository,
+		userRepository: users,
+		provisioner:    provisioner,
+		logger:         logger.With("layer", "application"),
+		tracer:         tracer,
+	}
 }
 
 func (s SiteService) GetAgencyProfile(ctx context.Context, identity support.Identity) (*AgencyResult, error) {
@@ -101,11 +113,23 @@ func (s SiteService) PatchAgencyProfile(ctx context.Context, identity support.Id
 	if err != nil {
 		return nil, err
 	}
-	updated, err := domain.PatchAgency(&domain.PatchAgencyDom{ID: agency.ID, Name: toDomainOption(command.Name, func(value string) string { return value }), Description: toDomainOption(command.Description, func(value string) string { return value }), AgencyType: toDomainOption(command.AgencyType, func(value string) string { return value })}, agency)
+	patch := &domain.PatchAgencyDom{
+		ID:          agency.ID,
+		Name:        domain.Option[string](command.Name),
+		Description: domain.Option[string](command.Description),
+		AgencyType:  domain.Option[string](command.AgencyType),
+	}
+	updated, err := domain.PatchAgency(patch, agency)
 	if err != nil {
 		return nil, err
 	}
-	agency, err = s.siteRepository.PatchAgency(ctx, &domain.PatchAgencyDom{ID: updated.ID, Name: domain.Option[string]{Value: &updated.Name, Set: true}, Description: domain.Option[string]{Value: updated.Description, Set: true}, AgencyType: domain.Option[string]{Value: &updated.AgencyType, Set: true}})
+	persistedPatch := &domain.PatchAgencyDom{
+		ID:          updated.ID,
+		Name:        domain.Option[string]{Value: &updated.Name, Set: true},
+		Description: domain.Option[string]{Value: updated.Description, Set: true},
+		AgencyType:  domain.Option[string]{Value: &updated.AgencyType, Set: true},
+	}
+	agency, err = s.siteRepository.PatchAgency(ctx, persistedPatch)
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +145,11 @@ func (s SiteService) ListResources(ctx context.Context, identity support.Identit
 	if command.Limit < 1 || command.Limit > 100 {
 		return nil, fmt.Errorf("%w: limit must be between 1 and 100", ErrInvalidEntry)
 	}
-	filter := domain.SiteResourceFilter{AgencyID: user.AgencyID, IncludeArchived: command.IncludeArchived, Limit: command.Limit}
+	filter := domain.SiteResourceFilter{
+		AgencyID:        user.AgencyID,
+		IncludeArchived: command.IncludeArchived,
+		Limit:           command.Limit,
+	}
 	if command.Cursor != nil {
 		cursor, err := decodeResourceCursor(*command.Cursor)
 		if err != nil {
@@ -163,7 +191,15 @@ func (s SiteService) CreateResource(ctx context.Context, identity support.Identi
 	if err != nil {
 		return nil, err
 	}
-	resource, err := s.siteRepository.CreateResource(ctx, &domain.CreateResourceDom{ID: domain.ResourceID(uuid.New()), AgencyID: user.AgencyID, DisplayName: command.DisplayName, CanonicalType: command.CanonicalType, IsOperational: command.IsOperational, Attributes: command.Attributes})
+	input := &domain.CreateResourceDom{
+		ID:            domain.ResourceID(uuid.New()),
+		AgencyID:      user.AgencyID,
+		DisplayName:   command.DisplayName,
+		CanonicalType: command.CanonicalType,
+		IsOperational: command.IsOperational,
+		Attributes:    command.Attributes,
+	}
+	resource, err := s.siteRepository.CreateResource(ctx, input)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +214,13 @@ func (s SiteService) PatchResource(ctx context.Context, identity support.Identit
 	if err != nil {
 		return nil, err
 	}
-	patch := &domain.PatchResourceDom{ID: domain.ResourceID(command.ID), DisplayName: toDomainOption(command.DisplayName, func(v string) string { return v }), CanonicalType: toDomainOption(command.CanonicalType, func(v string) string { return v }), IsOperational: toDomainOption(command.IsOperational, func(v bool) bool { return v }), Attributes: toDomainOption(command.Attributes, func(v json.RawMessage) json.RawMessage { return v })}
+	patch := &domain.PatchResourceDom{
+		ID:            domain.ResourceID(command.ID),
+		DisplayName:   domain.Option[string](command.DisplayName),
+		CanonicalType: domain.Option[string](command.CanonicalType),
+		IsOperational: domain.Option[bool](command.IsOperational),
+		Attributes:    domain.Option[json.RawMessage](command.Attributes),
+	}
 	if _, err = domain.PatchResource(patch, current); err != nil {
 		return nil, err
 	}
@@ -189,7 +231,14 @@ func (s SiteService) PatchResource(ctx context.Context, identity support.Identit
 	return fromDomainResource(resource), nil
 }
 func (s SiteService) SetResourceOperationalStatus(ctx context.Context, identity support.Identity, command SetResourceOperationalStatusCommand) (*ResourceResult, error) {
-	return s.PatchResource(ctx, identity, PatchResourceCommand{ID: command.ID, IsOperational: Option[bool]{Value: &command.IsOperational, Set: true}})
+	patch := PatchResourceCommand{
+		ID: command.ID,
+		IsOperational: Option[bool]{
+			Value: &command.IsOperational,
+			Set:   true,
+		},
+	}
+	return s.PatchResource(ctx, identity, patch)
 }
 func (s SiteService) ArchiveResource(ctx context.Context, identity support.Identity, id uuid.UUID) (*ResourceResult, error) {
 	user, err := s.siteAdmin(ctx, identity)
@@ -222,7 +271,11 @@ func (s SiteService) ListOperators(ctx context.Context, identity support.Identit
 	if command.Limit < 1 || command.Limit > 100 {
 		return nil, fmt.Errorf("%w: limit must be between 1 and 100", ErrInvalidEntry)
 	}
-	filter := domain.SiteOperatorFilter{AgencyID: user.AgencyID, IncludeArchived: command.IncludeArchived, Limit: command.Limit}
+	filter := domain.SiteOperatorFilter{
+		AgencyID:        user.AgencyID,
+		IncludeArchived: command.IncludeArchived,
+		Limit:           command.Limit,
+	}
 	if command.Cursor != nil {
 		cursor, err := decodeOperatorCursor(*command.Cursor)
 		if err != nil {
@@ -267,11 +320,22 @@ func (s SiteService) CreateOperator(ctx context.Context, identity support.Identi
 	if err = domain.ValidateOperatorRole(command.Role); err != nil {
 		return nil, err
 	}
-	id, err := s.provisioner.ProvisionOperator(ctx, support.OperatorAccount{Username: command.Username, PIN: command.PIN, Name: command.Name})
+	account := support.OperatorAccount{
+		Username: command.Username,
+		PIN:      command.PIN,
+		Name:     command.Name,
+	}
+	id, err := s.provisioner.ProvisionOperator(ctx, account)
 	if err != nil {
 		return nil, err
 	}
-	operator, err := s.siteRepository.CreateOperator(ctx, &domain.CreateOperatorDom{ID: id, AgencyID: user.AgencyID, Name: command.Name, Role: command.Role})
+	input := &domain.CreateOperatorDom{
+		ID:       id,
+		AgencyID: user.AgencyID,
+		Name:     command.Name,
+		Role:     command.Role,
+	}
+	operator, err := s.siteRepository.CreateOperator(ctx, input)
 	if err != nil {
 		_ = s.provisioner.DeleteOperator(ctx, id)
 		return nil, err
@@ -288,7 +352,10 @@ func (s SiteService) PatchOperator(ctx context.Context, identity support.Identit
 	if err != nil {
 		return nil, err
 	}
-	patch := &domain.PatchOperatorDom{ID: command.ID, Name: toDomainOption(command.Name, func(v string) string { return v })}
+	patch := &domain.PatchOperatorDom{
+		ID:   command.ID,
+		Name: domain.Option[string](command.Name),
+	}
 	if _, err = domain.PatchOperator(patch, current); err != nil {
 		return nil, err
 	}

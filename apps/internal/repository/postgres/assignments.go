@@ -41,11 +41,10 @@ type assignmentRow struct {
 	CompletedAtUTC    *time.Time `gorm:"column:completed_at_utc"`
 	FreedByUserID     *uuid.UUID `gorm:"column:freed_by_user_id;type:uuid"`
 	FreedAtUTC        *time.Time `gorm:"column:freed_at_utc"`
-	ETAUTC            *time.Time `gorm:"column:eta_utc"`
 	RequestNote       *string    `gorm:"column:request_note"`
 	// This value is projected from resources when assignments are read; it is
 	// not an assignments table column and must never be included in INSERTs.
-	ResourceAgencyID  uuid.UUID  `gorm:"column:resource_agency_id;->"`
+	ResourceAgencyID uuid.UUID `gorm:"column:resource_agency_id;->"`
 }
 
 type resourceAvailabilityRow struct {
@@ -151,7 +150,7 @@ func (r *AssignmentRepository) RequestAssignment(ctx context.Context, request *d
 	return r.getAssignmentUnscoped(ctx, assignment.ID)
 }
 
-func (r *AssignmentRepository) TransitionAssignment(ctx context.Context, id domain.AssignmentID, action domain.AssignmentAction, actorUserID uuid.UUID, eta *time.Time) (*domain.Assignment, error) {
+func (r *AssignmentRepository) TransitionAssignment(ctx context.Context, id domain.AssignmentID, action domain.AssignmentAction, actorUserID uuid.UUID) (*domain.Assignment, error) {
 	err := dbFromContext(ctx, r.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var row assignmentRow
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&row, "id = ?", uuid.UUID(id)).Error; err != nil {
@@ -160,12 +159,12 @@ func (r *AssignmentRepository) TransitionAssignment(ctx context.Context, id doma
 			}
 			return err
 		}
-		updated, err := domain.TransitionAssignment(rowToAssignment(row), action, actorUserID, eta, time.Now())
+		updated, err := domain.TransitionAssignment(rowToAssignment(row), action, actorUserID, time.Now())
 		if err != nil {
 			return err
 		}
 		updatedRow := assignmentToRow(updated)
-		if err := tx.Model(&assignmentRow{}).Where("id = ?", row.ID).Select("status", "accepted_by_user_id", "accepted_at_utc", "rejected_by_user_id", "rejected_at_utc", "cancelled_by_user_id", "cancelled_at_utc", "completed_by_user_id", "completed_at_utc", "freed_by_user_id", "freed_at_utc", "eta_utc").Updates(updatedRow).Error; err != nil {
+		if err := tx.Model(&assignmentRow{}).Where("id = ?", row.ID).Select("status", "accepted_by_user_id", "accepted_at_utc", "rejected_by_user_id", "rejected_at_utc", "cancelled_by_user_id", "cancelled_at_utc", "completed_by_user_id", "completed_at_utc", "freed_by_user_id", "freed_at_utc").Updates(updatedRow).Error; err != nil {
 			return err
 		}
 		if updated.Status == domain.AssignmentStatusAccepted {
@@ -306,7 +305,7 @@ func assignmentToRow(assignment *domain.Assignment) assignmentRow {
 		RejectedByUserID: assignment.RejectedByUserID, RejectedAtUTC: assignment.RejectedAtUTC,
 		CancelledByUserID: assignment.CancelledByUserID, CancelledAtUTC: assignment.CancelledAtUTC,
 		CompletedByUserID: assignment.CompletedByUserID, CompletedAtUTC: assignment.CompletedAtUTC,
-		FreedByUserID: assignment.FreedByUserID, FreedAtUTC: assignment.FreedAtUTC, ETAUTC: assignment.ETAUTC,
+		FreedByUserID: assignment.FreedByUserID, FreedAtUTC: assignment.FreedAtUTC,
 		RequestNote: assignment.RequestNote.Value,
 	}
 }
@@ -321,7 +320,7 @@ func rowToAssignment(row assignmentRow) *domain.Assignment {
 		Status: domain.AssignmentStatus(row.Status), RequestedByUserID: row.RequestedByUserID, RequestedAtUTC: row.RequestedAtUTC,
 		AcceptedByUserID: row.AcceptedByUserID, AcceptedAtUTC: row.AcceptedAtUTC, RejectedByUserID: row.RejectedByUserID, RejectedAtUTC: row.RejectedAtUTC,
 		CancelledByUserID: row.CancelledByUserID, CancelledAtUTC: row.CancelledAtUTC, CompletedByUserID: row.CompletedByUserID, CompletedAtUTC: row.CompletedAtUTC,
-		FreedByUserID: row.FreedByUserID, FreedAtUTC: row.FreedAtUTC, ETAUTC: row.ETAUTC, RequestNote: requestNote,
+		FreedByUserID: row.FreedByUserID, FreedAtUTC: row.FreedAtUTC, RequestNote: requestNote,
 	}
 }
 

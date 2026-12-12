@@ -138,7 +138,6 @@ CREATE TABLE assignments (
     completed_at_utc timestamptz,
     freed_by_user_id uuid REFERENCES users (id),
     freed_at_utc timestamptz,
-    eta_utc timestamptz,
     request_note text
 );
 

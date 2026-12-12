@@ -268,11 +268,7 @@ Response `200`: `Assignment`.
 
 ### `POST /ops/assignments/{assignmentId}/accept`
 
-Request (JSON body required; `eta` may be omitted or null):
-
-```json
-{ "eta": "RFC3339 timestamp or null" }
-```
+Request body: none.
 
 Response `200`: `Assignment`.
 

@@ -198,7 +198,7 @@ func (s IncidentService) PatchIncident(ctx context.Context, identity support.Ide
 	if err != nil {
 		return nil, err
 	}
-	if err = support.Authorize(support.Role(user.Role), patchAction(patchIncidentCmd)); err != nil {
+	if err = support.Authorize(support.Role(user.Role), support.ActionEditIncident); err != nil {
 		s.logger.WarnContext(ctx, "incident patch denied", "incident_id", patchIncidentCmd.ID, "error", err)
 		return nil, err
 	}
@@ -406,17 +406,6 @@ func decodeIncidentCursor(value string) (domain.IncidentCursor, error) {
 		return domain.IncidentCursor{}, fmt.Errorf("%w: invalid cursor", ErrInvalidEntry)
 	}
 	return domain.IncidentCursor{CreatedAtUTC: payload.CreatedAtUTC, ID: domain.IncidentID(payload.ID)}, nil
-}
-
-// patchAction distinguishes description-only edits from other edits for future policy expansion.
-// The current policy permits both actions only to dispatchers.
-func patchAction(input PatchIncidentCommand) support.Action {
-	location := input.Location
-	if input.Type.Set || input.Priority.Set ||
-		location.Latitude.Set || location.Longitude.Set || location.Address.Set || location.LocationDescription.Set {
-		return support.ActionEditIncident
-	}
-	return support.ActionEditIncidentDescription
 }
 
 func toPatchIncidentDom(input PatchIncidentCommand) domain.PatchIncidentDom {

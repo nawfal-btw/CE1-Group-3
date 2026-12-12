@@ -118,7 +118,6 @@ Table assignments {
   resource_id      uuid        [not null]
   operator_id      uuid        [note: 'The user crewing the resource on this assignment, if known']
   status           text        [not null, default: 'requested', note: "'requested' | 'accepted' | 'rejected' | 'cancelled' | 'completed'"]
-  eta_utc          timestamptz [note: 'Estimated time of arrival, given by the responder']
   requested_by     uuid        [not null, note: 'The dispatcher who asked for the resource']
   requested_at_utc timestamptz [not null, default: `now()`]
   responded_by     uuid        [note: 'The responder who accepted or rejected the request']

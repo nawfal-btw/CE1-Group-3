@@ -79,13 +79,9 @@ func (c *Client) TransitionAssignment(x context.Context, id, action string) (dom
 	var v domain.Assignment
 	return v, c.do(x, "POST", "/ops/assignments/"+url.PathEscape(id)+"/"+action, nil, nil, &v)
 }
-func (c *Client) AcceptAssignment(x context.Context, id string, eta *string) (domain.Assignment, error) {
+func (c *Client) AcceptAssignment(x context.Context, id string) (domain.Assignment, error) {
 	var v domain.Assignment
-	var b any = map[string]any{"eta": nil}
-	if eta != nil {
-		b = map[string]any{"eta": *eta}
-	}
-	return v, c.do(x, "POST", "/ops/assignments/"+url.PathEscape(id)+"/accept", nil, b, &v)
+	return v, c.do(x, "POST", "/ops/assignments/"+url.PathEscape(id)+"/accept", nil, nil, &v)
 }
 func (c *Client) Crew(x context.Context, id string) (domain.CrewPage, error) {
 	var v domain.CrewPage

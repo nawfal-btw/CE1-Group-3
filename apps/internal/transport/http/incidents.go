@@ -1,7 +1,6 @@
 package http
 
 import (
-	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -235,26 +234,23 @@ func (h IncidentHandler) listIncidents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h IncidentHandler) resolveIncident(w http.ResponseWriter, r *http.Request) {
-	h.transitionIncident(w, r, "transport.ResolveIncident", func(ctx context.Context, identity support.Identity, id uuid.UUID) (*application.IncidentResult, error) {
-		return h.incidentService.ResolveIncident(ctx, identity, application.ResolveIncidentCommand{ID: id})
-	})
+	h.transitionIncident(w, r, "transport.ResolveIncident", domain.IncidentActionResolve)
 }
 
 func (h IncidentHandler) cancelIncident(w http.ResponseWriter, r *http.Request) {
-	h.transitionIncident(w, r, "transport.CancelIncident", func(ctx context.Context, identity support.Identity, id uuid.UUID) (*application.IncidentResult, error) {
-		return h.incidentService.CancelIncident(ctx, identity, application.CancelIncidentCommand{ID: id})
-	})
+	h.transitionIncident(w, r, "transport.CancelIncident", domain.IncidentActionCancel)
 }
 
 func (h IncidentHandler) closeIncident(w http.ResponseWriter, r *http.Request) {
-	h.transitionIncident(w, r, "transport.CloseIncident", func(ctx context.Context, identity support.Identity, id uuid.UUID) (*application.IncidentResult, error) {
-		return h.incidentService.CloseIncident(ctx, identity, application.CloseIncidentCommand{ID: id})
-	})
+	h.transitionIncident(w, r, "transport.CloseIncident", domain.IncidentActionClose)
 }
 
-type transitionIncident func(context.Context, support.Identity, uuid.UUID) (*application.IncidentResult, error)
-
-func (h IncidentHandler) transitionIncident(w http.ResponseWriter, r *http.Request, spanName string, transition transitionIncident) {
+func (h IncidentHandler) transitionIncident(
+	w http.ResponseWriter,
+	r *http.Request,
+	spanName string,
+	action domain.IncidentAction,
+) {
 	ctx, span := support.AddMetadataToReq(r, h.tracer, spanName)
 	var err error
 	defer func() { support.EndSpan(span, err) }()
@@ -269,7 +265,29 @@ func (h IncidentHandler) transitionIncident(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	incident, err := transition(ctx, identity, id)
+	var incident *application.IncidentResult
+	switch action {
+	case domain.IncidentActionResolve:
+		incident, err = h.incidentService.ResolveIncident(
+			ctx,
+			identity,
+			application.ResolveIncidentCommand{ID: id},
+		)
+	case domain.IncidentActionCancel:
+		incident, err = h.incidentService.CancelIncident(
+			ctx,
+			identity,
+			application.CancelIncidentCommand{ID: id},
+		)
+	case domain.IncidentActionClose:
+		incident, err = h.incidentService.CloseIncident(
+			ctx,
+			identity,
+			application.CloseIncidentCommand{ID: id},
+		)
+	default:
+		err = errors.New("unsupported incident transition")
+	}
 	if err != nil {
 		if errors.Is(err, domain.ErrInvalidIncidentState) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
