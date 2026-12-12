@@ -43,7 +43,7 @@ type assignmentRow struct {
 	FreedAtUTC        *time.Time `gorm:"column:freed_at_utc"`
 	ETAUTC            *time.Time `gorm:"column:eta_utc"`
 	RequestNote       *string    `gorm:"column:request_note"`
-	ResourceAgencyID  uuid.UUID  `gorm:"column:resource_agency_id"`
+	ResourceAgencyID  uuid.UUID  `gorm:"column:resource_agency_id;->"`
 }
 
 type resourceAvailabilityRow struct {
@@ -134,7 +134,13 @@ func (r *AssignmentRepository) RequestAssignment(ctx context.Context, request *d
 	}
 	row := assignmentToRow(assignment)
 	err = dbFromContext(ctx, r.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		update := tx.Model(&resourceAvailabilityRow{}).Where("id = ? AND is_available AND is_operational AND archived_at_utc IS NULL AND manned_by_user_id IS NOT NULL", row.ResourceID).Update("is_available", false)
+		resources := NewResourceRepository(tx, r.logger, r.tracer)
+		if _, err := resources.GetResource(ctx, domain.ResourceID(row.ResourceID), request.Scope); err != nil {
+			return err
+		}
+		eligible, _ := resources.resourceVisibilityQuery(ctx, request.Scope)
+		update := tx.Model(&resourceAvailabilityRow{}).Where("id = ? AND is_available AND is_operational AND archived_at_utc IS NULL AND manned_by_user_id IS NOT NULL", row.ResourceID).
+			Where("id IN (?)", eligible.Select("r.id")).Update("is_available", false)
 		if update.Error != nil {
 			return update.Error
 		}
@@ -216,7 +222,12 @@ func (r *AssignmentRepository) AddAssignmentCrewMember(ctx context.Context, inpu
 		return nil, err
 	}
 	row := assignmentCrewMemberRow{ID: member.ID, AssignmentID: uuid.UUID(member.AssignmentID), UserID: member.UserID, AddedByUserID: member.AddedByUserID, JoinedAtUTC: member.JoinedAtUTC}
-	if err := dbFromContext(ctx, r.orm).WithContext(ctx).Create(&row).Error; err != nil {
+	if err := dbFromContext(ctx, r.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockAcceptedAssignment(tx, input.AssignmentID); err != nil {
+			return err
+		}
+		return tx.Create(&row).Error
+	}); err != nil {
 		return nil, err
 	}
 	return member, nil
@@ -225,6 +236,9 @@ func (r *AssignmentRepository) AddAssignmentCrewMember(ctx context.Context, inpu
 func (r *AssignmentRepository) RemoveAssignmentCrewMember(ctx context.Context, input *domain.RemoveAssignmentCrewMemberDom) (*domain.AssignmentCrewMember, error) {
 	var result *domain.AssignmentCrewMember
 	err := dbFromContext(ctx, r.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockAcceptedAssignment(tx, input.AssignmentID); err != nil {
+			return err
+		}
 		var row assignmentCrewMemberRow
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("assignment_id = ? AND user_id = ? AND left_at_utc IS NULL", uuid.UUID(input.AssignmentID), input.UserID).Take(&row).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -243,6 +257,21 @@ func (r *AssignmentRepository) RemoveAssignmentCrewMember(ctx context.Context, i
 		return nil
 	})
 	return result, err
+}
+
+func lockAcceptedAssignment(tx *gorm.DB, id domain.AssignmentID) error {
+	var row assignmentRow
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&row, "id = ?", uuid.UUID(id)).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return domain.ErrAssignmentNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if row.Status != string(domain.AssignmentStatusAccepted) {
+		return domain.ErrInvalidAssignmentState
+	}
+	return nil
 }
 
 func (assignmentRow) TableName() string {

@@ -76,6 +76,10 @@ func pathUUID(r *http.Request, name string) (uuid.UUID, error) {
 // Errors that are not recognised are our fault (500): their details are logged, not sent.
 func writeError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, application.ErrAuthUnavailable):
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "authentication unavailable"})
+	case errors.Is(err, application.ErrAuthBusy):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "employee security operation in progress"})
 	case errors.Is(err, application.ErrInvalidEntry):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()}) // 400: the data broke a rule
 	case errors.Is(err, application.ErrNotFound):

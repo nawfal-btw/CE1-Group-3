@@ -14,6 +14,7 @@ import (
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type ResourceRepository struct {
@@ -106,7 +107,7 @@ func (r *ResourceRepository) ListResources(ctx context.Context, filter domain.Li
 func (r *ResourceRepository) SetResourceManning(ctx context.Context, id domain.ResourceID, userID uuid.UUID) (*domain.Resource, error) {
 	var row resourceRow
 	err := dbFromContext(ctx, r.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("id = ? AND (manned_by_user_id IS NULL OR manned_by_user_id = ?)", uuid.UUID(id), userID).First(&row).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND (manned_by_user_id IS NULL OR manned_by_user_id = ?)", uuid.UUID(id), userID).First(&row).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return domain.ErrResourceNotFound
 			}
@@ -130,7 +131,7 @@ func (r *ResourceRepository) SetResourceManning(ctx context.Context, id domain.R
 func (r *ResourceRepository) ClearResourceManning(ctx context.Context, id domain.ResourceID, userID uuid.UUID) (*domain.Resource, error) {
 	var row resourceRow
 	err := dbFromContext(ctx, r.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("id = ? AND manned_by_user_id = ?", uuid.UUID(id), userID).First(&row).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND manned_by_user_id = ?", uuid.UUID(id), userID).First(&row).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return domain.ErrResourceNotFound
 			}

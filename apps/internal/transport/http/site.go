@@ -40,10 +40,11 @@ type patchAgencyRequest struct {
 	AgencyType  Option[string] `json:"agencyType"`
 }
 type createOperatorRequest struct {
-	Username string `json:"username"`
-	PIN      string `json:"pin"`
-	Name     string `json:"name"`
-	Role     string `json:"role"`
+	Email     string `json:"email"`
+	FirstName string `json:"firstName"`
+	LastName  string `json:"lastName"`
+	Username  string `json:"username"`
+	Role      string `json:"role"`
 }
 type patchOperatorRequest struct {
 	Name Option[string] `json:"name"`
@@ -211,6 +212,8 @@ func (h SiteAdminHandler) listOperators(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, operatorListResponse{Operators: operators, NextCursor: result.NextCursor})
 }
 func (h SiteAdminHandler) createOperator(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	identity, ok := siteIdentity(w, r)
 	if !ok {
 		return
@@ -220,12 +223,62 @@ func (h SiteAdminHandler) createOperator(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	operator, err := h.siteService.CreateOperator(r.Context(), identity, application.CreateOperatorCommand{Username: request.Username, PIN: request.PIN, Name: request.Name, Role: request.Role})
+	operator, err := h.siteService.CreateOperator(r.Context(), identity, application.CreateOperatorCommand{Username: request.Username, Role: request.Role, Email: request.Email, FirstName: request.FirstName, LastName: request.LastName})
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, toOperatorResponse(*operator))
+	writeJSON(w, http.StatusCreated, struct {
+		operatorResponse
+		Username        string `json:"username"`
+		InitialPassword string `json:"initialPassword"`
+		EnrollmentPath  string `json:"enrollmentPath"`
+	}{toOperatorResponse(operator.OperatorResult), operator.Username, operator.InitialPassword, "/auth/enroll"})
+}
+
+func (h SiteAdminHandler) passkeys(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	identity, ok := siteIdentity(w, r)
+	if !ok {
+		return
+	}
+	id, err := pathUUID(r, "operatorId")
+	if err != nil {
+		authError(w, http.StatusBadRequest)
+		return
+	}
+	result, err := h.siteService.Passkeys(r.Context(), identity, id)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+func (h SiteAdminHandler) passkeyOperation(action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		identity, ok := siteIdentity(w, r)
+		if !ok {
+			return
+		}
+		id, err := pathUUID(r, "operatorId")
+		if err != nil {
+			authError(w, http.StatusBadRequest)
+			return
+		}
+		password, err := h.siteService.ManagePasskeys(r.Context(), identity, id, action, r.PathValue("credentialId"))
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		if action == "reset" {
+			writeJSON(w, http.StatusOK, map[string]string{"initialPassword": password})
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 func (h SiteAdminHandler) getOperator(w http.ResponseWriter, r *http.Request) {
 	identity, ok := siteIdentity(w, r)

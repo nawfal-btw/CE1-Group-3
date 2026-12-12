@@ -3,13 +3,18 @@ package application
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net/mail"
+	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
+	"golang.org/x/oauth2"
 )
 
 type CreateResourceCommand struct {
@@ -34,7 +39,21 @@ type ListSiteResourcesCommand struct {
 	Cursor          *string
 }
 
-type CreateOperatorCommand struct{ Username, PIN, Name, Role string }
+type CreateOperatorCommand struct{ Username, Role, Email, FirstName, LastName string }
+
+// A lost PostgreSQL COMMIT acknowledgement must not trigger destructive identity compensation.
+var ErrProvisioningUncertain = errors.New("employee provisioning outcome uncertain")
+
+type ProvisionedOperator struct {
+	OperatorResult
+	Username, InitialPassword string
+}
+
+type BrowserSecurityRepository interface {
+	WithUserSecurityLock(context.Context, uuid.UUID, func() error) error
+	BlockBrowserLogin(context.Context, uuid.UUID, uuid.UUID, bool) (time.Time, error)
+	FinishBrowserRevocation(context.Context, uuid.UUID, uuid.UUID, bool, time.Time) error
+}
 type PatchOperatorCommand struct {
 	ID   uuid.UUID
 	Name Option[string]
@@ -69,18 +88,18 @@ type SiteRepository interface {
 
 type SiteService struct {
 	siteRepository SiteRepository
-	userRepository UserRepository
 	provisioner    support.OperatorProvisioner
+	security       BrowserSecurityRepository
 	logger         *slog.Logger
 	tracer         trace.Tracer
 }
 
-func NewSiteService(repository SiteRepository, users UserRepository, provisioner support.OperatorProvisioner, logger *slog.Logger, tracer trace.Tracer) *SiteService {
-	return &SiteService{siteRepository: repository, userRepository: users, provisioner: provisioner, logger: logger.With("layer", "application"), tracer: tracer}
+func NewSiteService(repository SiteRepository, provisioner support.OperatorProvisioner, security BrowserSecurityRepository, logger *slog.Logger, tracer trace.Tracer) *SiteService {
+	return &SiteService{siteRepository: repository, provisioner: provisioner, security: security, logger: logger.With("layer", "application"), tracer: tracer}
 }
 
 func (s SiteService) GetAgencyProfile(ctx context.Context, identity support.Identity) (*AgencyResult, error) {
-	user, err := s.siteAdmin(ctx, identity)
+	user, err := s.siteAdmin(identity)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +112,7 @@ func (s SiteService) GetAgencyProfile(ctx context.Context, identity support.Iden
 }
 
 func (s SiteService) PatchAgencyProfile(ctx context.Context, identity support.Identity, command PatchAgencyCommand) (*AgencyResult, error) {
-	user, err := s.siteAdmin(ctx, identity)
+	user, err := s.siteAdmin(identity)
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +133,7 @@ func (s SiteService) PatchAgencyProfile(ctx context.Context, identity support.Id
 }
 
 func (s SiteService) ListResources(ctx context.Context, identity support.Identity, command ListSiteResourcesCommand) (*ListResourcesResult, error) {
-	user, err := s.siteAdmin(ctx, identity)
+	user, err := s.siteAdmin(identity)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +167,7 @@ func (s SiteService) ListResources(ctx context.Context, identity support.Identit
 }
 
 func (s SiteService) GetResource(ctx context.Context, identity support.Identity, id uuid.UUID) (*ResourceResult, error) {
-	user, err := s.siteAdmin(ctx, identity)
+	user, err := s.siteAdmin(identity)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +178,7 @@ func (s SiteService) GetResource(ctx context.Context, identity support.Identity,
 	return fromDomainResource(resource), nil
 }
 func (s SiteService) CreateResource(ctx context.Context, identity support.Identity, command CreateResourceCommand) (*ResourceResult, error) {
-	user, err := s.siteAdmin(ctx, identity)
+	user, err := s.siteAdmin(identity)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +189,7 @@ func (s SiteService) CreateResource(ctx context.Context, identity support.Identi
 	return fromDomainResource(resource), nil
 }
 func (s SiteService) PatchResource(ctx context.Context, identity support.Identity, command PatchResourceCommand) (*ResourceResult, error) {
-	user, err := s.siteAdmin(ctx, identity)
+	user, err := s.siteAdmin(identity)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +211,7 @@ func (s SiteService) SetResourceOperationalStatus(ctx context.Context, identity 
 	return s.PatchResource(ctx, identity, PatchResourceCommand{ID: command.ID, IsOperational: Option[bool]{Value: &command.IsOperational, Set: true}})
 }
 func (s SiteService) ArchiveResource(ctx context.Context, identity support.Identity, id uuid.UUID) (*ResourceResult, error) {
-	user, err := s.siteAdmin(ctx, identity)
+	user, err := s.siteAdmin(identity)
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +222,7 @@ func (s SiteService) ArchiveResource(ctx context.Context, identity support.Ident
 	return fromDomainResource(resource), nil
 }
 func (s SiteService) RestoreResource(ctx context.Context, identity support.Identity, id uuid.UUID) (*ResourceResult, error) {
-	user, err := s.siteAdmin(ctx, identity)
+	user, err := s.siteAdmin(identity)
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +234,7 @@ func (s SiteService) RestoreResource(ctx context.Context, identity support.Ident
 }
 
 func (s SiteService) ListOperators(ctx context.Context, identity support.Identity, command ListSiteOperatorsCommand) (*ListOperatorsResult, error) {
-	user, err := s.siteAdmin(ctx, identity)
+	user, err := s.siteAdmin(identity)
 	if err != nil {
 		return nil, err
 	}
@@ -248,7 +267,7 @@ func (s SiteService) ListOperators(ctx context.Context, identity support.Identit
 	return result, nil
 }
 func (s SiteService) GetOperator(ctx context.Context, identity support.Identity, id uuid.UUID) (*OperatorResult, error) {
-	user, err := s.siteAdmin(ctx, identity)
+	user, err := s.siteAdmin(identity)
 	if err != nil {
 		return nil, err
 	}
@@ -259,32 +278,44 @@ func (s SiteService) GetOperator(ctx context.Context, identity support.Identity,
 	result := fromDomainOperator(operator)
 	return &result, nil
 }
-func (s SiteService) CreateOperator(ctx context.Context, identity support.Identity, command CreateOperatorCommand) (*OperatorResult, error) {
-	user, err := s.siteAdmin(ctx, identity)
+func (s SiteService) CreateOperator(ctx context.Context, identity support.Identity, command CreateOperatorCommand) (*ProvisionedOperator, error) {
+	user, err := s.siteAdmin(identity)
 	if err != nil {
 		return nil, err
 	}
-	if err = domain.ValidateOperatorRole(command.Role); err != nil {
-		return nil, err
+	if command.Role != "dispatcher" && command.Role != "responder" {
+		return nil, fmt.Errorf("%w: employee role must be dispatcher or responder", domain.ErrInvalidEntry)
 	}
-	id, err := s.provisioner.ProvisionOperator(ctx, support.OperatorAccount{Username: command.Username, PIN: command.PIN, Name: command.Name})
-	if err != nil {
-		return nil, err
+	address, err := mail.ParseAddress(command.Email)
+	if err != nil || address.Address != command.Email || strings.TrimSpace(command.Username) == "" || strings.TrimSpace(command.FirstName) == "" || strings.TrimSpace(command.LastName) == "" {
+		return nil, fmt.Errorf("%w: valid email, firstName and lastName are required", domain.ErrInvalidEntry)
 	}
-	operator, err := s.siteRepository.CreateOperator(ctx, &domain.CreateOperatorDom{ID: id, AgencyID: user.AgencyID, Name: command.Name, Role: command.Role})
+	name := strings.TrimSpace(command.FirstName) + " " + strings.TrimSpace(command.LastName)
+	password := oauth2.GenerateVerifier()
+	id, err := s.provisioner.ProvisionOperator(ctx, support.OperatorAccount{Username: command.Username, PIN: password, Name: name, Email: command.Email, FirstName: command.FirstName, LastName: command.LastName})
 	if err != nil {
-		_ = s.provisioner.DeleteOperator(ctx, id)
-		return nil, err
+		return nil, ErrAuthUnavailable
+	}
+	operator, err := s.siteRepository.CreateOperator(ctx, &domain.CreateOperatorDom{ID: id, AgencyID: user.AgencyID, Name: name, Role: command.Role})
+	if err != nil {
+		// Report incomplete provisioning, including failed compensation, generically.
+		if errors.Is(err, ErrProvisioningUncertain) {
+			return nil, ErrAuthUnavailable
+		}
+		if cleanup := s.provisioner.DeleteOperator(ctx, id); cleanup != nil {
+			s.logger.ErrorContext(ctx, "employee provisioning compensation incomplete")
+		}
+		return nil, ErrAuthUnavailable
 	}
 	result := fromDomainOperator(operator)
-	return &result, nil
+	return &ProvisionedOperator{OperatorResult: result, Username: command.Username, InitialPassword: password}, nil
 }
 func (s SiteService) PatchOperator(ctx context.Context, identity support.Identity, command PatchOperatorCommand) (*OperatorResult, error) {
-	user, err := s.siteAdmin(ctx, identity)
+	_, err := s.siteAdmin(identity)
 	if err != nil {
 		return nil, err
 	}
-	current, err := s.siteRepository.GetOperator(ctx, command.ID, user.AgencyID, true)
+	current, err := s.employee(ctx, identity, command.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -300,37 +331,96 @@ func (s SiteService) PatchOperator(ctx context.Context, identity support.Identit
 	return &result, nil
 }
 func (s SiteService) ArchiveOperator(ctx context.Context, identity support.Identity, id uuid.UUID) (*OperatorResult, error) {
-	user, err := s.siteAdmin(ctx, identity)
-	if err != nil {
+	if _, err := s.ManagePasskeys(ctx, identity, id, "archive", ""); err != nil {
 		return nil, err
 	}
-	operator, err := s.siteRepository.ArchiveOperator(ctx, id, user.AgencyID)
-	if err != nil {
-		return nil, err
-	}
-	result := fromDomainOperator(operator)
-	return &result, nil
+	return s.GetOperator(ctx, identity, id)
 }
 func (s SiteService) RestoreOperator(ctx context.Context, identity support.Identity, id uuid.UUID) (*OperatorResult, error) {
-	user, err := s.siteAdmin(ctx, identity)
-	if err != nil {
+	if _, err := s.ManagePasskeys(ctx, identity, id, "restore", ""); err != nil {
 		return nil, err
 	}
-	operator, err := s.siteRepository.RestoreOperator(ctx, id, user.AgencyID)
-	if err != nil {
-		return nil, err
-	}
-	result := fromDomainOperator(operator)
-	return &result, nil
+	return s.GetOperator(ctx, identity, id)
 }
 
-func (s SiteService) siteAdmin(ctx context.Context, identity support.Identity) (*domain.User, error) {
-	user, err := loadUser(ctx, s.userRepository, identity)
+func (s SiteService) employee(ctx context.Context, identity support.Identity, id uuid.UUID) (*domain.Operator, error) {
+	user, err := s.siteAdmin(identity)
 	if err != nil {
 		return nil, err
 	}
-	if support.Role(user.Role) != support.RoleSiteAdministrator {
+	operator, err := s.siteRepository.GetOperator(ctx, id, user.AgencyID, true)
+	if err != nil {
+		return nil, err
+	}
+	if operator.Role != "dispatcher" && operator.Role != "responder" {
 		return nil, support.ErrUnauthorized
+	}
+	return operator, nil
+}
+func (s SiteService) Passkeys(ctx context.Context, identity support.Identity, id uuid.UUID) (support.EmployeeCredentials, error) {
+	if _, err := s.employee(ctx, identity, id); err != nil {
+		return support.EmployeeCredentials{}, err
+	}
+	result, err := s.provisioner.EmployeeCredentials(ctx, id)
+	if err != nil {
+		return result, ErrAuthUnavailable
+	}
+	return result, nil
+}
+
+// Every mutation uses the same per-user guard. A retry cannot overlap an earlier
+// provider operation and clear its admission block prematurely.
+func (s SiteService) ManagePasskeys(ctx context.Context, identity support.Identity, id uuid.UUID, action, value string) (string, error) {
+	switch action {
+	case "authorize", "cancel", "recover", "revoke", "reset", "archive", "restore":
+	default:
+		return "", domain.ErrInvalidEntry
+	}
+	if _, err := s.employee(ctx, identity, id); err != nil {
+		return "", err
+	}
+	password := ""
+	if action == "reset" {
+		password = oauth2.GenerateVerifier()
+		value = password
+	}
+	err := s.security.WithUserSecurityLock(ctx, id, func() error {
+		operator, err := s.employee(ctx, identity, id)
+		if err != nil {
+			return err
+		}
+		if operator.ArchivedAtUTC != nil && action != "archive" && action != "restore" {
+			return support.ErrUnauthorized
+		}
+		var cutoff time.Time
+		if action != "authorize" {
+			if cutoff, err = s.security.BlockBrowserLogin(ctx, id, identity.AgencyID, action == "archive"); err != nil {
+				return ErrAuthUnavailable
+			}
+		}
+		if err = s.provisioner.ManageCredentials(ctx, id, action, value); err != nil {
+			return ErrAuthUnavailable
+		}
+		if action != "authorize" {
+			if err = s.security.FinishBrowserRevocation(ctx, id, identity.AgencyID, action == "restore", cutoff); err != nil {
+				return ErrAuthUnavailable
+			}
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, ErrAuthBusy) && !errors.Is(err, support.ErrUnauthorized) && !errors.Is(err, domain.ErrNotFound) {
+		return "", ErrAuthUnavailable
+	}
+	if err != nil {
+		return "", err
+	}
+	return password, err
+}
+
+func (s SiteService) siteAdmin(identity support.Identity) (support.Identity, error) {
+	user := identity
+	if user.Role != support.RoleSiteAdministrator {
+		return support.Identity{}, support.ErrUnauthorized
 	}
 	return user, nil
 }

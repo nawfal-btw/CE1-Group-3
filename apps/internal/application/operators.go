@@ -38,22 +38,21 @@ type ListOperatorsResult struct {
 type OperatorRepository interface {
 	GetOperator(context.Context, uuid.UUID, domain.OperatorVisibilityScope) (*domain.Operator, error)
 	ListOperators(context.Context, domain.ListOperatorsDom) ([]*domain.Operator, *domain.OperatorCursor, error)
-	GetActiveAssignment(context.Context, uuid.UUID) (*domain.Assignment, error)
+	GetActiveAssignment(context.Context, uuid.UUID, domain.AssignmentVisibilityScope) (*domain.Assignment, error)
 }
 
 type OperatorService struct {
 	operatorRepository OperatorRepository
-	userRepository     UserRepository
 	logger             *slog.Logger
 	tracer             trace.Tracer
 }
 
-func NewOperatorService(operatorRepository OperatorRepository, userRepository UserRepository, logger *slog.Logger, tracer trace.Tracer) *OperatorService {
-	return &OperatorService{operatorRepository: operatorRepository, userRepository: userRepository, logger: logger.With("layer", "application"), tracer: tracer}
+func NewOperatorService(operatorRepository OperatorRepository, logger *slog.Logger, tracer trace.Tracer) *OperatorService {
+	return &OperatorService{operatorRepository: operatorRepository, logger: logger.With("layer", "application"), tracer: tracer}
 }
 
 func (s OperatorService) ListOperators(ctx context.Context, identity support.Identity, command ListOperatorsCommand) (_ *ListOperatorsResult, err error) {
-	user, err := s.readingUser(ctx, identity)
+	user, err := s.readingUser(identity)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +79,7 @@ func (s OperatorService) ListOperators(ctx context.Context, identity support.Ide
 }
 
 func (s OperatorService) GetOperator(ctx context.Context, identity support.Identity, id uuid.UUID) (_ *OperatorResult, err error) {
-	user, err := s.readingUser(ctx, identity)
+	user, err := s.readingUser(identity)
 	if err != nil {
 		return nil, err
 	}
@@ -93,36 +92,33 @@ func (s OperatorService) GetOperator(ctx context.Context, identity support.Ident
 }
 
 func (s OperatorService) GetActiveAssignment(ctx context.Context, identity support.Identity, operatorID uuid.UUID) (_ *AssignmentResult, err error) {
-	user, err := s.readingUser(ctx, identity)
+	user, err := s.readingUser(identity)
 	if err != nil {
 		return nil, err
 	}
 	if _, err = s.operatorRepository.GetOperator(ctx, operatorID, operatorVisibilityScope(user)); err != nil {
 		return nil, err
 	}
-	assignment, err := s.operatorRepository.GetActiveAssignment(ctx, operatorID)
+	assignment, err := s.operatorRepository.GetActiveAssignment(ctx, operatorID, assignmentVisibilityScope(user))
 	if err != nil {
 		return nil, err
 	}
 	return fromDomainAssignment(assignment), nil
 }
 
-func (s OperatorService) readingUser(ctx context.Context, identity support.Identity) (*domain.User, error) {
-	user, err := loadUser(ctx, s.userRepository, identity)
-	if err != nil {
-		return nil, err
-	}
-	if err := support.Authorize(support.Role(user.Role), support.ActionReadOperators); err != nil {
-		return nil, err
+func (s OperatorService) readingUser(identity support.Identity) (support.Identity, error) {
+	user := identity
+	if err := support.Authorize(user, support.ActionReadOperators); err != nil {
+		return support.Identity{}, err
 	}
 	return user, nil
 }
 
-func operatorVisibilityScope(user *domain.User) domain.OperatorVisibilityScope {
+func operatorVisibilityScope(user support.Identity) domain.OperatorVisibilityScope {
 	return domain.OperatorVisibilityScope{AgencyID: user.AgencyID, IncludeCoalitions: true}
 }
 
-func listOperatorsFilter(user *domain.User, command ListOperatorsCommand) (domain.ListOperatorsDom, error) {
+func listOperatorsFilter(user support.Identity, command ListOperatorsCommand) (domain.ListOperatorsDom, error) {
 	if command.Limit < 1 || command.Limit > 100 {
 		return domain.ListOperatorsDom{}, fmt.Errorf("%w: limit must be between 1 and 100", ErrInvalidEntry)
 	}

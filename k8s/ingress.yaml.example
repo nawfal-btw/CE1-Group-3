@@ -1,0 +1,37 @@
+# TEMPLATE ONLY: requires approved operator installation and two available node names.
+# Replace both REPLACE values; do not reuse the existing Windows node name chub.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: api
+spec:
+  ingressClassName: tailscale
+  tls:
+    - hosts: [REPLACE-APP-NODE]
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: api-service
+                port: {number: 4000}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: keycloak
+spec:
+  ingressClassName: tailscale
+  tls:
+    - hosts: [REPLACE-KEYCLOAK-NODE]
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: keycloak
+                port: {number: 8080}

@@ -174,6 +174,10 @@ func (h IncidentHandler) patchIncident(w http.ResponseWriter, r *http.Request) {
 	patchIncidentCommand := toPatchIncidentCommand(incidentID, patchIncidentReq)
 	incident, err := h.incidentService.PatchIncident(ctx, identity, patchIncidentCommand)
 	if err != nil {
+		if errors.Is(err, domain.ErrInvalidIncidentState) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
 		h.logger.WarnContext(ctx, "incident patch request failed", "incident_id", incidentID, "error", err)
 		writeError(w, err) // 400 / 403 / 404 / 500, see helpers.go
 		return

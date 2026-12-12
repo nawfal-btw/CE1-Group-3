@@ -4,3 +4,10 @@ keycloak
 ui
 compose.yaml
 *.md
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+web/node_modules
+web/dist

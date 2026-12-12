@@ -1,49 +1,48 @@
 apiVersion: apps/v1
 kind: Deployment
-
 metadata:
   name: api
-
 spec:
   replicas: 1
-
   selector:
-    matchLabels:
-      app: api
-
+    matchLabels: {app: api}
   template:
     metadata:
-      labels:
-        app: api
-
+      labels: {app: api}
     spec:
       containers:
         - name: api
           image: api:1
-          imagePullPolicy: Never
-
+          imagePullPolicy: IfNotPresent
+          # Use the image's /app/api entrypoint; the runtime has no shell.
           ports:
-            - containerPort: 8080
-
+            - {name: http, containerPort: 4000}
+          envFrom:
+            - configMapRef: {name: ce1-auth-config}
           env:
-            - name: POSTGRES_USER
+            - name: DATABASE_URL
               valueFrom:
-                secretKeyRef:
-                  name: postgres-secret
-                  key: POSTGRES_USER
-
-            - name: POSTGRES_PASSWORD
+                secretKeyRef: {name: app-database, key: DATABASE_URL}
+            - name: KEYCLOAK_ADMIN_CLIENT_SECRET
               valueFrom:
-                secretKeyRef:
-                  name: postgres-secret
-                  key: POSTGRES_PASSWORD
-
-            - name: POSTGRES_DB
+                secretKeyRef: {name: keycloak-client, key: KEYCLOAK_ADMIN_CLIENT_SECRET}
+            - name: KEYCLOAK_BROWSER_CLIENT_SECRET
               valueFrom:
-                secretKeyRef:
-                  name: postgres-secret
-                  key: POSTGRES_DB
-
-          command: ["sh", "-c"]
-          args:
-            - exec ./api -pgsock "postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres-service:5432/${POSTGRES_DB}?sslmode=disable"
+                secretKeyRef: {name: keycloak-browser, key: KEYCLOAK_BROWSER_CLIENT_SECRET}
+            - name: BROWSER_TOKEN_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef: {name: browser-sessions, key: BROWSER_TOKEN_ENCRYPTION_KEY}
+            - name: KEYCLOAK_ENROLLMENT_CLIENT_ID
+              value: emergency-enrollment
+            - name: KEYCLOAK_ENROLLMENT_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: {name: keycloak-enrollment, key: KEYCLOAK_ENROLLMENT_CLIENT_SECRET}
+          readinessProbe:
+            tcpSocket: {port: http}
+            initialDelaySeconds: 5
+          livenessProbe:
+            tcpSocket: {port: http}
+            initialDelaySeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}

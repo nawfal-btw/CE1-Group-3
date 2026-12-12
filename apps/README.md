@@ -1,33 +1,462 @@
 # Emergency Coordination API
 
-Start the local API, Keycloak, and PostgreSQL stack:
+The API uses Keycloak for signed access-token authentication. Application PostgreSQL
+owns operational roles, agencies, coalitions and active-account eligibility. Keycloak
+and the application have **separate PostgreSQL instances, credentials and volumes**.
+The current public client/password-grant fixtures are an isolated API baseline;
+the separate browser client uses the Go code/PKCE BFF and PostgreSQL sessions below.
+Browser logout revokes locally before navigating to Keycloak for SSO termination.
+Device binding remains later work.
 
-```sh
-docker compose up --build
+## Private HTTPS Compose deployment
+
+Use a new explicit Compose project and a protected, locally ignored environment file
+populated from `.env.example`. Replace every `REPLACE` value. Generate distinct random
+URL-safe secrets (for example 48 hexadecimal characters); do not reuse seed passwords.
+Never commit the populated file, resolved Compose output, tokens or generated Secrets.
+Existing committed development defaults in legacy files require team coordination;
+they have not been rotated or established as safe.
+
+The current isolated fixture uses distinct assigned Tailscale hostnames:
+
+- API: `https://chub.tail0d586b.ts.net`
+- Keycloak: `https://ce1-keycloak.tail0d586b.ts.net`
+- Exact issuer: `https://ce1-keycloak.tail0d586b.ts.net/realms/emergency`
+- Exact WebAuthn RP ID: `ce1-keycloak.tail0d586b.ts.net`
+
+Windows Serve forwards application HTTPS443 to `127.0.0.1:24010`. The opt-in
+`compose.tailscale.yaml` adds one dedicated userspace Tailscale node for Keycloak.
+It serves HTTPS443 to `http://keycloak:8080` over a private Docker bridge. Keycloak
+has no published host port, and the old Windows8443 handler has been removed. No
+NGINX, Funnel, subnet routing, exit node or public exposure is configured. Certificates
+are managed by Tailscale; certificate-transparency records disclose the hostnames.
+Tailscale connectivity does not replace application authentication or authorization.
+
+From the repository root, normal startup of the already initialized fixture is:
+
+```powershell
+$tsComposeArgs = @('-p','ce1-r4-review','--env-file','infra/auth/local/r4/runtime.env',
+  '-f','apps/compose.yaml','-f','apps/compose.tailscale.yaml')
+docker compose @tsComposeArgs config --quiet
+docker compose @tsComposeArgs up -d --no-deps --pull never keycloak-tailscale keycloak api
 ```
 
-The services are available at:
+The databases must already be running. For a separately approved fresh project, full
+Compose startup also initializes the databases, migrations and demonstration seed.
+Do not rerun development seeding over existing business records. Always use the same
+explicit project and persistent volumes for an existing deployment.
 
-- API: `http://localhost:4000`
-- Keycloak: `http://localhost:8080` (`admin` / `admin`)
-- PostgreSQL: `localhost:5432` (`emergency` / `emergency`)
+For initial node registration only, set `KEYCLOAK_TS_HOSTNAME` to an approved unused
+name and run `tailscale login` inside the new container. Complete registration
+interactively; no auth key is required. Verify its actual DNSName and CertDomains before
+setting Keycloak's public origin/RP. Never blindly reuse this machine's hostname or
+copy its state to another node. Keep `/var/lib/tailscale` in its named Docker volume;
+`TS_AUTH_ONCE=true` preserves registration across normal restarts. Do not re-run login
+on a healthy tagged server. No TUN device, privileged mode or NET_ADMIN is required.
+The read-only Serve directory uses native `${TS_CERT_DOMAIN}` substitution.
 
-The realm includes development users for each API role. Each password matches its username:
+The administrator-applied policy tags only the dedicated node `tag:ce1-keycloak`,
+preserves member-to-member connectivity, permits members to that tag only on TCP443,
+and grants no initiated peer connections from it. Replies work normally. Policy and
+tag changes require administrator approval; the policy copy/state/registration links
+stay local and ignored. Tailscale SSH and route acceptance are disabled on this node.
+The node joins only `keycloak-ingress`; it receives neither database credentials nor
+either database network. Keycloak joins that bridge and its own database network;
+the API uses its application network and outbound HTTPS to the external issuer.
 
-- `dispatcher`
-- `responder`
-- `calltaker`
-- `siteadmin`
+For another machine, configure its actual distinct HTTPS origins and RP hostname.
+HTTPS/MagicDNS and suitable private access permissions must already be enabled. Stop
+if DNS, certificate trust or permissions fail; never use an HTTP issuer or disable TLS
+verification. The final Kubernetes design uses separate Operator ingress endpoints,
+not this opt-in local container topology. Any future hostname handoff must preserve
+the RP hostname or coordinate fresh passkey enrollment without deleting credentials.
 
-Obtain a dispatcher token with:
+Compose starts both healthy databases, runs the existing application migration job,
+then the development seed job, and starts Keycloak/API. Only application jobs join the
+application database network; only Keycloak joins its database network. Neither database
+publishes a host port. The two database networks are internal; separate private
+service/ingress bridges allow the required outbound traffic. Credentials are environment-supplied; the realm seed uses native
+Keycloak environment placeholders. Startup import **skips an existing realm**: editing
+the seed does not update a populated realm or replace a backup.
 
-```sh
-curl -X POST http://localhost:8080/realms/emergency/protocol/openid-connect/token \
-  -H 'Content-Type: application/x-www-form-urlencoded' \
-  -d client_id=emergency-api \
-  -d username=dispatcher \
-  -d password=dispatcher \
-  -d grant_type=password
+Keycloak uses `start --import-realm`, a fixed full external HTTPS hostname,
+`KC_PROXY_HEADERS=xforwarded`, and private backend HTTP. Health uses management port9000
+inside the container; this port is neither published nor routed by Serve. The admin
+console/API remain authenticated endpoints on the private Keycloak origin. The API
+uses its image entrypoint and port4000. `KEYCLOAK_CLIENT_ID=emergency-api` is required
+alongside issuer, JWKS URL and audience; administration uses `emergency-api-admin`.
+
+The trusted proxy boundary is the loopback binding/private container network and the
+trusted development host. Serve overwrites forwarded host/protocol/client address;
+Keycloak's fixed hostname pins external URLs. Current-host probes confirmed that spoofed
+forwarded host, protocol, port and standard Forwarded values do not change discovery
+or authorization redirect origins. Do not expose backend ports on other interfaces.
+The API accepts browser HTTPS directly or from `BROWSER_TRUSTED_PROXIES` only: exact
+source CIDRs for the verified final proxy hop, exact public Host and exactly one
+`X-Forwarded-Proto: https`. Serve must overwrite forwarding headers. Forwarded-For
+and forwarded host are never authentication trust inputs. Do not copy a broad Docker
+or tailnet subnet into this allowlist; verify the actual hop for each deployment.
+
+Internal proxy-to-service HTTP and database connections are plaintext within the
+restricted MVP boundary. This does not protect against a compromised host/container
+or privileged infrastructure operator; revisit transport encryption when that boundary
+changes. Compose's database users own only their dedicated instances; runtime/migration
+privilege separation is a future hardening item, not an implemented guarantee.
+
+## Verification and limitations
+
+The isolated R.5B.1 fixture verified separate trusted HTTPS hostnames, exact issuer,
+API-container TLS/database separation, native Keycloak cookies, restricted peer
+access and restart persistence. New-RP passkey enrollment and the browser-client
+flow succeeded interactively; the preserved old-RP credentials were not modified.
+
+R.5B.2 adds the actual BFF. Signed-token/HTTP tests and isolated PostgreSQL tests
+cover callback binding/replay, expiry, atomic replacement/rollback and revocation.
+Live fixture checks cover all four PostgreSQL roles, current role/agency changes,
+archived-account denial, CSRF, browser vehicle restrictions, API restart persistence,
+logout/replay, all seven assigned endpoints and existing bearer/business workflows.
+Interactive WebAuthn BFF login, the authenticated dispatcher profile, hashed-session
+persistence, profile access after API restart and actual application-cookie absence
+on Keycloak requests were verified. A focused logout retry confirmed an active
+session was deleted, followed by profile401. The first longer attempt had expired
+before logout and was correctly treated as inconclusive for revocation.
+R.5C.1 also verified two real automatic renewals over more than eleven minutes,
+including renewal after an API restart, with the original session/deadline unchanged.
+Two independent backend test instances verified PostgreSQL renewal serialization
+and logout concurrency.
+Kubernetes remains offline-rendered only. Archived-account operational denial is403;
+invalid authentication is401; browser authentication-store outages are503.
+
+## Browser authentication foundation (R.5A)
+
+`emergency-browser` is separate from the unchanged operational `emergency-api` client.
+It is confidential, code-flow only, with mandatory PKCE S256 and exact callback
+`APP_PUBLIC_ORIGIN/auth/callback`. There are no wildcard callbacks or web origins;
+a server-side BFF does not require CORS. Post-logout redirect is exactly the application
+root. Password, implicit, service-account, device, CIBA and token-exchange grants are
+disabled. Tokens carry the API audience and subject, not operational roles/groups.
+The existing bearer validator still accepts only its configured operational client;
+The BFF validates browser tokens in a separate code-flow profile; it does not broaden
+the operational bearer authorized-client allowlist.
+
+Supply a separate `KEYCLOAK_BROWSER_CLIENT_SECRET` and `KEYCLOAK_WEBAUTHN_RP_ID`
+(the Keycloak DNS hostname, without scheme or port) alongside the existing environment
+values. The seed includes a client-specific required username -> passwordless WebAuthn
+flow, with user verification required and no Cookie/password/alternative execution.
+The default realm browser flow and existing operational/provisioning clients remain
+unchanged. Use supported Admin REST operations for an initialized realm: startup import
+will not apply these changes to it. Do not reset the realm to synchronize the seed.
+
+The isolated R.4 realm was updated and verified through Admin REST. A new synthetic
+account enrolled a passkey under supervision and authenticated interactively through
+the browser client. Its bootstrap password credential was then removed (before that
+browser-client test). The initial R.5A callback rejection predated BFF implementation. R.5B.2 mounts the
+real callback and sessions; do not interpret the earlier R.5A test as browser-session
+verification. No original user, passkey, realm signing key or persistent environment
+was replaced. Do not add test users or private enrollment material to the seed.
+
+Approved future policy: all four PostgreSQL operational roles may use browser login;
+access tokens last five minutes, application sessions at most twelve hours, server-side
+renewal, thirty-minute human-inactivity lock with WebAuthn unlock, local revocation
+before Keycloak logout. Client access lifespan300, idle1800 and maximum43200 are set.
+The realm SSO parent maximum was increased from36000 to43200 because it caps client
+sessions; idle1800 and unrelated lifetimes remain unchanged. Refresh tokens are enabled
+for this client; realm refresh-token reuse revocation remains unchanged (disabled).
+R.5C.1 implements on-demand renewal and PostgreSQL coordination. Current refresh-token
+reuse policy is documented below; R.5C.2 adds persisted human-inactivity locking and same-user WebAuthn unlock.
+Polling must not be treated as human activity.
+
+Employee enrollment is administrator-supervised after identity verification. Strong
+generated passwords remain in Keycloak; normal browser login and unlocking use only
+passkeys. Administrator-assigned required actions authorize additional/replacement
+passkeys. Password deletion, automatic expiry, single-use bootstrap and manual enrollment
+completion are not required. R.5D.2 implements the backend contracts below; physical
+verification of this integrated phase is recorded separately in the local handoff.
+
+Current application and Keycloak cookies have separate hostnames. Use Secure, HttpOnly,
+host-only application cookies without a broad Domain attribute. Different ports alone
+never isolate cookies. Exact Origin checks protect cookie-authenticated mutations;
+actual BFF browser-cookie isolation was also confirmed manually in browser Network.
+Existing old-RP credentials are retained, but cannot simply be reassigned to the new RP.
+
+Browser responder admission must not grant vehicle-bound mutations. R.5B.2 enforces an
+explicit browser-credential restriction within the current authorization architecture;
+R.7 will replace that restriction with verified responder/vehicle/terminal binding.
+Existing bearer vehicle operations still lack that future device boundary and are
+not ready for unrestricted operational deployment.
+
+## Browser BFF (R.5B.2)
+
+- `POST /auth/login`: exact HTTPS application Host and Origin; five-minute hashed
+  state/browser/nonce transaction; confidential code exchange with PKCE S256.
+- `GET /auth/callback`: strict unique parameters, atomic browser-bound consumption,
+  shared JWKS signature/issuer verification, separate ID/access audience/type/client
+  checks, nonce and matching UUID subject. No caller-selected redirects. Success
+  redirects to the existing `GET /api/v1/me` profile until frontend integration.
+- `GET /api/v1/me`: the existing profile contract, authenticated by cookie or the
+  existing bearer mechanism. No duplicate `/auth/me`. Responses are `no-store`.
+- `POST /auth/logout`: exact HTTPS Host/Origin; delete the presented application
+  session before clearing its cookie. Idempotent; database failure returns503 and
+  preserves the cookie. Pending login cookies are unaffected. Success returns303 to
+  validated client-ID Keycloak logout; SSO termination requires completion there.
+
+`auth.login_transactions` and `auth.sessions` are added by forward migration000002.
+Both reuse the application's existing GORM SQL pool, never Keycloak's database.
+Only hashed opaque session identifiers and direct `users.id` linkage are stored;
+PostgreSQL role, agency and eligibility are resolved on every protected request.
+No role/group/agency snapshots, identity mapping table or automatic user creation.
+Replacement inserts/deletes within one READ COMMITTED transaction. Missing previous
+sessions are acceptable; concurrent successful logins can create distinct sessions.
+A lost COMMIT acknowledgement is uncertain: no cookie is issued and no automatic
+retry is attempted; it does not prove that the old session survived.
+
+Session cookies are `__Host-ce1-session`, Secure, HttpOnly, SameSite=Lax, Path=/,
+without Domain; the five-minute binding cookie is `__Host-ce1-login`. A new random
+session replaces the old one only after commit. Malformed/duplicate cookies and
+mixed cookie+Authorization requests are rejected without credential fallback.
+Cookie mutations require exactly one matching Origin; native bearer requests do not.
+Authentication responses are no-store/no-referrer; no token material reaches JS.
+
+The absolute session ceiling is twelve hours. R.5C.1 renews tokens server-side on
+requests when roughly thirty seconds remain, or when a later request needs renewal.
+Active usage requires no five-minute login redirect or browser token management.
+The cookie lasts until the original absolute deadline; renewal never extends it.
+Access and ID tokens are transient. `refresh_credentials` stores an AES-256-GCM
+encrypted refresh credential and original validation metadata; ciphertext is bound to
+the session, user and configured issuer/client. PostgreSQL roles/agencies remain current.
+
+Only renewal takes a session-row lock, with a five-second operation deadline. Waiting
+API instances re-read refreshed state; logout uses the same database serialization
+and renewal cannot recreate a deleted session. Invalid refresh grants revoke locally;
+transient failures preserve the row, allowing only an existing unexpired proof or503.
+No automatic retry follows an uncertain refresh/commit outcome. Keycloak currently
+has refresh-token revocation disabled: replacement tokens are saved, but one-use
+rotation is not enforced. Changing that setting needs a reviewed ambiguity policy.
+
+Set `BROWSER_TOKEN_ENCRYPTION_KEY` to base64-encoded independent random32bytes in
+protected configuration, identical across replicas/restarts. Never generate a new key
+on startup. The Kubernetes `browser-sessions` Secret supplies it to the API only.
+Key replacement/loss requires coordinated reauthentication; no automatic key rotation.
+Forward migration000003 adds only the encrypted column. Existing sessions lacking
+credentials require one fresh login; migrations000001/000002 remain unchanged.
+
+R.5C.2 enforces thirty-minute inactivity separately from token renewal, as below.
+R.5C.3 adds RP-initiated Keycloak logout. Without requests, Keycloak online refresh
+credentials can expire at its thirty-minute idle
+limit and require fresh authentication. No offline tokens or background worker are used.
+Expired records cannot authorize before eventual cleanup; no cleanup worker is added.
+
+Set `APP_PUBLIC_ORIGIN`, `KEYCLOAK_BROWSER_CLIENT_ID=emergency-browser`, its independent
+`KEYCLOAK_BROWSER_CLIENT_SECRET`, the encryption key above, and narrowly verified `BROWSER_TRUSTED_PROXIES`.
+Keep secrets in the existing protected environment file/Secrets, never CLI flags.
+For an initialized fixture, run its existing migration job against the verified
+application database before rebuilding **only** the API; do not rerun seeding.
+Do not apply the down migration while sessions are in use: it drops only auth tables.
+
+Browser responders retain existing read visibility but cannot man/unman vehicles,
+accept/reject/complete/cancel assignments or mutate crew. Dispatcher cancellation
+remains permitted by existing business rules. Legacy bearer vehicle actions remain
+a development mechanism until R.7 verifies vehicle/device binding.
+
+## Activity and WebAuthn unlock (R.5C.2)
+
+Migration000004 backfills `last_activity_at_utc` from session creation and adds a
+nullable unlock-session binding to the existing one-time login transactions. Applied
+migrations remain unchanged. No lock flag, worker, extra role snapshot or new setting.
+At thirty minutes since recorded human activity, cookie-authenticated operations
+return401 with `{"error":"session_locked"}`. The row/cookie remain available for unlock.
+Ordinary reads, dashboard polling and automatic renewal never update human activity;
+locked sessions cannot renew or be revived by late activity signals.
+
+`POST /auth/activity` uses the existing cookie and exact HTTPS Host/Origin checks,
+rejects ambiguous credentials and checks current PostgreSQL eligibility. It returns204
+and records server time at most once per minute; repeated signals are coalesced without
+row updates. Activity never moves the absolute expiry. A conservative older activity
+time is safe and supported for isolated boundary tests; clients cannot supply timestamps.
+
+`POST /auth/unlock` requires the existing locked, absolute-unexpired session. It reuses
+state/nonce/browser binding/S256 and the required fresh WebAuthn flow. The callback
+requires the same UUID and current PG eligibility, then locks/rechecks the original
+row and atomically inserts a fresh opaque identifier/encrypted credentials and deletes
+the old row. Original creation and twelve-hour expiry are preserved. Missing/revoked/
+expired targets fail closed; deletion also removes pending unlock bindings. Normal
+login remains a separate fresh-login/account-switching operation.
+
+R.6 frontend contract: send empty same-origin POST `/auth/activity` only for actual
+keyboard/pointer/touch interaction, throttled to roughly once per minute. Do not send
+it from dashboard polls or token-renewal timers. No frontend activity code is added
+here. Coalescing may conservatively lock slightly early relative to the final physical
+interaction; it is not proof of human presence against malicious same-origin JS.
+On `session_locked`, stop protected operations and offer a top-level same-origin POST
+form to `/auth/unlock`; preserve the HttpOnly cookie. Do not substitute ordinary login
+for unlocking or automatically replay mutations. Ordinary401 requires fresh login;
+absolute-expired sessions cannot unlock. Existing `/api/v1/me` remains the sole profile.
+Logout works while active or locked. R.5C.3 deletes the application session and clears
+its cookie before returning303 to the validated Keycloak end-session endpoint.
+R.6 must submit a top-level same-origin POST form to `/auth/logout`, rather than
+fetch-following the cross-origin redirect. Keycloak may require confirmation.
+The fixed client-ID logout uses the registered application-root return URI, with no
+ID-token hint. Abandoning confirmation or a Keycloak outage leaves local access revoked,
+but provider SSO termination remains unconfirmed. Database failure returns503 without
+cookie clearing or redirect. No front-channel/back-channel infrastructure is added.
+
+Isolated verification used an aged activity timestamp instead of waiting thirty minutes;
+the real browser then rejected profile/late activity, required a fresh same-user passkey,
+and rotated the session without changing creation or absolute expiry. A controlled
+proof-expiry trigger verified real renewal after unlock without recording activity.
+Different-user, expired/revoked target and concurrency failures are automated tests.
+
+## Kubernetes alignment (templates, not a deployed environment)
+
+The existing manifests now use API port4000 and the image entrypoint without a shell.
+Independent PostgreSQL controllers/claims and ClusterIP services isolate the databases.
+The pinned Keycloak image uses the same realm import and private management probes.
+`app-migrate` runs once before API replicas; API TCP probes establish listener readiness
+only, not full database/Keycloak health. Choose an appropriate API image/tag per cluster.
+
+No cluster context or operator installation was available during R.4. Offline YAML
+rendering is not API-server schema validation or a runtime test. Before deployment,
+coordinate a fresh namespace, storage class, image availability, Secret delivery,
+NetworkPolicy-enforcing CNI and approved Tailscale Kubernetes Operator installation.
+Do not apply these manifests to existing PVCs or workloads without a transition plan.
+
+Create these resources privately in that namespace (no secret values belong in Git):
+
+| Resource | Required contract |
+| --- | --- |
+| Secret `app-database` | POSTGRES_DB, POSTGRES_USER, POSTGRES_PASSWORD and DATABASE_URL targeting postgres-service:5432, same application database |
+| Secret `keycloak-database` | Independent POSTGRES_DB=ce1_keycloak, POSTGRES_USER and POSTGRES_PASSWORD |
+| Secret `keycloak-bootstrap` | KC_BOOTSTRAP_ADMIN_USERNAME and KC_BOOTSTRAP_ADMIN_PASSWORD |
+| Secret `keycloak-client` | KEYCLOAK_ADMIN_CLIENT_SECRET, available to API and Keycloak only |
+| Secret `keycloak-browser` | Independent KEYCLOAK_BROWSER_CLIENT_SECRET for the confidential browser client |
+| Secret `keycloak-enrollment` | Independent KEYCLOAK_ENROLLMENT_CLIENT_SECRET, available to API and Keycloak only |
+| Secret `browser-sessions` | BROWSER_TOKEN_ENCRYPTION_KEY: stable base64-encoded32randombytes, API only |
+| Secret `keycloak-fixtures` | Four DEV_*_PASSWORD values matching `.env.example`, synthetic seed accounts only |
+| ConfigMap `ce1-auth-config` | KC_HOSTNAME and KEYCLOAK_ADMIN_URL = full external Keycloak HTTPS origin; KEYCLOAK_WEBAUTHN_RP_ID = Keycloak DNS hostname without port; APP_PUBLIC_ORIGIN; KEYCLOAK_BROWSER_CLIENT_ID=emergency-browser; BROWSER_TRUSTED_PROXIES=verified final ingress-hop CIDRs; KEYCLOAK_ISSUER_URL = origin/realms/emergency; KEYCLOAK_JWKS_URL = issuer/protocol/openid-connect/certs; KEYCLOAK_AUDIENCE and KEYCLOAK_CLIENT_ID = emergency-api; KEYCLOAK_ADMIN_CLIENT_ID = emergency-api-admin |
+| ConfigMap `keycloak-realm` | Existing apps/keycloak/emergency-realm.json, preserving its filename |
+| ConfigMap `app-migrations` | Existing apps/db/migrations files, preserving filenames |
+
+Use the existing files to create ConfigMaps, rather than duplicating realm/migration
+SQL in manifests. Apply database claims/services/controllers and database policies;
+wait for readiness; run/wait for the migration Job; then deploy Keycloak and the API.
+Compose seed data is for demonstration; Kubernetes does not automatically seed it.
+Any required operational data initialization needs its own approved execution plan.
+
+`ingress.yaml.example` is an explicit template for two **new** operator-owned node
+names, not a claim that they exist. Do not reuse the Windows node name `chub`.
+Set public origins only after names are allocated and HTTPS verified; operator ingress
+uses443 for each separate hostname. No Funnel annotation is present. Label only the
+approved proxy namespace `ce1-ingress=tailscale` and verify actual proxy pod labels
+before applying backend ingress policies. Verify kubelet health probes and CNI behavior.
+Port9000 and both database services have no ingress routes. API outbound HTTPS to the
+external Keycloak origin must work from pods with certificate validation enabled.
+
+## Employee enrollment and credential management (R.5D.2)
+
+Site administrators manage only dispatchers/responders in their current PostgreSQL
+agency. Creating site administrators or call-takers through employee provisioning is
+rejected. PATCH retains the existing display-name update; Keycloak owns credentials
+and profile fields, while PostgreSQL owns operational role, agency and eligibility.
+
+`POST /api/v1/site-admin/agency/operators` accepts `firstName`, `lastName`, `username`,
+`email`, and `role`. The backend derives the display name and agency, generates a strong
+password, creates both records with the same UUID, and assigns passwordless registration.
+The201 response retains employee fields and adds `username`, `initialPassword` and
+`enrollmentPath: "/auth/enroll"`. Do not cache/log the response; disclose the password
+only through a secure administrator-supervised channel. It is not stored in PostgreSQL
+and is never returned by ordinary employee reads. Email is not automatically verified.
+
+R.6 must provide a common public enrollment page. It submits a top-level same-origin
+POST form to `/auth/enroll`; Keycloak's dedicated required-password flow collects the
+employee credentials and performs registration only when an administrator assigned it.
+The fixed `/auth/enrollment-return` discards the code and redirects to the public root;
+it creates no application session/cookies and makes no registration-success claim.
+The employee then uses normal passkey login. There is no manual activation step.
+The public frontend landing/enrollment UI is not implemented here.
+
+All browser and enrollment requests use authenticated PAR with explicit `kc_action=""`.
+Omitting that parameter does not prevent browser-added AIA in Keycloak26.3.3. Normal
+callbacks recognize single-valued Keycloak action/status metadata but never use it as
+authentication or enrollment evidence; unknown/duplicate parameters remain rejected.
+Login/unlock retain state, nonce, PKCE and browser binding. Enrollment never exchanges
+its code and its client is not an accepted operational API client. Account clients and
+the emergency-realm administration console are disabled; master administration remains
+available. Legacy native browser flow is disabled but its development password grant
+remains enabled until R.7. That grant remains an API-wide password-bypass limitation.
+
+Add `KEYCLOAK_ENROLLMENT_CLIENT_ID=emergency-enrollment` and an independent enrollment
+client secret. Realm import is only a fresh-install seed: existing realms require
+reviewed Admin REST updates; reimport/recreation is not a migration strategy.
+
+The following paths are relative to `/api/v1/site-admin/agency/operators/{operatorId}`:
+
+| Method/path | Contract |
+| --- | --- |
+| GET `/passkeys` | `passkeys: [{id,label,createdAt}]` and `registrationPending`; creation times are Keycloak epoch milliseconds |
+| POST `/passkeys/registration` | Authorize one pending registration;204 |
+| DELETE `/passkeys/registration` | Cancel authorization and terminate sessions, retaining password;204 |
+| DELETE `/passkeys/{credentialId}` | Revoke only the selected passkey and terminate sessions; idempotent204 |
+| POST `/passkeys/recovery` | Revoke passwordless credentials/sessions and authorize replacement, retaining password;204 |
+| POST `/password` | Explicit reset only; returns a newly generated `initialPassword` once |
+| POST `/archive` or `/restore` | Existing200 employee response; preserve UUID/history and never restore old credentials/sessions |
+
+Credential responses use no-store/no-referrer. No private credential data, keys or
+inferred authenticator device types are returned. Frontend rendering must escape labels.
+Cross-agency targets return404; unauthorized roles403; incomplete provider/store operations
+503; a simultaneous employee security operation409. Retry the same authorized mutation
+after a503; failed recovery deliberately leaves browser admission blocked. Recovery does
+not silently reset passwords, particularly existing responder credentials.
+
+Migration000005 adds only browser admission blocking and a not-before cutoff on users.
+Recovery atomically blocks/deletes sessions, then performs Keycloak operations outside
+SQL transactions. Success advances the cutoff using PostgreSQL time after acquiring the
+user lock. Failure stays blocked. A namespaced per-user advisory lock serializes admin
+operations across replicas; concurrent requests fail409. Admission locks users before
+sessions. The strictly increasing start cutoff also acts as an operation ownership
+token: completion must match it, so a stale operation cannot unblock a newer one if
+the advisory-lock connection is lost. No extra column or enrollment state is used.
+Admission checks the original DB-generated login timestamp. Renewal locks only its
+session row. Ordinary delayed callbacks cannot recreate sessions across recovery/restore.
+Apply000005 before this API; stop the API before rollback, which removes these guards.
+These are not enrollment-completion fields and do not revoke native bearer tokens.
+Already-running requests and uncertain cross-system/network outcomes remain limitations;
+never blindly retry an uncertain COMMIT or claim distributed Keycloak/PostgreSQL atomicity.
+
+WebAuthn remains platform-independent, with no attachment/AAGUID restriction and user
+verification required. Multiple credentials are supported, but a provider may not retain
+two local entries as expected. Phone, hardware-key, sync and cross-device compatibility
+must be tested physically; the earlier browser surviving-passkey result is unresolved.
+
+## Environment transition and rollback
+
+Existing authentication and ce1-rasmus-review environments remain separate. This
+configuration deliberately names new volumes and must not silently take over their
+containers/data. Before a shared transition, inventory projects/PVCs, obtain protected
+logical backups and independently verify restoration. Coordinate application and
+Keycloak database migration separately, including UUID linkage, service credentials,
+realm import semantics and stable origins. Never assume existing data is disposable.
+
+To roll back only the R.5B.1 hostname cutover, first obtain approval and restore the
+saved RP using its complete existing passwordless policy object, changing only RP ID.
+Restore the old private origin/RP environment values, recreate only Keycloak with base
+Compose, verify its old HTTPS administration and restore the former Windows8443 handler:
+
+```powershell
+docker compose -p ce1-r4-review --env-file infra/auth/local/r4/runtime.env -f apps/compose.yaml up -d --no-deps --pull never keycloak
+tailscale serve --bg --https=8443 http://127.0.0.1:28090
+docker compose -p ce1-r4-review --env-file infra/auth/local/r4/runtime.env -f apps/compose.yaml up -d --no-deps --pull never --no-build api
+docker compose @tsComposeArgs stop keycloak-tailscale
 ```
 
-Database migrations and development seed data are applied automatically. To recreate the stack and all local data, run `docker compose down -v` before starting it again.
+If new administration is unavailable, restore base-only Keycloak first, then use fresh
+old-origin administration to restore RP policy. Keep Windows application443 unchanged.
+Keep the reviewed restricted tailnet policy, node identity, all credentials and volumes;
+rolling back the hostname does not require restoring allow-all access. Do not use global
+Serve reset, `down -v`, automatic database restoration or shared credential rotation.
+Existing environments and records must never be treated as disposable.
+
+References: [Keycloak hostname](https://www.keycloak.org/server/hostname),
+[proxy boundary](https://www.keycloak.org/server/reverseproxy),
+[realm imports](https://www.keycloak.org/server/importExport),
+[Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve),
+[operator ingress](https://tailscale.com/docs/kubernetes-operator/ingress).

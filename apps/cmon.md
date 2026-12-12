@@ -114,7 +114,7 @@ Migrations are the authoritative persistence contract. Domain and transport conc
 - Only the current owner updates canonical incident fields, resolves, cancels, or closes the incident.
 - Call-takers and dispatchers can read incidents owned by agencies sharing at least one coalition with their own agency.
 - An agency becomes involved when one of its resources is requested. A rejected request revokes that request's visibility from the responder logged into the requested resource. Accepted or completed involvement remains visible for the incident lifetime.
-- A responder becomes involved only after accepting an assignment, or when registered in its active crew.
+- A responder becomes involved only after accepting an assignment, or when registered in its active crew. The responder who completes an assignment retains read-only incident visibility for the incident's lifetime; this does not preserve assignment, crew or incident mutation rights.
 
 ### Lifecycle
 
@@ -140,6 +140,7 @@ Owners may patch canonical incident fields in Open, In Progress, Resolved, and C
 - Archiving prevents selection and new assignments.
 - Archiving a vehicle sets its operational status to nonoperational.
 - Site administrators administer only resources in their agency.
+- Call-takers cannot use global resource listings, but may use agency-nested resource listings within their normal agency visibility scope.
 
 ### Operators
 
@@ -164,6 +165,7 @@ Owners may patch canonical incident fields in Open, In Progress, Resolved, and C
 - Before acceptance, only the responder logged into the requested resource's terminal may accept or reject the request. The dispatcher owner may view and cancel it.
 - Acceptance records that responder as the accepting responder and makes them involved in the incident. Only the accepting responder may complete or cancel the assignment or add or remove active crew members.
 - Acceptance automatically adds the accepting responder to the assignment's active crew.
+- Crew additions require an active, non-archived responder from the vehicle's own agency; shared coalition membership alone is insufficient. Only the accepting responder may add or remove crew, and only while the assignment is accepted. Historical crew records are preserved.
 - A dispatcher may cancel an assignment in either requested or accepted state.
 
 ## API
@@ -217,7 +219,7 @@ All collection endpoints apply scope first, then filters. Filters may narrow but
 | GET | `/api/v1/ops/resources/{resourceId}/assignments` | Scoped resource history. |
 | GET | `/api/v1/ops/operators` | Scoped operators. Filters: `agencyId`, `role`, `availability`, `limit`, `cursor`. |
 | GET | `/api/v1/ops/operators/{operatorId}` | Scoped operator detail. |
-| GET | `/api/v1/ops/operators/{operatorId}/activeAssignment` | Scoped operator active assignment. |
+| GET | `/api/v1/ops/operators/{operatorId}/activeAssignment` | Requires both operator visibility and normal assignment visibility. |
 
 ### Site Administration
 
@@ -233,3 +235,47 @@ All collection endpoints apply scope first, then filters. Filters may narrow but
 | GET/PATCH | `/api/v1/site-admin/agency/operators/{operatorId}` | Read/update own operator, excluding role. |
 | POST | `/api/v1/site-admin/agency/operators/{operatorId}/archive` | Archive inactive operators. |
 | POST | `/api/v1/site-admin/agency/operators/{operatorId}/restore` | Restore operators. |
+
+
+### R.4 deployment boundary
+
+Tailscale Serve terminates private client HTTPS; loopback/private-network HTTP is
+accepted within the trusted MVP infrastructure boundary. Application and Keycloak
+use separate PostgreSQL instances, credentials, volumes and restricted database
+networks. PostgreSQL remains the operational authorization authority. This transport
+foundation is complemented by the R.5B.2 browser sessions below; vehicle/device
+authentication remains deferred.
+
+
+### R.5 browser policy
+
+Call-takers, dispatchers, site administrators and responders may authenticate through
+the browser; current operational role, agency and eligibility remain PostgreSQL-owned.
+The approved browser design uses Keycloak passwordless WebAuthn and a confidential
+code/PKCE BFF, server-only tokens and opaque PostgreSQL sessions. Session policy is
+five-minute access tokens, twelve-hour maximum, automatic renewal, thirty-minute human
+inactivity lock/WebAuthn unlock, then local revocation before Keycloak logout.
+R.5B.2 implements the code/PKCE BFF, hashed opaque PostgreSQL sessions, current PG
+identity resolution, exact same-origin cookie mutation checks and immediate local
+logout. The existing GET /api/v1/me is the session/profile endpoint. R.5C.1 renews signed tokens on demand using encrypted refresh credentials and shared
+PostgreSQL row locks. Normal active usage needs no five-minute reauthentication; the
+original twelve-hour deadline never moves. R.5C.2 enforces30minute human inactivity independently of renewal: ordinary requests
+and polls never count as activity. POST /auth/activity records eligible same-origin
+browser interaction with minute-level coalescing. Locked requests return401/session_locked;
+POST /auth/unlock requires fresh same-user WebAuthn and atomically rotates credentials
+without moving original creation/12h expiry. R.5C.3 revokes locally before a303 to
+Keycloak client-ID logout; R.6 must use a top-level same-origin POST form and handle
+provider confirmation. Local revocation survives abandoned/unavailable provider logout.
+R.6 must connect real interaction signals; no frontend activity implementation exists here.
+Browser sessions explicitly deny vehicle manning, responder assignment mutations and
+crew mutations; dispatcher cancellation remains allowed. Current bearer vehicle operations
+also lack the future R.7 terminal binding. Enrollment is administrator-supervised after
+identity verification. Strong generated passwords remain in Keycloak, but normal browser
+login/unlock stay passkey-only. Additional passkeys and recovery require own-agency
+site-administrator authorization. Confidential mandatory PAR pins an empty kc_action;
+account/alternative browser paths cannot offer self-service registration. R.5D.2 recovery
+blocks browser admission and revokes sessions before provider work; failure stays blocked
+for authorized retry. These browser guards do not revoke native bearer tokens (R.7).
+Local application/Keycloak ingress now uses
+distinct trusted HTTPS hostnames; the containerized Keycloak node is opt-in development
+infrastructure, separate from the intended Kubernetes Operator ingress topology.

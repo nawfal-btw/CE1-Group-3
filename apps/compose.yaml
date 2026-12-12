@@ -6,91 +6,126 @@ services:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "4000:4000"
+      - "127.0.0.1:${APP_HTTP_PORT:-4000}:4000"
     environment:
-      DATABASE_URL: postgres://emergency:emergency@postgres:5432/emergency?sslmode=disable
-      KEYCLOAK_ISSUER_URL: http://localhost:8080/realms/emergency
-      KEYCLOAK_JWKS_URL: http://keycloak:8080/realms/emergency/protocol/openid-connect/certs
+      DATABASE_URL: postgres://${APP_DB_USER:-ce1_app}:${APP_DB_PASSWORD:?Set a URL-safe application database password}@postgres:5432/${APP_DB_NAME:-ce1_app}?sslmode=disable
+      KEYCLOAK_ISSUER_URL: ${KEYCLOAK_PUBLIC_ORIGIN:?Set the external HTTPS Keycloak origin}/realms/emergency
+      KEYCLOAK_JWKS_URL: ${KEYCLOAK_PUBLIC_ORIGIN}/realms/emergency/protocol/openid-connect/certs
       KEYCLOAK_AUDIENCE: emergency-api
-      KEYCLOAK_ADMIN_URL: http://keycloak:8080
+      KEYCLOAK_CLIENT_ID: emergency-api
+      APP_PUBLIC_ORIGIN: ${APP_PUBLIC_ORIGIN:?Set the exact application HTTPS origin}
+      KEYCLOAK_BROWSER_CLIENT_ID: emergency-browser
+      KEYCLOAK_ENROLLMENT_CLIENT_ID: emergency-enrollment
+      KEYCLOAK_ENROLLMENT_CLIENT_SECRET: ${KEYCLOAK_ENROLLMENT_CLIENT_SECRET:?Set a separate enrollment client secret}
+      KEYCLOAK_BROWSER_CLIENT_SECRET: ${KEYCLOAK_BROWSER_CLIENT_SECRET:?Set the confidential browser client secret}
+      BROWSER_TOKEN_ENCRYPTION_KEY: ${BROWSER_TOKEN_ENCRYPTION_KEY:?Set an independent base64-encoded 32-byte session encryption key}
+      BROWSER_TRUSTED_PROXIES: ${BROWSER_TRUSTED_PROXIES:?Set verified Serve source CIDRs}
+      KEYCLOAK_ADMIN_URL: ${KEYCLOAK_PUBLIC_ORIGIN}
       KEYCLOAK_ADMIN_CLIENT_ID: emergency-api-admin
-      KEYCLOAK_ADMIN_CLIENT_SECRET: local-admin-secret
+      KEYCLOAK_ADMIN_CLIENT_SECRET: ${KEYCLOAK_ADMIN_CLIENT_SECRET:?Set the service-account client secret}
+    networks: [app-db, services]
     depends_on:
-      keycloak:
-        condition: service_healthy
-      seed:
-        condition: service_completed_successfully
+      keycloak: {condition: service_healthy}
+      seed: {condition: service_completed_successfully}
     restart: unless-stopped
 
   postgres:
-    image: postgres:17
-    ports:
-      - "5432:5432"
+    image: postgres:17.11-bookworm
     environment:
-      POSTGRES_DB: emergency
-      POSTGRES_USER: emergency
-      POSTGRES_PASSWORD: emergency
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
+      POSTGRES_DB: ${APP_DB_NAME:-ce1_app}
+      POSTGRES_USER: ${APP_DB_USER:-ce1_app}
+      POSTGRES_PASSWORD: ${APP_DB_PASSWORD:?Set the application database password}
+    volumes: [app_data:/var/lib/postgresql/data]
+    networks: [app-db]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U emergency -d emergency"]
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 20
+    restart: unless-stopped
+
+  keycloak-postgres:
+    image: postgres:17.11-bookworm
+    environment:
+      POSTGRES_DB: ${KEYCLOAK_DB_NAME:-ce1_keycloak}
+      POSTGRES_USER: ${KEYCLOAK_DB_USER:-ce1_keycloak}
+      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?Set a separate Keycloak database password}
+    volumes: [keycloak_data:/var/lib/postgresql/data]
+    networks: [keycloak-db]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
     restart: unless-stopped
 
   migrate:
     image: migrate/migrate:v4.18.3
-    volumes:
-      - ./db/migrations:/migrations:ro
-    command:
-      - -path=/migrations
-      - -database=postgres://emergency:emergency@postgres:5432/emergency?sslmode=disable
-      - up
+    volumes: [./db/migrations:/migrations:ro]
+    command: ["-path=/migrations", "-database=postgres://${APP_DB_USER:-ce1_app}:${APP_DB_PASSWORD}@postgres:5432/${APP_DB_NAME:-ce1_app}?sslmode=disable", "up"]
+    networks: [app-db]
     depends_on:
-      postgres:
-        condition: service_healthy
+      postgres: {condition: service_healthy}
     restart: "no"
 
   seed:
-    image: postgres:17
+    image: postgres:17.11-bookworm
     environment:
-      PGPASSWORD: emergency
-    volumes:
-      - ./db/seed.sql:/seed.sql:ro
-    command: ["psql", "-h", "postgres", "-U", "emergency", "-d", "emergency", "-v", "ON_ERROR_STOP=1", "-f", "/seed.sql"]
+      PGPASSWORD: ${APP_DB_PASSWORD}
+      PGUSER: ${APP_DB_USER:-ce1_app}
+      PGDATABASE: ${APP_DB_NAME:-ce1_app}
+    volumes: [./db/seed.sql:/seed.sql:ro]
+    command: ["psql", "-h", "postgres", "-v", "ON_ERROR_STOP=1", "-f", "/seed.sql"]
+    networks: [app-db]
     depends_on:
-      migrate:
-        condition: service_completed_successfully
+      migrate: {condition: service_completed_successfully}
     restart: "no"
 
   keycloak:
     image: quay.io/keycloak/keycloak:26.3.3
-    command: ["start-dev", "--import-realm"]
+    command: ["start", "--import-realm"]
     ports:
-      - "8080:8080"
+      - "127.0.0.1:${KEYCLOAK_HTTP_PORT:-8080}:8080"
     environment:
       KC_DB: postgres
-      KC_DB_URL: jdbc:postgresql://postgres:5432/emergency
-      KC_DB_USERNAME: emergency
-      KC_DB_PASSWORD: emergency
-      KC_HOSTNAME: http://localhost:8080
-      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_DB_URL: jdbc:postgresql://keycloak-postgres:5432/${KEYCLOAK_DB_NAME:-ce1_keycloak}
+      KC_DB_USERNAME: ${KEYCLOAK_DB_USER:-ce1_keycloak}
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
+      KC_HOSTNAME: ${KEYCLOAK_PUBLIC_ORIGIN}
+      KC_HOSTNAME_STRICT: "true"
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
       KC_HEALTH_ENABLED: "true"
-      KC_BOOTSTRAP_ADMIN_USERNAME: admin
-      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
-    volumes:
-      - ./keycloak/emergency-realm.json:/opt/keycloak/data/import/emergency-realm.json:ro
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-ce1_admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Set a bootstrap administrator password}
+      KEYCLOAK_ADMIN_CLIENT_SECRET: ${KEYCLOAK_ADMIN_CLIENT_SECRET}
+      KEYCLOAK_WEBAUTHN_RP_ID: ${KEYCLOAK_WEBAUTHN_RP_ID:?Set the Keycloak HTTPS hostname without scheme or port}
+      KEYCLOAK_BROWSER_CLIENT_SECRET: ${KEYCLOAK_BROWSER_CLIENT_SECRET:?Set a separate browser BFF client secret}
+      KEYCLOAK_ENROLLMENT_CLIENT_SECRET: ${KEYCLOAK_ENROLLMENT_CLIENT_SECRET:?Set a separate enrollment client secret}
+      APP_PUBLIC_ORIGIN: ${APP_PUBLIC_ORIGIN:?Set the external HTTPS application origin}
+      DEV_DISPATCHER_PASSWORD: ${DEV_DISPATCHER_PASSWORD:?Set a synthetic dispatcher password}
+      DEV_RESPONDER_PASSWORD: ${DEV_RESPONDER_PASSWORD:?Set a synthetic responder password}
+      DEV_CALLTAKER_PASSWORD: ${DEV_CALLTAKER_PASSWORD:?Set a synthetic call-taker password}
+      DEV_SITEADMIN_PASSWORD: ${DEV_SITEADMIN_PASSWORD:?Set a synthetic site administrator password}
+    volumes: [./keycloak/emergency-realm.json:/opt/keycloak/data/import/emergency-realm.json:ro]
+    networks: [keycloak-db, services]
     depends_on:
-      postgres:
-        condition: service_healthy
+      keycloak-postgres: {condition: service_healthy}
     healthcheck:
       test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9000; printf \"GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n\" >&3; read -r status <&3; [[ $$status == *\"200\"* ]]'"]
-      interval: 10s
+      interval: 5s
       timeout: 5s
-      retries: 18
+      retries: 30
       start_period: 20s
     restart: unless-stopped
 
+networks:
+  app-db:
+    internal: true
+  keycloak-db:
+    internal: true
+  services: {}
+
 volumes:
-  postgres_data:
+  app_data:
+  keycloak_data:

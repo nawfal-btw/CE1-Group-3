@@ -44,10 +44,9 @@ type ListResourcesResult struct {
 }
 
 type ResourceService struct {
-	repository     ResourceRepository
-	userRepository UserRepository
-	logger         *slog.Logger
-	tracer         trace.Tracer
+	repository ResourceRepository
+	logger     *slog.Logger
+	tracer     trace.Tracer
 }
 
 type ResourceRepository interface {
@@ -58,11 +57,8 @@ type ResourceRepository interface {
 }
 
 func (s ResourceService) ManResource(ctx context.Context, identity support.Identity, id uuid.UUID) (_ *ResourceResult, err error) {
-	user, err := loadUser(ctx, s.userRepository, identity)
-	if err != nil {
-		return nil, err
-	}
-	if err = support.Authorize(support.Role(user.Role), support.ActionManResource); err != nil {
+	user := identity
+	if err := support.Authorize(user, support.ActionManResource); err != nil {
 		return nil, err
 	}
 	resource, err := s.repository.GetResource(ctx, domain.ResourceID(id), domain.ResourceVisibilityScope{AgencyID: user.AgencyID})
@@ -72,7 +68,7 @@ func (s ResourceService) ManResource(ctx context.Context, identity support.Ident
 	if resource.AgencyID != user.AgencyID {
 		return nil, support.ErrUnauthorized
 	}
-	resource, err = s.repository.SetResourceManning(ctx, domain.ResourceID(id), user.ID)
+	resource, err = s.repository.SetResourceManning(ctx, domain.ResourceID(id), user.SubjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -80,32 +76,26 @@ func (s ResourceService) ManResource(ctx context.Context, identity support.Ident
 }
 
 func (s ResourceService) UnmanResource(ctx context.Context, identity support.Identity, id uuid.UUID) (_ *ResourceResult, err error) {
-	user, err := loadUser(ctx, s.userRepository, identity)
-	if err != nil {
+	user := identity
+	if err := support.Authorize(user, support.ActionManResource); err != nil {
 		return nil, err
 	}
-	if err = support.Authorize(support.Role(user.Role), support.ActionManResource); err != nil {
-		return nil, err
-	}
-	resource, err := s.repository.ClearResourceManning(ctx, domain.ResourceID(id), user.ID)
+	resource, err := s.repository.ClearResourceManning(ctx, domain.ResourceID(id), user.SubjectID)
 	if err != nil {
 		return nil, err
 	}
 	return fromDomainResource(resource), nil
 }
 
-func NewResourceService(repository ResourceRepository, userRepository UserRepository, logger *slog.Logger, tracer trace.Tracer) *ResourceService {
-	return &ResourceService{repository: repository, userRepository: userRepository, logger: logger.With("layer", "application"), tracer: tracer}
+func NewResourceService(repository ResourceRepository, logger *slog.Logger, tracer trace.Tracer) *ResourceService {
+	return &ResourceService{repository: repository, logger: logger.With("layer", "application"), tracer: tracer}
 }
 
 func (s ResourceService) GetOperationalResource(ctx context.Context, identity support.Identity, id uuid.UUID) (_ *ResourceResult, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.GetOperationalResource")
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
-	user, err := loadUser(ctx, s.userRepository, identity)
-	if err != nil {
-		return nil, err
-	}
-	if err = support.Authorize(support.Role(user.Role), support.ActionReadResources); err != nil {
+	user := identity
+	if err := support.Authorize(user, support.ActionReadResources); err != nil {
 		return nil, err
 	}
 	resource, err := s.repository.GetResource(ctx, domain.ResourceID(id), resourceVisibilityScope(user))
@@ -118,11 +108,8 @@ func (s ResourceService) GetOperationalResource(ctx context.Context, identity su
 func (s ResourceService) ListVisibleResources(ctx context.Context, identity support.Identity, input ListResourcesCommand) (_ *ListResourcesResult, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.ListVisibleResources")
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
-	user, err := loadUser(ctx, s.userRepository, identity)
-	if err != nil {
-		return nil, err
-	}
-	if err = support.Authorize(support.Role(user.Role), support.ActionReadResources); err != nil {
+	user := identity
+	if err := support.Authorize(user, support.ActionReadResources); err != nil {
 		return nil, err
 	}
 	filter, err := toListResourcesDom(user, input)
@@ -147,7 +134,7 @@ func (s ResourceService) ListVisibleResources(ctx context.Context, identity supp
 	return result, nil
 }
 
-func toListResourcesDom(user *domain.User, input ListResourcesCommand) (domain.ListResourcesDom, error) {
+func toListResourcesDom(user support.Identity, input ListResourcesCommand) (domain.ListResourcesDom, error) {
 	if input.Limit < 1 || input.Limit > 100 {
 		return domain.ListResourcesDom{}, fmt.Errorf("%w: limit must be between 1 and 100", ErrInvalidEntry)
 	}
@@ -174,7 +161,7 @@ func toListResourcesDom(user *domain.User, input ListResourcesCommand) (domain.L
 	return filter, nil
 }
 
-func resourceVisibilityScope(user *domain.User) domain.ResourceVisibilityScope {
+func resourceVisibilityScope(user support.Identity) domain.ResourceVisibilityScope {
 	return domain.ResourceVisibilityScope{AgencyID: user.AgencyID, IncludeCoalitions: true}
 }
 

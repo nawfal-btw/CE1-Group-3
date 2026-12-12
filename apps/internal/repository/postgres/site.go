@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
@@ -215,10 +216,24 @@ func (r *SiteRepository) CreateOperator(ctx context.Context, input *domain.Creat
 	if err != nil {
 		return nil, err
 	}
-	if err = r.db.WithContext(ctx).Table("users").Create(map[string]any{"id": operator.ID, "agency_id": operator.AgencyID, "name": operator.Name, "role": operator.Role}).Error; err != nil {
+	tx := r.db.WithContext(ctx).Begin()
+	if tx.Error != nil {
+		return nil, tx.Error
+	}
+	defer tx.Rollback()
+	if err = tx.Table("users").Create(map[string]any{"id": operator.ID, "agency_id": operator.AgencyID, "name": operator.Name, "role": operator.Role}).Error; err != nil {
 		return nil, err
 	}
-	return r.GetOperator(ctx, operator.ID, operator.AgencyID, true)
+	scoped := *r
+	scoped.db = tx
+	result, err := scoped.GetOperator(ctx, operator.ID, operator.AgencyID, true)
+	if err != nil {
+		return nil, err
+	}
+	if tx.Commit().Error != nil {
+		return nil, application.ErrProvisioningUncertain
+	}
+	return result, nil
 }
 func (r *SiteRepository) PatchOperator(ctx context.Context, input *domain.PatchOperatorDom) (*domain.Operator, error) {
 	var row userRow

@@ -3,8 +3,10 @@
 package http
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
@@ -22,6 +24,7 @@ type Handler struct {
 	siteAdminHandler  *SiteAdminHandler
 	userService       *application.UserService
 	authenticator     support.Authenticator
+	authHandler       *AuthHandler
 	logger            *slog.Logger
 	tracer            trace.Tracer
 	traceContext      propagation.TextMapPropagator
@@ -36,6 +39,7 @@ func NewHandler(
 	siteAdminHandler *SiteAdminHandler,
 	userService *application.UserService,
 	authenticator support.Authenticator,
+	authHandler *AuthHandler,
 	logger *slog.Logger,
 	tracer trace.Tracer,
 	traceContext propagation.TextMapPropagator) *Handler {
@@ -48,6 +52,7 @@ func NewHandler(
 		siteAdminHandler:  siteAdminHandler,
 		userService:       userService,
 		authenticator:     authenticator,
+		authHandler:       authHandler,
 		logger:            logger,
 		tracer:            tracer,
 		traceContext:      traceContext}
@@ -61,7 +66,14 @@ func (h Handler) Routes() http.Handler {
 	operationRoutes(mux, h)
 	siteAdminRoutes(mux, h)
 
-	return h.middleware(mux)
+	root := http.NewServeMux()
+	root.Handle("/", h.middleware(mux))
+	if h.authHandler != nil {
+		authRoutes := h.authHandler.Routes()
+		root.Handle("/auth", authRoutes)
+		root.Handle("/auth/", authRoutes)
+	}
+	return root
 }
 
 func operationRoutes(mux *http.ServeMux, h Handler) {
@@ -137,6 +149,12 @@ func siteAdminRoutes(mux *http.ServeMux, h Handler) {
 	mux.HandleFunc("PATCH /api/v1/site-admin/agency/operators/{operatorId}", h.siteAdminHandler.patchOperator)
 	mux.HandleFunc("POST /api/v1/site-admin/agency/operators/{operatorId}/archive", h.siteAdminHandler.archiveOperator)
 	mux.HandleFunc("POST /api/v1/site-admin/agency/operators/{operatorId}/restore", h.siteAdminHandler.restoreOperator)
+	mux.HandleFunc("GET /api/v1/site-admin/agency/operators/{operatorId}/passkeys", h.siteAdminHandler.passkeys)
+	mux.HandleFunc("POST /api/v1/site-admin/agency/operators/{operatorId}/passkeys/registration", h.siteAdminHandler.passkeyOperation("authorize"))
+	mux.HandleFunc("DELETE /api/v1/site-admin/agency/operators/{operatorId}/passkeys/registration", h.siteAdminHandler.passkeyOperation("cancel"))
+	mux.HandleFunc("POST /api/v1/site-admin/agency/operators/{operatorId}/passkeys/recovery", h.siteAdminHandler.passkeyOperation("recover"))
+	mux.HandleFunc("DELETE /api/v1/site-admin/agency/operators/{operatorId}/passkeys/{credentialId}", h.siteAdminHandler.passkeyOperation("revoke"))
+	mux.HandleFunc("POST /api/v1/site-admin/agency/operators/{operatorId}/password", h.siteAdminHandler.passkeyOperation("reset"))
 }
 
 // meResponse is GET /api/v1/me: identity claims plus the current user and agency profile.
@@ -183,14 +201,55 @@ func (h Handler) middleware(next http.Handler) http.Handler {
 	return h.tracingMiddleware(h.authMiddleware(next))
 }
 
-// authMiddleware validates the Keycloak token and stores its claims-derived identity.
+// authMiddleware validates the token and resolves current operational callers from PostgreSQL.
 // Authorization remains in application services.
 func (h Handler) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		identity, err := h.authenticator.Authenticate(r.Context(), r.Header.Get("Authorization"))
-		if err != nil {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		if r.URL.Path == "/api/v1/me" {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		identifier, cookieErr := secretCookie(r, sessionCookie)
+		authorizations := r.Header.Values("Authorization")
+		if cookieErr != nil || len(authorizations) > 1 || identifier != "" && len(authorizations) != 0 {
+			authError(w, http.StatusUnauthorized)
 			return
+		}
+		var identity support.Identity
+		var err error
+		if identifier != "" {
+			w.Header().Set("Cache-Control", "no-store")
+			if h.authHandler == nil || !h.authHandler.secureRequest(r) {
+				authError(w, http.StatusForbidden)
+				return
+			}
+			if r.Method != "GET" && r.Method != "HEAD" && r.Method != "OPTIONS" && !h.authHandler.sameOrigin(r) {
+				authError(w, http.StatusForbidden)
+				return
+			}
+			identity, err = h.authHandler.service.Session(r.Context(), identifier)
+		} else {
+			identity, err = h.authenticator.Authenticate(r.Context(), r.Header.Get("Authorization"))
+		}
+		if err != nil {
+			if errors.Is(err, application.ErrSessionLocked) {
+				authFailure(w, err)
+			} else if errors.Is(err, application.ErrAuthUnavailable) {
+				authError(w, http.StatusServiceUnavailable)
+			} else {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+			}
+			return
+		}
+		if identity.Browser || r.URL.Path == "/api/v1/me" || strings.HasPrefix(r.URL.Path, "/api/v1/ops/") || strings.HasPrefix(r.URL.Path, "/api/v1/site-admin/") {
+			identity, err = h.userService.ResolveIdentity(r.Context(), identity)
+			if err != nil {
+				if identifier != "" && !errors.Is(err, support.ErrUnauthorized) {
+					authError(w, http.StatusServiceUnavailable)
+				} else {
+					writeError(w, err)
+				}
+				return
+			}
 		}
 
 		r = r.WithContext(support.WithIdentity(r.Context(), identity))

@@ -93,12 +93,15 @@ func (r *OperatorRepository) ListOperators(ctx context.Context, filter domain.Li
 	return operators, next, nil
 }
 
-func (r *OperatorRepository) GetActiveAssignment(ctx context.Context, operatorID uuid.UUID) (_ *domain.Assignment, err error) {
+func (r *OperatorRepository) GetActiveAssignment(ctx context.Context, operatorID uuid.UUID, scope domain.AssignmentVisibilityScope) (_ *domain.Assignment, err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.GetOperatorActiveAssignment")
 	defer func() { support.EndSpan(span, err) }()
 	var row assignmentRow
-	err = r.orm.WithContext(ctx).Table("assignments AS a").
-		Joins("JOIN resources AS r ON r.id = a.resource_id").
+	query, visible := NewAssignmentRepository(r.orm, r.logger, r.tracer).assignmentVisibilityQuery(ctx, scope)
+	if !visible {
+		return nil, domain.ErrAssignmentNotFound
+	}
+	err = query.
 		Joins("LEFT JOIN assignment_crew_members AS cm ON cm.assignment_id = a.id AND cm.user_id = ? AND cm.left_at_utc IS NULL", operatorID).
 		Select("a.*, r.agency_id AS resource_agency_id").
 		Where("a.status = ? AND (a.accepted_by_user_id = ? OR cm.id IS NOT NULL)", domain.AssignmentStatusAccepted, operatorID).

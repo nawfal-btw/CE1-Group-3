@@ -1,0 +1,70 @@
+# Requires a NetworkPolicy-enforcing CNI. API/KC never share a database network.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: app-database
+spec:
+  podSelector:
+    matchLabels: {app: app-postgres}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: api}
+        - podSelector:
+            matchLabels: {app: app-migrate}
+      ports:
+        - {protocol: TCP, port: 5432}
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keycloak-database
+spec:
+  podSelector:
+    matchLabels: {app: keycloak-postgres}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: keycloak}
+      ports:
+        - {protocol: TCP, port: 5432}
+  egress: []
+---
+# Label the approved operator proxy namespace ce1-ingress=tailscale first.
+# Confirm actual proxy labels against the installed operator before applying.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-ingress
+spec:
+  podSelector:
+    matchLabels: {app: api}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {ce1-ingress: tailscale}
+          podSelector:
+            matchLabels: {tailscale.com/parent-resource-type: ingress}
+      ports:
+        - {protocol: TCP, port: 4000}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keycloak-ingress
+spec:
+  podSelector:
+    matchLabels: {app: keycloak}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {ce1-ingress: tailscale}
+          podSelector:
+            matchLabels: {tailscale.com/parent-resource-type: ingress}
+      ports:
+        - {protocol: TCP, port: 8080}

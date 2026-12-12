@@ -266,14 +266,17 @@ func (r *IncidentRepository) incidentVisibilityQuery(ctx context.Context, scope 
 	if scope.IncludeInvolvement {
 		visibility = append(visibility, `EXISTS (
 			SELECT 1 FROM assignments a
-			WHERE a.incident_id = i.id AND a.status = 'accepted' AND a.accepted_by_user_id = ?
+			WHERE a.incident_id = i.id AND (
+				(a.status = 'accepted' AND a.accepted_by_user_id = ?)
+				OR (a.status = 'completed' AND a.completed_by_user_id = ?)
+			)
 		) OR EXISTS (
 			SELECT 1 FROM assignment_crew_members cm
 			JOIN assignments a ON a.id = cm.assignment_id
 			WHERE a.incident_id = i.id AND a.status = 'accepted'
 			AND cm.user_id = ? AND cm.left_at_utc IS NULL
 		)`)
-		visibilityArgs = append(visibilityArgs, scope.UserID, scope.UserID)
+		visibilityArgs = append(visibilityArgs, scope.UserID, scope.UserID, scope.UserID)
 	}
 	if len(visibility) == 0 {
 		return query, false

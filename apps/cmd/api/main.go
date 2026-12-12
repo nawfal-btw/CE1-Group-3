@@ -28,10 +28,13 @@ type config struct {
 	db   struct {
 		dsn string
 	}
-	keycloak struct {
+	browser    struct{ origin, clientID, secret, trustedProxies, encryptionKey string }
+	enrollment struct{ clientID, secret string }
+	keycloak   struct {
 		issuerURL         string
 		jwksURL           string
 		audience          string
+		clientID          string
 		adminURL          string
 		adminClientID     string
 		adminClientSecret string
@@ -50,15 +53,30 @@ func main() {
 	flag.StringVar(&config.env, "environment", "development", "Environment[dev, staging, prod]")
 	// Both flags fill the same field: -db-dsn for local use, -pgsock because the Kubernetes
 	// deployment (k8s/api-deployment.yaml) passes it. Without flags, the environment is used.
-	flag.StringVar(&config.db.dsn, "db-dsn", defaultDSN(), "PostgreSQL DSN")
-	flag.StringVar(&config.db.dsn, "pgsock", defaultDSN(), "PostgreSQL DSN (same as -db-dsn)")
+	flag.StringVar(&config.db.dsn, "db-dsn", "", "PostgreSQL DSN (defaults to environment)")
+	flag.StringVar(&config.db.dsn, "pgsock", "", "PostgreSQL DSN (same as -db-dsn)")
 	flag.StringVar(&config.keycloak.issuerURL, "keycloak-issuer-url", os.Getenv("KEYCLOAK_ISSUER_URL"), "Keycloak issuer URL")
 	flag.StringVar(&config.keycloak.jwksURL, "keycloak-jwks-url", os.Getenv("KEYCLOAK_JWKS_URL"), "Keycloak JWKS URL")
 	flag.StringVar(&config.keycloak.audience, "keycloak-audience", os.Getenv("KEYCLOAK_AUDIENCE"), "Keycloak API audience")
+	flag.StringVar(&config.keycloak.clientID, "keycloak-client-id", os.Getenv("KEYCLOAK_CLIENT_ID"), "Keycloak authorized access-token client ID")
 	flag.StringVar(&config.keycloak.adminURL, "keycloak-admin-url", os.Getenv("KEYCLOAK_ADMIN_URL"), "Keycloak base URL used by the admin client")
 	flag.StringVar(&config.keycloak.adminClientID, "keycloak-admin-client-id", os.Getenv("KEYCLOAK_ADMIN_CLIENT_ID"), "Keycloak admin client ID")
-	flag.StringVar(&config.keycloak.adminClientSecret, "keycloak-admin-client-secret", os.Getenv("KEYCLOAK_ADMIN_CLIENT_SECRET"), "Keycloak admin client secret")
+	flag.StringVar(&config.keycloak.adminClientSecret, "keycloak-admin-client-secret", "", "Keycloak admin client secret (defaults to environment)")
 	flag.Parse()
+	if config.db.dsn == "" {
+		config.db.dsn = defaultDSN()
+	}
+	if config.keycloak.adminClientSecret == "" {
+		config.keycloak.adminClientSecret = os.Getenv("KEYCLOAK_ADMIN_CLIENT_SECRET")
+	}
+
+	config.browser.origin = os.Getenv("APP_PUBLIC_ORIGIN")
+	config.browser.clientID = os.Getenv("KEYCLOAK_BROWSER_CLIENT_ID")
+	config.browser.secret = os.Getenv("KEYCLOAK_BROWSER_CLIENT_SECRET")
+	config.browser.trustedProxies = os.Getenv("BROWSER_TRUSTED_PROXIES")
+	config.browser.encryptionKey = os.Getenv("BROWSER_TOKEN_ENCRYPTION_KEY")
+	config.enrollment.clientID = os.Getenv("KEYCLOAK_ENROLLMENT_CLIENT_ID")
+	config.enrollment.secret = os.Getenv("KEYCLOAK_ENROLLMENT_CLIENT_SECRET")
 
 	// should use real attributes not `nil`
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -107,6 +125,7 @@ func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, config 
 		IssuerURL: config.keycloak.issuerURL,
 		JWKSURL:   config.keycloak.jwksURL,
 		Audience:  config.keycloak.audience,
+		ClientID:  config.keycloak.clientID,
 	})
 	if err != nil {
 		return nil, err
@@ -122,25 +141,50 @@ func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, config 
 	assignmentHandler := transport.NewAssignmentHandler(assignmentService, logger, tracer)
 
 	operatorRepository := repository.NewOperatorRepository(db, logger, tracer)
-	operatorService := application.NewOperatorService(operatorRepository, userRepository, logger, tracer)
+	operatorService := application.NewOperatorService(operatorRepository, logger, tracer)
 	operatorHandler := transport.NewOperatorHandler(operatorService, logger, tracer)
 
 	resourceRepository := repository.NewResourceRepository(db, logger, tracer)
-	resourceService := application.NewResourceService(resourceRepository, userRepository, logger, tracer)
+	resourceService := application.NewResourceService(resourceRepository, logger, tracer)
 	resourceHandler := transport.NewResourceHandler(resourceService, logger, tracer)
 
 	agencyRepository := repository.NewAgencyRepository(db, logger, tracer)
-	agencyService := application.NewAgencyService(agencyRepository, resourceRepository, operatorRepository, userRepository, logger, tracer)
+	agencyService := application.NewAgencyService(agencyRepository, resourceRepository, operatorRepository, logger, tracer)
 	agencyHandler := transport.NewAgencyHandler(agencyService, logger, tracer)
 	userService := application.NewUserService(userRepository, logger, tracer)
 
 	siteRepository := repository.NewSiteRepository(db, logger, tracer)
+	authRepository, err := repository.NewAuthRepository(db)
+	if err != nil {
+		return nil, err
+	}
 	operatorProvisioner, err := support.NewKeycloakOperatorProvisioner(support.KeycloakAdminConfig{IssuerURL: config.keycloak.issuerURL, BaseURL: config.keycloak.adminURL, ClientID: config.keycloak.adminClientID, ClientSecret: config.keycloak.adminClientSecret})
 	if err != nil {
 		return nil, err
 	}
-	siteService := application.NewSiteService(siteRepository, userRepository, operatorProvisioner, logger, tracer)
+	siteService := application.NewSiteService(siteRepository, operatorProvisioner, authRepository, logger, tracer)
 	siteAdminHandler := transport.NewSiteAdminHandler(siteService, logger, tracer)
+
+	browserOIDC, err := support.NewBrowserOIDC(context.Background(), authenticator, support.BrowserOIDCConfig{
+		ClientID: config.browser.clientID, ClientSecret: config.browser.secret, RedirectURL: config.browser.origin + "/auth/callback"})
+	if err != nil {
+		return nil, err
+	}
+	enrollmentOIDC, err := support.NewBrowserOIDC(context.Background(), authenticator, support.BrowserOIDCConfig{ClientID: config.enrollment.clientID, ClientSecret: config.enrollment.secret, RedirectURL: config.browser.origin + "/auth/enrollment-return"})
+	if err != nil {
+		return nil, err
+	}
+	if config.enrollment.clientID == config.browser.clientID {
+		return nil, fmt.Errorf("enrollment and browser clients must differ")
+	}
+	authService, err := application.NewAuthService(authRepository, userService, browserOIDC, enrollmentOIDC, config.browser.encryptionKey, config.keycloak.issuerURL+"\n"+config.browser.clientID)
+	if err != nil {
+		return nil, err
+	}
+	authHandler, err := transport.NewAuthHandler(authService, config.browser.origin, config.keycloak.issuerURL, config.browser.trustedProxies)
+	if err != nil {
+		return nil, err
+	}
 
 	handler := transport.NewHandler(
 		agencyHandler,
@@ -151,6 +195,7 @@ func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, config 
 		siteAdminHandler,
 		userService,
 		authenticator,
+		authHandler,
 		logger,
 		tracer,
 		otel.GetTextMapPropagator(),

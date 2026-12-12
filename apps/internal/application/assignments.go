@@ -127,9 +127,9 @@ type TransactionManager interface {
 }
 
 type AssignmentService struct {
+	userRepository       UserRepository
 	assignmentRepository AssignmentRepository
 	incidentRepository   IncidentRepository
-	userRepository       UserRepository
 	transactionManager   TransactionManager
 	logger               *slog.Logger
 	tracer               trace.Tracer
@@ -144,9 +144,9 @@ func NewAssignmentService(
 	tracer trace.Tracer,
 ) *AssignmentService {
 	return &AssignmentService{
+		userRepository:       userRepository,
 		assignmentRepository: assignmentRepository,
 		incidentRepository:   incidentRepository,
-		userRepository:       userRepository,
 		transactionManager:   transactionManager,
 		logger:               logger.With("layer", "application"),
 		tracer:               tracer,
@@ -154,7 +154,7 @@ func NewAssignmentService(
 }
 
 func (s AssignmentService) GetAssignment(ctx context.Context, identity support.Identity, id uuid.UUID) (*AssignmentResult, error) {
-	user, err := s.assignmentUser(ctx, identity, support.ActionReadAssignments)
+	user, err := s.assignmentUser(identity, support.ActionReadAssignments)
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +166,7 @@ func (s AssignmentService) GetAssignment(ctx context.Context, identity support.I
 }
 
 func (s AssignmentService) ListAssignments(ctx context.Context, identity support.Identity, command ListAssignmentsCommand) (*ListAssignmentsResult, error) {
-	user, err := s.assignmentUser(ctx, identity, support.ActionReadAssignments)
+	user, err := s.assignmentUser(identity, support.ActionReadAssignments)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +207,7 @@ func (s AssignmentService) ListAssignments(ctx context.Context, identity support
 }
 
 func (s AssignmentService) RequestAssignment(ctx context.Context, identity support.Identity, command RequestAssignmentCommand) (*AssignmentResult, error) {
-	user, err := s.assignmentUser(ctx, identity, support.ActionRequestAssignment)
+	user, err := s.assignmentUser(identity, support.ActionRequestAssignment)
 	if err != nil {
 		return nil, err
 	}
@@ -215,10 +215,10 @@ func (s AssignmentService) RequestAssignment(ctx context.Context, identity suppo
 	if err != nil {
 		return nil, err
 	}
-	if incident.OwnerUserID != user.ID {
+	if incident.OwnerUserID != user.SubjectID {
 		return nil, support.ErrUnauthorized
 	}
-	assignment, err := s.assignmentRepository.RequestAssignment(ctx, &domain.RequestAssignmentDom{IncidentID: command.IncidentID, ResourceID: command.ResourceID, RequestedByUserID: user.ID, RequestNote: toDomainOption(command.RequestNote, func(value string) string { return value })})
+	assignment, err := s.assignmentRepository.RequestAssignment(ctx, &domain.RequestAssignmentDom{Scope: resourceVisibilityScope(user), IncidentID: command.IncidentID, ResourceID: command.ResourceID, RequestedByUserID: user.SubjectID, RequestNote: toDomainOption(command.RequestNote, func(value string) string { return value })})
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +226,7 @@ func (s AssignmentService) RequestAssignment(ctx context.Context, identity suppo
 }
 
 func (s AssignmentService) AcceptAssignment(ctx context.Context, identity support.Identity, command AcceptAssignmentCommand) (_ *AssignmentResult, err error) {
-	user, err := s.assignmentUser(ctx, identity, support.ActionRespondToAssignment)
+	user, err := s.assignmentUser(identity, support.ActionRespondToAssignment)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +236,7 @@ func (s AssignmentService) AcceptAssignment(ctx context.Context, identity suppor
 		if err != nil {
 			return err
 		}
-		updated, err := s.assignmentRepository.TransitionAssignment(tx, assignment.ID, domain.AssignmentActionAccept, user.ID, command.ETA)
+		updated, err := s.assignmentRepository.TransitionAssignment(tx, assignment.ID, domain.AssignmentActionAccept, user.SubjectID, command.ETA)
 		if err != nil {
 			return err
 		}
@@ -245,7 +245,7 @@ func (s AssignmentService) AcceptAssignment(ctx context.Context, identity suppor
 			return err
 		}
 		if incident.Status == domain.IncidentStatusOpen {
-			if _, err := s.incidentRepository.TransitionIncident(tx, incident.ID, domain.IncidentActionStart, user.ID); err != nil {
+			if _, err := s.incidentRepository.TransitionIncident(tx, incident.ID, domain.IncidentActionStart, user.SubjectID); err != nil {
 				return err
 			}
 		}
@@ -260,18 +260,15 @@ func (s AssignmentService) RejectAssignment(ctx context.Context, identity suppor
 }
 
 func (s AssignmentService) CancelAssignment(ctx context.Context, identity support.Identity, command CancelAssignmentCommand) (*AssignmentResult, error) {
-	user, err := loadUser(ctx, s.userRepository, identity)
-	if err != nil {
-		return nil, err
-	}
-	if err = support.Authorize(support.Role(user.Role), support.ActionCancelAssignment); err != nil {
+	user := identity
+	if err := support.Authorize(user, support.ActionCancelAssignment); err != nil {
 		return nil, err
 	}
 	assignment, err := s.assignmentRepository.GetAssignment(ctx, domain.AssignmentID(command.AssignmentID), assignmentVisibilityScope(user))
 	if err != nil {
 		return nil, err
 	}
-	if support.Role(user.Role) == support.RoleResponder && (assignment.AcceptedByUserID == nil || *assignment.AcceptedByUserID != user.ID) {
+	if user.Role == support.RoleResponder && (assignment.AcceptedByUserID == nil || *assignment.AcceptedByUserID != user.SubjectID) {
 		return nil, support.ErrUnauthorized
 	}
 	return s.transitionAssignment(ctx, identity, command.AssignmentID, support.ActionCancelAssignment, domain.AssignmentActionCancel, nil)
@@ -282,7 +279,7 @@ func (s AssignmentService) CompleteAssignment(ctx context.Context, identity supp
 }
 
 func (s AssignmentService) ListAssignmentCrew(ctx context.Context, identity support.Identity, command ListAssignmentCrewCommand) (*ListAssignmentCrewResult, error) {
-	user, err := s.assignmentUser(ctx, identity, support.ActionReadAssignments)
+	user, err := s.assignmentUser(identity, support.ActionReadAssignments)
 	if err != nil {
 		return nil, err
 	}
@@ -369,7 +366,7 @@ func decodeAssignmentCrewCursor(value string) (domain.AssignmentCrewCursor, erro
 }
 
 func (s AssignmentService) AddAssignmentCrewMember(ctx context.Context, identity support.Identity, command AddAssignmentCrewMemberCommand) (*AssignmentCrewMemberResult, error) {
-	user, err := s.assignmentUser(ctx, identity, support.ActionManageAssignmentCrew)
+	user, err := s.assignmentUser(identity, support.ActionManageAssignmentCrew)
 	if err != nil {
 		return nil, err
 	}
@@ -377,10 +374,23 @@ func (s AssignmentService) AddAssignmentCrewMember(ctx context.Context, identity
 	if err != nil {
 		return nil, err
 	}
-	if assignment.AcceptedByUserID == nil || *assignment.AcceptedByUserID != user.ID {
+	if assignment.AcceptedByUserID == nil || *assignment.AcceptedByUserID != user.SubjectID {
 		return nil, support.ErrUnauthorized
 	}
-	member, err := s.assignmentRepository.AddAssignmentCrewMember(ctx, &domain.AddAssignmentCrewMemberDom{AssignmentID: assignment.ID, UserID: command.UserID, AddedByUserID: user.ID})
+	if assignment.Status != domain.AssignmentStatusAccepted {
+		return nil, domain.ErrInvalidAssignmentState
+	}
+	target, err := s.userRepository.GetUser(ctx, command.UserID)
+	if err != nil {
+		return nil, err
+	}
+	if target.ArchivedAtUTC != nil {
+		return nil, domain.ErrNotFound
+	}
+	if support.Role(target.Role) != support.RoleResponder || target.AgencyID != assignment.ResourceAgencyID {
+		return nil, domain.ErrInvalidAssignment
+	}
+	member, err := s.assignmentRepository.AddAssignmentCrewMember(ctx, &domain.AddAssignmentCrewMemberDom{AssignmentID: assignment.ID, UserID: command.UserID, AddedByUserID: user.SubjectID})
 	if err != nil {
 		return nil, err
 	}
@@ -389,7 +399,7 @@ func (s AssignmentService) AddAssignmentCrewMember(ctx context.Context, identity
 }
 
 func (s AssignmentService) RemoveAssignmentCrewMember(ctx context.Context, identity support.Identity, command RemoveAssignmentCrewMemberCommand) (*AssignmentCrewMemberResult, error) {
-	user, err := s.assignmentUser(ctx, identity, support.ActionManageAssignmentCrew)
+	user, err := s.assignmentUser(identity, support.ActionManageAssignmentCrew)
 	if err != nil {
 		return nil, err
 	}
@@ -397,10 +407,13 @@ func (s AssignmentService) RemoveAssignmentCrewMember(ctx context.Context, ident
 	if err != nil {
 		return nil, err
 	}
-	if assignment.AcceptedByUserID == nil || *assignment.AcceptedByUserID != user.ID {
+	if assignment.AcceptedByUserID == nil || *assignment.AcceptedByUserID != user.SubjectID {
 		return nil, support.ErrUnauthorized
 	}
-	member, err := s.assignmentRepository.RemoveAssignmentCrewMember(ctx, &domain.RemoveAssignmentCrewMemberDom{AssignmentID: assignment.ID, UserID: command.UserID, RemovedByUserID: user.ID})
+	if assignment.Status != domain.AssignmentStatusAccepted {
+		return nil, domain.ErrInvalidAssignmentState
+	}
+	member, err := s.assignmentRepository.RemoveAssignmentCrewMember(ctx, &domain.RemoveAssignmentCrewMemberDom{AssignmentID: assignment.ID, UserID: command.UserID, RemovedByUserID: user.SubjectID})
 	if err != nil {
 		return nil, err
 	}
@@ -408,23 +421,20 @@ func (s AssignmentService) RemoveAssignmentCrewMember(ctx context.Context, ident
 	return &result, nil
 }
 
-func (s AssignmentService) assignmentUser(ctx context.Context, identity support.Identity, action support.Action) (*domain.User, error) {
-	user, err := loadUser(ctx, s.userRepository, identity)
-	if err != nil {
-		return nil, err
-	}
-	if err := support.Authorize(support.Role(user.Role), action); err != nil {
-		return nil, err
+func (s AssignmentService) assignmentUser(identity support.Identity, action support.Action) (support.Identity, error) {
+	user := identity
+	if err := support.Authorize(user, action); err != nil {
+		return support.Identity{}, err
 	}
 	return user, nil
 }
 
-func assignmentVisibilityScope(user *domain.User) domain.AssignmentVisibilityScope {
-	scope := domain.AssignmentVisibilityScope{UserID: user.ID, AgencyID: user.AgencyID}
-	if support.Role(user.Role) == support.RoleDispatcher {
+func assignmentVisibilityScope(user support.Identity) domain.AssignmentVisibilityScope {
+	scope := domain.AssignmentVisibilityScope{UserID: user.SubjectID, AgencyID: user.AgencyID}
+	if user.Role == support.RoleDispatcher {
 		scope.IncludeIncidentOwner = true
 	}
-	if support.Role(user.Role) == support.RoleResponder {
+	if user.Role == support.RoleResponder {
 		scope.IncludeMannedResource, scope.IncludeAcceptedResponder, scope.IncludeActiveCrew = true, true, true
 	}
 	return scope
@@ -439,7 +449,7 @@ func fromDomainAssignmentCrewMember(member *domain.AssignmentCrewMember) Assignm
 }
 
 func (s AssignmentService) transitionAssignment(ctx context.Context, identity support.Identity, id uuid.UUID, authorizationAction support.Action, action domain.AssignmentAction, eta *time.Time) (*AssignmentResult, error) {
-	user, err := s.assignmentUser(ctx, identity, authorizationAction)
+	user, err := s.assignmentUser(identity, authorizationAction)
 	if err != nil {
 		return nil, err
 	}
@@ -447,10 +457,10 @@ func (s AssignmentService) transitionAssignment(ctx context.Context, identity su
 	if err != nil {
 		return nil, err
 	}
-	if (action == domain.AssignmentActionComplete || action == domain.AssignmentActionCancel && support.Role(user.Role) == support.RoleResponder) && (assignment.AcceptedByUserID == nil || *assignment.AcceptedByUserID != user.ID) {
+	if (action == domain.AssignmentActionComplete || action == domain.AssignmentActionCancel && user.Role == support.RoleResponder) && (assignment.AcceptedByUserID == nil || *assignment.AcceptedByUserID != user.SubjectID) {
 		return nil, support.ErrUnauthorized
 	}
-	updated, err := s.assignmentRepository.TransitionAssignment(ctx, assignment.ID, action, user.ID, eta)
+	updated, err := s.assignmentRepository.TransitionAssignment(ctx, assignment.ID, action, user.SubjectID, eta)
 	if err != nil {
 		return nil, err
 	}

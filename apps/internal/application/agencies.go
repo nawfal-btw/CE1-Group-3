@@ -47,21 +47,20 @@ type AgencyService struct {
 	agencyRepository   AgencyRepository
 	resourceRepository ResourceRepository
 	operatorRepository AgencyOperatorRepository
-	userRepository     UserRepository
 	logger             *slog.Logger
 	tracer             trace.Tracer
 }
 
-func NewAgencyService(agencyRepository AgencyRepository, resourceRepository ResourceRepository, operatorRepository AgencyOperatorRepository, userRepository UserRepository, logger *slog.Logger, tracer trace.Tracer) *AgencyService {
+func NewAgencyService(agencyRepository AgencyRepository, resourceRepository ResourceRepository, operatorRepository AgencyOperatorRepository, logger *slog.Logger, tracer trace.Tracer) *AgencyService {
 	return &AgencyService{
 		agencyRepository: agencyRepository, resourceRepository: resourceRepository,
-		operatorRepository: operatorRepository, userRepository: userRepository,
-		logger: logger.With("layer", "application"), tracer: tracer,
+		operatorRepository: operatorRepository,
+		logger:             logger.With("layer", "application"), tracer: tracer,
 	}
 }
 
 func (s AgencyService) ListAgencies(ctx context.Context, identity support.Identity, command ListAgenciesCommand) (_ *ListAgenciesResult, err error) {
-	user, err := s.readingUser(ctx, identity)
+	user, err := s.readingUser(identity)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +87,7 @@ func (s AgencyService) ListAgencies(ctx context.Context, identity support.Identi
 }
 
 func (s AgencyService) GetAgency(ctx context.Context, identity support.Identity, id uuid.UUID) (_ *AgencyResult, err error) {
-	user, err := s.readingUser(ctx, identity)
+	user, err := s.readingUser(identity)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +100,7 @@ func (s AgencyService) GetAgency(ctx context.Context, identity support.Identity,
 }
 
 func (s AgencyService) ListAgencyResources(ctx context.Context, identity support.Identity, agencyID uuid.UUID, command ListResourcesCommand) (_ *ListResourcesResult, err error) {
-	user, err := s.readingUser(ctx, identity)
+	user, err := s.readingUser(identity)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +131,7 @@ func (s AgencyService) ListAgencyResources(ctx context.Context, identity support
 }
 
 func (s AgencyService) ListAgencyOperators(ctx context.Context, identity support.Identity, agencyID uuid.UUID, limit int, cursor *string) (_ *ListOperatorsResult, err error) {
-	user, err := s.readingUser(ctx, identity)
+	user, err := s.readingUser(identity)
 	if err != nil {
 		return nil, err
 	}
@@ -168,22 +167,19 @@ func (s AgencyService) ListAgencyOperators(ctx context.Context, identity support
 	return result, nil
 }
 
-func (s AgencyService) readingUser(ctx context.Context, identity support.Identity) (*domain.User, error) {
-	user, err := loadUser(ctx, s.userRepository, identity)
-	if err != nil {
-		return nil, err
-	}
-	if err := support.Authorize(support.Role(user.Role), support.ActionReadAgencies); err != nil {
-		return nil, err
+func (s AgencyService) readingUser(identity support.Identity) (support.Identity, error) {
+	user := identity
+	if err := support.Authorize(user, support.ActionReadAgencies); err != nil {
+		return support.Identity{}, err
 	}
 	return user, nil
 }
 
-func agencyVisibilityScope(user *domain.User) domain.AgencyVisibilityScope {
+func agencyVisibilityScope(user support.Identity) domain.AgencyVisibilityScope {
 	return domain.AgencyVisibilityScope{AgencyID: user.AgencyID, IncludeCoalitions: true}
 }
 
-func listAgenciesFilter(user *domain.User, command ListAgenciesCommand) (domain.ListAgenciesDom, error) {
+func listAgenciesFilter(user support.Identity, command ListAgenciesCommand) (domain.ListAgenciesDom, error) {
 	if command.Limit < 1 || command.Limit > 100 {
 		return domain.ListAgenciesDom{}, fmt.Errorf("%w: limit must be between 1 and 100", ErrInvalidEntry)
 	}

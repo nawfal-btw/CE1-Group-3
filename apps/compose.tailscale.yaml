@@ -1,0 +1,28 @@
+# Opt-in local development ingress; Kubernetes uses separate Operator endpoints.
+services:
+  keycloak:
+    ports: !reset []
+    networks: !override [keycloak-db, keycloak-ingress]
+
+  keycloak-tailscale:
+    image: tailscale/tailscale:v1.106.4
+    environment:
+      TS_HOSTNAME: ${KEYCLOAK_TS_HOSTNAME:?Set an approved unused node name}
+      TS_USERSPACE: "true"
+      TS_AUTH_ONCE: "true"
+      TS_ACCEPT_DNS: "false"
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SERVE_CONFIG: /config/serve.json
+      TS_BOOT_TIMEOUT: 10m
+      TS_EXTRA_ARGS: --ssh=false --accept-routes=false
+    volumes:
+      - keycloak_tailscale_state:/var/lib/tailscale
+      - ./tailscale:/config:ro
+    networks: [keycloak-ingress]
+    restart: unless-stopped
+
+networks:
+  keycloak-ingress: {}
+
+volumes:
+  keycloak_tailscale_state: {}

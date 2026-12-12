@@ -83,6 +83,7 @@ type ListAssignmentsDom struct {
 }
 
 type RequestAssignmentDom struct {
+	Scope             ResourceVisibilityScope
 	IncidentID        uuid.UUID
 	ResourceID        uuid.UUID
 	RequestedByUserID uuid.UUID

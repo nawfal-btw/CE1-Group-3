@@ -20,11 +20,12 @@ type UserRepository struct {
 }
 
 type userRow struct {
-	ID         uuid.UUID `gorm:"column:id"`
-	Name       string    `gorm:"column:name"`
-	Role       string    `gorm:"column:role"`
-	AgencyID   uuid.UUID `gorm:"column:agency_id"`
-	AgencyName string    `gorm:"column:agency_name"`
+	ID            uuid.UUID  `gorm:"column:id"`
+	Name          string     `gorm:"column:name"`
+	Role          string     `gorm:"column:role"`
+	AgencyID      uuid.UUID  `gorm:"column:agency_id"`
+	AgencyName    string     `gorm:"column:agency_name"`
+	ArchivedAtUTC *time.Time `gorm:"column:archived_at_utc"`
 }
 
 type coalitionRow struct {
@@ -36,13 +37,27 @@ func NewUserRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Tracer) *
 	return &UserRepository{orm: orm, logger: logger.With("layer", "repository"), tracer: tracer}
 }
 
+func (r *UserRepository) GetIdentity(ctx context.Context, id uuid.UUID) (support.Identity, error) {
+	var identity support.Identity
+	err := r.orm.WithContext(ctx).Table("users").
+		Select("id AS subject_id, role, agency_id").
+		Where("id = ? AND archived_at_utc IS NULL", id).Take(&identity).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return support.Identity{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return support.Identity{}, err
+	}
+	return identity, nil
+}
+
 func (r *UserRepository) GetUser(ctx context.Context, id uuid.UUID) (_ *domain.User, err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.GetUser")
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
 	var row userRow
 	err = r.orm.WithContext(ctx).Table("users AS u").
-		Select("u.id, u.name, u.role, a.id AS agency_id, a.name AS agency_name").
+		Select("u.id, u.name, u.role, u.archived_at_utc, a.id AS agency_id, a.name AS agency_name").
 		Joins("JOIN agencies AS a ON a.id = u.agency_id").
 		Take(&row, "u.id = ?", id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -61,7 +76,7 @@ func (r *UserRepository) GetUser(ctx context.Context, id uuid.UUID) (_ *domain.U
 		Find(&coalitions).Error; err != nil {
 		return nil, err
 	}
-	user := &domain.User{ID: row.ID, Name: row.Name, Role: row.Role, AgencyID: row.AgencyID, AgencyName: row.AgencyName}
+	user := &domain.User{ID: row.ID, Name: row.Name, Role: row.Role, AgencyID: row.AgencyID, AgencyName: row.AgencyName, ArchivedAtUTC: row.ArchivedAtUTC}
 	for _, coalition := range coalitions {
 		user.Coalitions = append(user.Coalitions, domain.Coalition{ID: coalition.ID, Name: coalition.Name})
 	}

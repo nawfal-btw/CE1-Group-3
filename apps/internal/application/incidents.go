@@ -145,11 +145,8 @@ func (s IncidentService) CreateIncident(ctx context.Context, identity support.Id
 	ctx, span := s.tracer.Start(ctx, "application.CreateIncident")
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
-	user, err := loadUser(ctx, s.userRepository, identity)
-	if err != nil {
-		return nil, err
-	}
-	if err = support.Authorize(support.Role(user.Role), support.ActionCreateIncident); err != nil {
+	user := identity
+	if err := support.Authorize(user, support.ActionCreateIncident); err != nil {
 		s.logger.WarnContext(ctx, "incident creation denied", "error", err)
 		return nil, err
 	}
@@ -166,7 +163,7 @@ func (s IncidentService) CreateIncident(ctx context.Context, identity support.Id
 		return nil, err
 	}
 
-	owner, err := loadUser(ctx, s.userRepository, support.Identity{SubjectID: createIncidentCmd.OwnerUserID})
+	owner, err := s.userRepository.GetUser(ctx, createIncidentCmd.OwnerUserID)
 	if err != nil {
 		s.logger.WarnContext(ctx, "incident owner not found", "owner_user_id", createIncidentCmd.OwnerUserID, "error", err)
 		return nil, err
@@ -197,11 +194,8 @@ func (s IncidentService) PatchIncident(ctx context.Context, identity support.Ide
 	ctx, span := s.tracer.Start(ctx, "application.PatchIncident")
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
-	user, err := loadUser(ctx, s.userRepository, identity)
-	if err != nil {
-		return nil, err
-	}
-	if err = support.Authorize(support.Role(user.Role), patchAction(patchIncidentCmd)); err != nil {
+	user := identity
+	if err := support.Authorize(user, patchAction(patchIncidentCmd)); err != nil {
 		s.logger.WarnContext(ctx, "incident patch denied", "incident_id", patchIncidentCmd.ID, "error", err)
 		return nil, err
 	}
@@ -209,7 +203,7 @@ func (s IncidentService) PatchIncident(ctx context.Context, identity support.Ide
 	if err != nil {
 		return nil, err
 	}
-	if incident.OwnerUserID != user.ID {
+	if incident.OwnerUserID != user.SubjectID {
 		return nil, support.ErrUnauthorized
 	}
 	options, err := s.incidentRepository.GetIncidentOptions(ctx)
@@ -247,11 +241,8 @@ func (s IncidentService) GetIncident(ctx context.Context, identity support.Ident
 	ctx, span := s.tracer.Start(ctx, "application.GetIncident")
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
-	user, err := loadUser(ctx, s.userRepository, identity)
-	if err != nil {
-		return nil, err
-	}
-	if err = support.Authorize(support.Role(user.Role), support.ActionReadIncidents); err != nil {
+	user := identity
+	if err := support.Authorize(user, support.ActionReadIncidents); err != nil {
 		return nil, err
 	}
 	incident, err := s.incidentRepository.GetIncident(ctx, domain.IncidentID(id), incidentVisibilityScope(user))
@@ -278,18 +269,15 @@ func (s IncidentService) transitionIncident(ctx context.Context, identity suppor
 	ctx, span := s.tracer.Start(ctx, "application.TransitionIncident")
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
-	user, err := loadUser(ctx, s.userRepository, identity)
-	if err != nil {
-		return nil, err
-	}
-	if err = support.Authorize(support.Role(user.Role), authorizationAction); err != nil {
+	user := identity
+	if err := support.Authorize(user, authorizationAction); err != nil {
 		return nil, err
 	}
 	incident, err := s.incidentRepository.GetIncident(ctx, domain.IncidentID(id), incidentVisibilityScope(user))
 	if err != nil {
 		return nil, err
 	}
-	if incident.OwnerUserID != user.ID {
+	if incident.OwnerUserID != user.SubjectID {
 		return nil, support.ErrUnauthorized
 	}
 	transitioned, err := s.incidentRepository.TransitionIncident(ctx, domain.IncidentID(id), transitionAction, identity.SubjectID)
@@ -302,11 +290,8 @@ func (s IncidentService) transitionIncident(ctx context.Context, identity suppor
 func (s IncidentService) ListIncidents(ctx context.Context, identity support.Identity, input ListIncidentsCommand) (_ *ListIncidentsResult, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.ListIncidents")
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
-	user, err := loadUser(ctx, s.userRepository, identity)
-	if err != nil {
-		return nil, err
-	}
-	if err = support.Authorize(support.Role(user.Role), support.ActionReadIncidents); err != nil {
+	user := identity
+	if err := support.Authorize(user, support.ActionReadIncidents); err != nil {
 		return nil, err
 	}
 	filter, err := s.toListIncidentsDom(ctx, user, input)
@@ -332,7 +317,7 @@ func (s IncidentService) ListIncidents(ctx context.Context, identity support.Ide
 	return result, nil
 }
 
-func (s IncidentService) toListIncidentsDom(ctx context.Context, user *domain.User, input ListIncidentsCommand) (domain.ListIncidentsDom, error) {
+func (s IncidentService) toListIncidentsDom(ctx context.Context, user support.Identity, input ListIncidentsCommand) (domain.ListIncidentsDom, error) {
 	if input.Limit < 1 || input.Limit > 100 {
 		return domain.ListIncidentsDom{}, fmt.Errorf("%w: limit must be between 1 and 100", ErrInvalidEntry)
 	}
@@ -375,12 +360,12 @@ func (s IncidentService) toListIncidentsDom(ctx context.Context, user *domain.Us
 	return filter, nil
 }
 
-func incidentVisibilityScope(user *domain.User) domain.IncidentVisibilityScope {
-	switch support.Role(user.Role) {
+func incidentVisibilityScope(user support.Identity) domain.IncidentVisibilityScope {
+	switch user.Role {
 	case support.RoleDispatcher, support.RoleCallTaker:
 		return domain.IncidentVisibilityScope{AgencyID: user.AgencyID, IncludeCoalitions: true}
 	case support.RoleResponder:
-		return domain.IncidentVisibilityScope{UserID: user.ID, IncludeInvolvement: true}
+		return domain.IncidentVisibilityScope{UserID: user.SubjectID, IncludeInvolvement: true}
 	default:
 		return domain.IncidentVisibilityScope{}
 	}
