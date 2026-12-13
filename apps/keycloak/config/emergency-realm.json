@@ -64,5 +64,75 @@
         }
       ]
     }
+  ],
+  "users": [
+    {
+      "id": "d0000000-0000-0000-0000-000000000001",
+      "username": "dispatcher",
+      "firstName": "Dana",
+      "lastName": "Dispatcher",
+      "email": "dispatcher@example.local",
+      "emailVerified": true,
+      "enabled": true,
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "password",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "e0000000-0000-0000-0000-000000000001",
+      "username": "responder",
+      "firstName": "Oliver",
+      "lastName": "Responder",
+      "email": "responder@example.local",
+      "emailVerified": true,
+      "enabled": true,
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "password",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "f0000000-0000-0000-0000-000000000001",
+      "username": "calltaker",
+      "firstName": "Casey",
+      "lastName": "Calltaker",
+      "email": "calltaker@example.local",
+      "emailVerified": true,
+      "enabled": true,
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "password",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "c0000000-0000-0000-0000-000000000010",
+      "username": "siteadmin",
+      "firstName": "Sam",
+      "lastName": "Site Administrator",
+      "email": "siteadmin@example.local",
+      "emailVerified": true,
+      "enabled": true,
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "password",
+          "temporary": false
+        }
+      ]
+    }
   ]
 }
