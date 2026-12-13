@@ -133,6 +133,7 @@
     {
       "id": "d0000000-0000-0000-0000-000000000001",
       "username": "dispatcher",
+      "requiredActions": ["webauthn-register-passwordless"],
       "firstName": "Dana",
       "lastName": "Dispatcher",
       "email": "dispatcher@localhost",
@@ -143,6 +144,7 @@
     {
       "id": "e0000000-0000-0000-0000-000000000001",
       "username": "responder",
+      "requiredActions": ["webauthn-register-passwordless"],
       "firstName": "Oliver",
       "lastName": "Responder",
       "email": "responder@localhost",
@@ -153,6 +155,7 @@
     {
       "id": "f0000000-0000-0000-0000-000000000001",
       "username": "calltaker",
+      "requiredActions": ["webauthn-register-passwordless"],
       "firstName": "Casey",
       "lastName": "Calltaker",
       "email": "calltaker@localhost",
@@ -163,6 +166,7 @@
     {
       "id": "c0000000-0000-0000-0000-000000000010",
       "username": "siteadmin",
+      "requiredActions": ["webauthn-register-passwordless"],
       "firstName": "Sam",
       "lastName": "Site Administrator",
       "email": "siteadmin@localhost",

@@ -2,8 +2,8 @@
 
 The current application uses one Go API and a browser-first Svelte frontend for
 dispatchers, call-takers, site administrators and vehicle responders. The verified
-Keycloak/BFF backend is preserved; connecting the imported frontend is the next
-increment, not completed by this source checkpoint.
+Keycloak/BFF backend and Svelte integration are implemented. Use the independent
+Docker Compose development quick start in apps/README.md; Kubernetes rollout is separate.
 
 See [apps/README.md](apps/README.md) for private HTTPS deployment, authentication,
 database separation and frontend build instructions, and

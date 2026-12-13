@@ -5,7 +5,184 @@ owns operational roles, agencies, coalitions and active-account eligibility. Key
 and the application have **separate PostgreSQL instances, credentials and volumes**.
 Operational requests use only the passkey browser BFF and PostgreSQL sessions. Shared JWT validation remains for OIDC and future native support.
 Browser logout revokes locally before navigating to Keycloak for SSO termination.
-Terminal binding is implemented in this candidate; live rollout remains pending.
+Terminal binding is implemented; final Kubernetes rollout remains pending.
+
+## Temporary Docker Compose development
+
+This is the team's temporary browser-first development environment, not a separate
+application or the final deployment. It uses the same BFF, PostgreSQL schema,
+authorization and genuine Tailscale vehicle checks. Kubernetes retains Operator
+ingress and independent LocalAPI lookup; its manifests are unchanged.
+
+Prerequisites: Docker with Linux containers, recent Compose supporting `!reset` and
+`!override`, Tailscale on browser/vehicle devices, MagicDNS/HTTPS enabled, a passkey
+provider and one-time tailnet administrator assistance. No PowerShell, Go, Node,
+Kubernetes, NGINX or custom setup script is required on the host.
+
+### First-time configuration (fresh clone only)
+
+From the repository root, `cd apps`. On Linux/macOS:
+
+```sh
+umask 077
+cp .env.example .env
+chmod 600 .env
+```
+
+On Windows, copy the template to `apps/.env` in your editor and restrict its file
+permissions to your user, SYSTEM and Administrators. Never overwrite an existing
+environment file. `.env` is ignored by Git and excluded from the image build.
+
+Edit every `REPLACE` value. Choose a NEW `COMPOSE_PROJECT_NAME`, two unused lowercase
+`APP_TS_HOSTNAME`/`KEYCLOAK_TS_HOSTNAME` names (check Machines AND Services), and your
+actual `TAILNET_DOMAIN`, such as `tail123456.ts.net`. Origins/RP are derived from these.
+Do not reuse another developer's names or credentials.
+
+The template selects both existing files automatically:
+
+```dotenv
+COMPOSE_PATH_SEPARATOR=,
+COMPOSE_FILE=compose.yaml,compose.tailscale.yaml
+```
+
+The explicit separator works on Windows, Linux and macOS: no repeated `-f` arguments.
+Keep default client IDs and database names unless deliberately configuring otherwise.
+Use different random values for ALL ten password/client-secret placeholders. A password
+manager can generate them, or run this command separately for each value:
+
+```sh
+docker run --rm node:24.11.1-bookworm-slim node -p "require('node:crypto').randomBytes(32).toString('hex')"
+```
+
+For `BROWSER_TOKEN_ENCRYPTION_KEY`, generate an independent base64-encoded 32-byte key:
+
+```sh
+docker run --rm node:24.11.1-bookworm-slim node -p "require('node:crypto').randomBytes(32).toString('base64')"
+```
+
+Paste values privately into `.env`; never share terminal output or commit that file.
+Back up its credentials/encryption key and keep them stable across rebuilds. Confirm
+`docker compose ls -a` shows no conflicting project before creating a fresh environment.
+
+### One-time tailnet policy and registration
+
+The administrator merges these reusable development tags/grants into existing policy:
+
+```json
+"tagOwners": {
+  "tag:ce1-compose-app": ["autogroup:admin"],
+  "tag:ce1-compose-idp": ["autogroup:admin"]
+},
+"grants": [
+  {"src":["autogroup:member"],"dst":["tag:ce1-compose-app","tag:ce1-compose-idp"],"ip":["tcp:443"]},
+  {"src":["tag:ce1-compose-app"],"dst":["tag:ce1-compose-idp"],"ip":["tcp:443"]}
+]
+```
+
+This permits ALL tailnet members to reach development HTTPS, but grants no application
+account or console authority. Admit intended teammates to the tailnet; no per-teammate
+policy edits are needed. Ordinary user-owned laptops need no vehicle tag: PostgreSQL
+matches their actual stable node IDs. For tagged terminals, explicitly add their
+approved vehicle tag to the first grant's sources. Preserve unrelated policy entries;
+do not add allow-all grants, Funnel, SSH or route access.
+
+```sh
+docker compose config --quiet
+docker compose up -d --no-deps app-tailscale keycloak-tailscale
+docker compose exec app-tailscale tailscale --socket=/localapi/tailscaled.sock login
+docker compose exec keycloak-tailscale tailscale login
+```
+
+Complete both private registration links. The administrator assigns
+`tag:ce1-compose-app` to the new application node and `tag:ce1-compose-idp` to the new
+Keycloak node. All teammates reuse these tags but choose unique node names. Verify
+actual DNS names match the derived origins BEFORE enrollment. Keep names/RP stable;
+changing them can require new passkeys. Do not copy another node's state or auth keys.
+
+### Initialize databases and enroll (new empty databases only)
+
+```sh
+docker compose up -d --wait postgres keycloak-postgres
+docker compose run --rm --no-deps migrate
+docker compose run --rm --no-deps seed
+docker compose up -d
+docker compose ps
+```
+
+Migrations 1–6 target only application PostgreSQL; Keycloak owns a separate database.
+Seed runs transactionally but MUST NOT be rerun over populated business records.
+Migration/seed services use the init profile and do not run during ordinary startup.
+Keycloak imports `keycloak/config/emergency-realm.json` into a fresh realm; existing
+realms are skipped, not updated by import. Wait for healthy Keycloak/API availability.
+
+Open the application HTTPS origin. Choose **Set up your passkey**, use `siteadmin`
+and `DEV_SITEADMIN_PASSWORD` privately from `.env`, complete registration, return,
+then **Sign in with passkey**. Fresh seed accounts already have administrator-authorized
+registration actions. Repeat for `dispatcher`, `calltaker`, `responder` using their
+respective DEV passwords. Enrollment itself creates no operational session; ordinary
+login/unlock remain passkey-only. No Keycloak admin-console bootstrap action is needed.
+
+SQL and Keycloak seeds link four matching UUIDs. Siteadmin belongs to Fire Aalborg;
+the seeded responder belongs to EMS. Other SQL fixture users do not have Keycloak
+accounts. Siteadmin can provision own-agency dispatcher/responder employees in Employees;
+share their enrollment credentials privately and use a separate employee browser profile.
+For a clean vehicle test, create a Fire responder and Fire resource; the seeded
+dispatcher can request it for its own open apartment-smoke incident. Agencies and
+coalitions are seeded; no global agency-bootstrap UI is provided.
+
+### Everyday development (from apps)
+
+```sh
+docker compose up -d
+docker compose up -d --build
+docker compose stop
+```
+
+For Go OR Svelte edits, rebuild and refresh the browser. The image includes compiled
+Svelte assets and caches unchanged stages; no Vite hot reload is configured.
+To rebuild only the application: `docker compose up -d --no-deps --build api`.
+When adding migration files, explicitly run the migrate command above against the
+intended database. Do not enable the init profile globally or rerun seed for a restart.
+Never use `down -v`, delete state volumes, regenerate credentials or re-register healthy
+nodes. Existing environments must retain the SAME project name, secrets and node state.
+If transitioning from an older setup, preserve its values in the private `.env`, add
+the two COMPOSE selection settings, and do NOT repeat registration/seeding/enrollment.
+
+### Vehicle checks, trust boundary and troubleshooting
+
+Run `tailscale status --json` on the intended laptop and copy `Self.ID` to the
+own-agency resource's **Terminal stable node ID**. The responder signs in from that
+device, discovers the terminal and explicitly claims it. Dispatcher allocates;
+responder accepts/rejects in Requested, then opens Accepted incident details and edits
+eligible same-agency crew/completes assignments. Lock suspends authority; unlock requires
+explicit reclaim. Logout terminates session authority without cancelling assignments.
+A different originating node cannot control that resource. Two browser profiles on
+one laptop are NOT two device identities.
+
+API and Serve share a private network namespace: API binds only 127.0.0.1:4000, trusts
+explicit 127.0.0.1/32 and has no published port. Nonroot API uses the same daemon's Unix
+WhoIs socket, not client-supplied node IDs; daemon state is not mounted into API.
+Read-only socket mounting alone does not establish LocalAPI authorization. Outbound
+Keycloak HTTPS uses the node's private CONNECT proxy with certificate verification.
+Docker/host administrators and members of that namespace are trusted. Never publish
+the backend/socket or broaden proxy trust. Kubernetes keeps its separate protected
+Operator/NetworkPolicy ingress boundary; no loopback is automatically trusted.
+
+For issuer/connectivity errors check DNS, tags/grants, exact HTTPS issuer and credentials;
+never disable TLS verification. Terminal503 means lookup unavailable; ordinary reads
+remain usable for lookup-only failures, but loss of Serve itself removes HTTPS access.
+Terminal404/403: check exact association, agency, eligibility and explicit console claim.
+Use `docker compose ps` and private diagnostics; don't share cookies, callbacks or logs
+containing credentials. Enrollment return alone isn't proof of registration; the
+previously documented return-notice limitation remains.
+
+Verified in the isolated Compose environment: fresh admin/responder enrollment/login,
+real terminal claim, reject/accept/complete, crew changes, controlled lock/unlock/reclaim,
+rebuild persistence, wrong-real-node association denial, lookup-only failure isolation
+and complete logout. Another teammate machine and independent second-physical-device
+network denial are untested; final Kubernetes deployment acceptance remains separate.
+Future business endpoints reuse existing trusted device evidence and transactional
+console guards, without deployment-specific authorization shortcuts.
 
 ## Browser-first application integration
 
@@ -81,7 +258,10 @@ an existing realm automatically. No Keycloak restart or reimport is needed here.
 models. The nullable legacy database column remains unused to preserve migration
 history and existing data; no new migration is needed. Verified Tailscale terminal identity and PostgreSQL session claims now guard browser vehicle mutations.
 
-## Private HTTPS Compose deployment
+## Historical fixture reference (not the teammate quick start)
+
+The following section records the pre-existing developer fixture and its ignored paths.
+Do not run its commands on a new clone. Use Temporary Docker Compose development above.
 
 Use a new explicit Compose project and a protected, locally ignored environment file
 populated from `.env.example`. Replace every `REPLACE` value. Generate distinct random

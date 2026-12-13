@@ -1,5 +1,57 @@
-# Opt-in local development ingress; Kubernetes uses separate Operator endpoints.
+# Complete private development ingress. apps/.env selects both files; see README setup.
 services:
+  api:
+    ports: !reset []
+    networks: !reset []
+    network_mode: service:app-tailscale
+    environment:
+      HTTP_BIND_HOST: 127.0.0.1
+      BROWSER_TRUSTED_PROXIES: 127.0.0.1/32
+      TAILSCALE_LOCALAPI_SOCKET: /localapi/tailscaled.sock
+      # Use the node's userspace transport for trusted HTTPS to the Keycloak node.
+      HTTPS_PROXY: http://127.0.0.1:1055
+      NO_PROXY: localhost,127.0.0.1
+    volumes:
+      - app_localapi:/localapi:ro
+    depends_on: !override
+      app-tailscale: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+      keycloak: {condition: service_healthy}
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+
+  migrate:
+    profiles: [init]
+
+  seed:
+    profiles: [init]
+    command: [psql, -h, postgres, -v, ON_ERROR_STOP=1, --single-transaction, -f, /seed.sql]
+
+  app-tailscale:
+    image: tailscale/tailscale:v1.106.4
+    environment:
+      TS_HOSTNAME: ${APP_TS_HOSTNAME:?Set an approved unused application node name}
+      TS_USERSPACE: "true"
+      TS_AUTH_ONCE: "true"
+      TS_ACCEPT_DNS: "false"
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SOCKET: /localapi/tailscaled.sock
+      TS_SERVE_CONFIG: /config/app-serve.json
+      TS_OUTBOUND_HTTP_PROXY_LISTEN: 127.0.0.1:1055
+      TS_BOOT_TIMEOUT: 30m
+      TS_EXTRA_ARGS: --ssh=false --accept-routes=false
+    volumes:
+      - app_tailscale_state:/var/lib/tailscale
+      - app_localapi:/localapi
+      - ./tailscale:/config:ro
+    networks: [app-db, services]
+    healthcheck:
+      test: [CMD, tailscale, --socket=/localapi/tailscaled.sock, ip, "-4"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
   keycloak:
     ports: !reset []
     networks: !override [keycloak-db, keycloak-ingress]
@@ -26,3 +78,5 @@ networks:
 
 volumes:
   keycloak_tailscale_state: {}
+  app_tailscale_state: {}
+  app_localapi: {}

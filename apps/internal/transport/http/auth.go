@@ -77,8 +77,8 @@ func (h *AuthHandler) sameOrigin(r *http.Request) bool {
 	return h.secureRequest(r) && len(origins) == 1 && origins[0] == h.origin.String()
 }
 
-// Device proof requires the Operator path even when another direct TLS path exists.
-// NetworkPolicy restricts the configured immediate proxy range to the exact ingress.
+// Device proof requires an explicitly trusted Serve proxy, even with direct TLS.
+// Restrict backend access using NetworkPolicy or a private, loopback-only namespace.
 func (h *AuthHandler) terminalNode(r *http.Request) (string, error) {
 	if h.terminal == nil {
 		return "", support.ErrDeviceUnavailable
@@ -88,7 +88,7 @@ func (h *AuthHandler) terminalNode(r *http.Request) (string, error) {
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	addr, parseErr := netip.ParseAddr(host)
-	if err != nil || parseErr != nil || addr.IsLoopback() {
+	if err != nil || parseErr != nil {
 		return "", support.ErrUnauthorized
 	}
 	trusted := false

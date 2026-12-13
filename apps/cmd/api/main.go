@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"time"
@@ -24,6 +25,7 @@ import (
 
 type config struct {
 	port int
+	host string
 	env  string
 	db   struct {
 		dsn string
@@ -52,6 +54,7 @@ func main() {
 	var config config
 	flag.StringVar(&config.localAPISocket, "tailscale-socket", os.Getenv("TAILSCALE_LOCALAPI_SOCKET"), "Independent lookup daemon Unix socket")
 	flag.IntVar(&config.port, "port", 4000, "API server port")
+	flag.StringVar(&config.host, "host", os.Getenv("HTTP_BIND_HOST"), "API bind host (empty listens on all interfaces)")
 	flag.StringVar(&config.env, "environment", "development", "Environment[dev, staging, prod]")
 	// Both flags fill the same field: -db-dsn for local use, -pgsock because the Kubernetes
 	// deployment (k8s/api-deployment.yaml) passes it. Without flags, the environment is used.
@@ -108,7 +111,7 @@ func main() {
 		config:  config,
 	}
 	server := &http.Server{
-		Addr:         fmt.Sprintf(":%d", config.port),
+		Addr:         net.JoinHostPort(config.host, fmt.Sprint(config.port)),
 		Handler:      app.handler.Routes(),
 		IdleTimeout:  time.Minute,
 		ReadTimeout:  5 * time.Second,
