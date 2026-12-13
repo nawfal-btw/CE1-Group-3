@@ -3,10 +3,9 @@
 The API uses Keycloak for signed access-token authentication. Application PostgreSQL
 owns operational roles, agencies, coalitions and active-account eligibility. Keycloak
 and the application have **separate PostgreSQL instances, credentials and volumes**.
-The current public client/password-grant fixtures are an isolated API baseline;
-the separate browser client uses the Go code/PKCE BFF and PostgreSQL sessions below.
+Operational requests use only the passkey browser BFF and PostgreSQL sessions. Shared JWT validation remains for OIDC and future native support.
 Browser logout revokes locally before navigating to Keycloak for SSO termination.
-Device binding remains later work.
+Terminal binding is implemented in this candidate; live rollout remains pending.
 
 ## Browser-first application integration
 
@@ -16,7 +15,7 @@ one same-origin `/api/v1` request helper. The API image builds the frontend from
 lockfile and serves the landing page and compiled assets at the application HTTPS
 origin. The authored Wails Go source is retained for possible
 future use, but its native authentication is not enabled in the secured backend.
-The older React and Fyne sources are retained as inactive references.
+Older React/Fyne sources are recoverable from the preservation branch.
 
 Upstream source was selectively imported from Rasmus commit
 `c79ee537dc8a3530f5f521742e4c815648523233`, excluding `node_modules`, generated
@@ -45,7 +44,7 @@ top-level passkey unlock and complete logout. All identity, timestamp, rotation 
 absolute-expiry checks remain server-side. Temporary provider/network failures retain
 the session, with protected content concealed when a session check cannot complete.
 No frontend tokens, renewal mechanism, local inactivity policy or mutation retry exists.
-Responder vehicle/crew mutations are unavailable pending R.7; read views remain.
+Responder vehicle/crew mutations require verified terminal identity and an explicit current console claim.
 
 Site administrators use the existing Employees view for own-agency dispatcher/responder
 provisioning. Required fields are first name, last name, username, email and role; the
@@ -71,19 +70,16 @@ username or archival status on reads: reset disclosure uses the employee's exist
 username, and lifecycle actions remain backend-validated rather than inventing UI state.
 Management mutations are never retried automatically. On an uncertain failure, refresh
 records before deciding to retry; failed recovery can leave admission blocked until an
-authorized retry completes it. The native bearer-development limitation remains.
+authorized retry completes it. Operational bearer admission is disabled; live client grant disablement remains pending.
 
 The active realm seed is `keycloak/config/emergency-realm.json`. Its content preserves
 our verified security configuration rather than adopting the upstream native-client
-settings. The previous `keycloak/emergency-realm.json` is retained unchanged as a
-compatibility reference; do not edit or import both copies. Seed files do not update
+settings. The duplicate compatibility seed was removed; import only the canonical seed. Seed files do not update
 an existing realm automatically. No Keycloak restart or reimport is needed here.
 
 `proximateLandmarks` is removed from incident requests, responses and application
 models. The nullable legacy database column remains unused to preserve migration
-history and existing data; no new migration is needed. R.7 will address Tailscale
-device authentication and browser vehicle-session binding. Browser vehicle mutations
-remain denied until that work is approved and implemented.
+history and existing data; no new migration is needed. Verified Tailscale terminal identity and PostgreSQL session claims now guard browser vehicle mutations.
 
 ## Private HTTPS Compose deployment
 
@@ -258,7 +254,7 @@ Existing old-RP credentials are retained, but cannot simply be reassigned to the
 
 Browser responder admission must not grant vehicle-bound mutations. R.5B.2 enforces an
 explicit browser-credential restriction within the current authorization architecture;
-R.7 will replace that restriction with verified responder/vehicle/terminal binding.
+Verified responder/vehicle/terminal console binding now replaces that restriction.
 Existing bearer vehicle operations still lack that future device boundary and are
 not ready for unrestricted operational deployment.
 
@@ -291,7 +287,7 @@ Session cookies are `__Host-ce1-session`, Secure, HttpOnly, SameSite=Lax, Path=/
 without Domain; the five-minute binding cookie is `__Host-ce1-login`. A new random
 session replaces the old one only after commit. Malformed/duplicate cookies and
 mixed cookie+Authorization requests are rejected without credential fallback.
-Cookie mutations require exactly one matching Origin; native bearer requests do not.
+Cookie mutations require exactly one matching Origin; operational bearer requests are rejected.
 Authentication responses are no-store/no-referrer; no token material reaches JS.
 
 The absolute session ceiling is twelve hours. R.5C.1 renews tokens server-side on
@@ -333,7 +329,7 @@ Do not apply the down migration while sessions are in use: it drops only auth ta
 Browser responders retain existing read visibility but cannot man/unman vehicles,
 accept/reject/complete/cancel assignments or mutate crew. Dispatcher cancellation
 remains permitted by existing business rules. Legacy bearer vehicle actions remain
-a development mechanism until R.7 verifies vehicle/device binding.
+an inactive native foundation; browser console authorization now requires device/session binding.
 
 ## Activity and WebAuthn unlock (R.5C.2)
 
@@ -459,7 +455,7 @@ Login/unlock retain state, nonce, PKCE and browser binding. Enrollment never exc
 its code and its client is not an accepted operational API client. Account clients and
 the emergency-realm administration console are disabled; master administration remains
 available. Legacy native browser flow is disabled but its development password grant
-remains enabled until R.7. That grant remains an API-wide password-bypass limitation.
+must be disabled in the live client during rollout. The candidate API rejects operational bearer tokens regardless.
 
 Add `KEYCLOAK_ENROLLMENT_CLIENT_ID=emergency-enrollment` and an independent enrollment
 client secret. Realm import is only a fresh-install seed: existing realms require
@@ -609,3 +605,33 @@ Verified infrastructure evidence is single-ingress/single-replica only. Independ
 unauthorized physical-device HTTPS denial remains a deployment acceptance requirement;
 shared-host fallback was not evidence of Operator identity forgery. Multi-replica,
 ProxyGroup, failover and automated registration are deferred until after publication.
+
+## Operator installation and legacy configuration
+
+Before approved deployment, create the protected ce1-ems-system namespace and supply
+a Secret named ce1-ems-operator-oauth with client_id and client_secret from a scoped
+Tailscale OAuth client. Never put values in command arguments or tracked YAML. Approve
+operator ownership of tag:ce1-ems-ingress, the lookup tag, and narrow peer-visibility grants.
+With the approved cluster context selected, install the pinned controller:
+
+```sh
+helm repo add tailscale https://pkgs.tailscale.com/helmcharts
+helm repo update
+helm upgrade --install ce1-ems-operator tailscale/tailscale-operator \
+  --version 1.106.4 --namespace ce1-ems-system \
+  --set operatorConfig.hostname=ce1-ems-operator \
+  --set operatorConfig.defaultTags[0]=tag:ce1-ems-operator \
+  --set proxyConfig.defaultTags=tag:ce1-ems-ingress \
+  --set oauthSecretVolume.secret.secretName=ce1-ems-operator-oauth \
+  --set-string apiServerProxyConfig.mode=false
+```
+
+The operator tag must be admin-owned and own the ingress tag in the approved tailnet
+policy. Follow the preceding rollout steps for databases, Secrets, migrations, policies,
+lookup registration, exact origins and rollback. This recipe is prepared, not deployed.
+
+The retained apps_legacy/compose.yaml requires LEGACY_DB_PASSWORD supplied privately
+to Compose. Both database initialization and its application DSN use that variable.
+For existing legacy data, use its existing password until separately approved rotation;
+changing an initialization variable does not rotate an existing database password.
+The previous literal remains in Git history and requires rotation if still used.

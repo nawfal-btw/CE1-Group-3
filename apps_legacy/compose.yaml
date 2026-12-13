@@ -9,7 +9,7 @@ services:
     ports:
       - "8080:8080"
     environment:
-      DATABASE_URL: "postgres://anakin:skywalker@db:5432/death-star?sslmode=disable"
+      DATABASE_URL: "postgres://anakin:${LEGACY_DB_PASSWORD:?Set LEGACY_DB_PASSWORD for the legacy database}@db:5432/death-star?sslmode=disable"
       HTTP_ADDR: ":8080"
     depends_on:
       db:
@@ -30,7 +30,7 @@ services:
     restart: unless-stopped
     shm_size: 128mb
     environment:
-      POSTGRES_PASSWORD: skywalker
+      POSTGRES_PASSWORD: ${LEGACY_DB_PASSWORD:?Set LEGACY_DB_PASSWORD for the legacy database}
       POSTGRES_USER: anakin
       POSTGRES_DB: death-star
     ports:

@@ -199,7 +199,6 @@ func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, config 
 		resourceHandler,
 		siteAdminHandler,
 		userService,
-		authenticator,
 		authHandler,
 		logger,
 		tracer,

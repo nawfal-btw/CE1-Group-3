@@ -8,9 +8,7 @@ The MVP includes operational incident coordination, assignments, resource/operat
 
 The current application is browser-first for dispatchers, call-takers, site
 administrators and vehicle responders. Reuse the Svelte screens and existing BFF;
-native Wails source is retained only for potential future support. R.7 covers
-Tailscale device authentication and browser vehicle-session binding. It must not
-weaken the current browser vehicle-mutation restrictions before binding exists.
+native Wails source is retained only for potential future support. The candidate implements Tailscale terminal identity and transactional console binding; live deployment verification remains pending.
 Incident APIs no longer expose `proximateLandmarks`; the nullable legacy database
 column is retained unused, without rewriting migrations or deleting stored data.
 
@@ -43,15 +41,12 @@ The API command is the composition root. It selects concrete infrastructure, wir
 
 Keycloak is the sole authentication authority. PostgreSQL is the sole authority for application roles, agency membership, account status, and operational authorization facts.
 
-- Clients send `Authorization: Bearer <access-token>` on every protected request.
-- The Fyne client runs on vehicle terminals. A terminal lists its registered responders; a responder selects themselves and enters a 4-digit PIN, which Keycloak validates as part of authentication. A responder not registered on that terminal supplies their username and PIN instead.
-- Middleware validates issuer, signing key, expiry, audience, and subject.
-- Invalid or malformed tokens return `401 Unauthorized`.
-- The token subject identifies the PostgreSQL user record used when issuing the token. The API does not load that record to validate an otherwise valid token.
-- Keycloak authenticates users and issues a signed subject claim. PostgreSQL stores the user's role and agency membership, which the application loads for each protected operational use case.
-- The request identity contains only the validated subject ID. Clients must not supply identity fields separately.
-- A token with valid signature, issuer, audience, expiry, and subject is authenticated. Application services load the caller's PostgreSQL user record before operational authorization. Authenticated identity and options endpoints may not require a user record.
-- Role and agency changes take effect as soon as they commit in PostgreSQL. Logout must invalidate the user's authentication so a logged-out token cannot authorize another request.
+- Browser operational requests use secure HttpOnly session cookies; operational bearer admission is disabled.
+- Normal login and unlock require Keycloak passkeys. Retained passwords serve authorized enrollment/recovery only.
+- PostgreSQL supplies current role, agency and eligibility; clients cannot choose identity fields.
+- Vehicle mutations additionally require verified terminal identity and an explicit session claim, rechecked transactionally with the mutation.
+- Missing authentication returns401; inactivity returns401 session_locked; permission denial returns403.
+- Logout revokes the application session before Keycloak logout. Native foundations remain operationally inactive.
 - Coalition membership, ownership, assignment state, crew membership, and visibility grants are loaded from PostgreSQL as needed for authorization.
 
 Runtime configuration supplies the Keycloak issuer URL, JWKS URL, and API audience. The exact values vary by environment; token behavior does not.
@@ -277,7 +272,7 @@ provider confirmation. Local revocation survives abandoned/unavailable provider 
 R.6 must connect real interaction signals; no frontend activity implementation exists here.
 Browser sessions explicitly deny vehicle manning, responder assignment mutations and
 crew mutations; dispatcher cancellation remains allowed. Current bearer vehicle operations
-also lack the future R.7 terminal binding. Enrollment is administrator-supervised after
+do not supply current browser terminal/console authority. Enrollment is administrator-supervised after
 identity verification. Strong generated passwords remain in Keycloak, but normal browser
 login/unlock stay passkey-only. Additional passkeys and recovery require own-agency
 site-administrator authorization. Confidential mandatory PAR pins an empty kc_action;

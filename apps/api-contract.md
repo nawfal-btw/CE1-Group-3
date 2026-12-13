@@ -35,7 +35,7 @@ at `/auth/login`, `/auth/unlock`, `/auth/enroll` and `/auth/logout`. Logout revo
 locally before a 303 redirect to Keycloak; a fetch request is not the logout UI.
 `POST /auth/activity` signals human activity, not polling. See README for the full
 session contract. Browser responders retain permitted reads but cannot perform
-vehicle-bound mutations until the R.7 device/session binding is implemented.
+vehicle-bound mutations only with verified terminal identity and an explicit session claim.
 
 Collection endpoints return at most `limit` items (default `50`; where validated, range is `1` to
 `100`) and a `nextCursor`. Supply that value as `cursor` to fetch the next page. Repeated query

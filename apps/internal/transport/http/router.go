@@ -25,7 +25,6 @@ type Handler struct {
 	resourceHandler   *ResourceHandler
 	siteAdminHandler  *SiteAdminHandler
 	userService       *application.UserService
-	authenticator     support.Authenticator
 	authHandler       *AuthHandler
 	logger            *slog.Logger
 	tracer            trace.Tracer
@@ -40,7 +39,6 @@ func NewHandler(
 	resourceHandler *ResourceHandler,
 	siteAdminHandler *SiteAdminHandler,
 	userService *application.UserService,
-	authenticator support.Authenticator,
 	authHandler *AuthHandler,
 	logger *slog.Logger,
 	tracer trace.Tracer,
@@ -53,7 +51,6 @@ func NewHandler(
 		resourceHandler:   resourceHandler,
 		siteAdminHandler:  siteAdminHandler,
 		userService:       userService,
-		authenticator:     authenticator,
 		authHandler:       authHandler,
 		logger:            logger,
 		tracer:            tracer,
@@ -226,7 +223,7 @@ func (h Handler) middleware(next http.Handler) http.Handler {
 	return h.tracingMiddleware(h.authMiddleware(next))
 }
 
-// authMiddleware validates the token and resolves current operational callers from PostgreSQL.
+// authMiddleware validates the browser session and resolves current operational callers from PostgreSQL.
 // Authorization remains in application services.
 func (h Handler) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

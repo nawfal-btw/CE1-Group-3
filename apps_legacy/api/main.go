@@ -66,14 +66,14 @@ func envOrDefault(name, fallback string) string {
 
 func main() {
 	addrDefault := envOrDefault("HTTP_ADDR", ":8080")
-	dbDefault := envOrDefault(
-		"DATABASE_URL",
-		"postgres://anakin:skywalker@localhost:5432/death-star?sslmode=disable",
-	)
+	dbDefault := os.Getenv("DATABASE_URL")
 
 	addr := flag.String("addr", addrDefault, "HTTP network address")
 	databaseURL := flag.String("database-url", dbDefault, "Postgres connection string")
 	flag.Parse()
+	if *databaseURL == "" {
+		log.Fatal("DATABASE_URL or -database-url is required")
+	}
 
 	app := setupDB(databaseURL)
 

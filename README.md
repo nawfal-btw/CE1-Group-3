@@ -11,4 +11,4 @@ database separation and frontend build instructions, and
 
 Rasmus's authored Wails client remains in `apps/desktop` as an inactive reference.
 Its separate native module is not part of the current application startup.
-The older React/Fyne sources are retained pending a later cleanup decision.
+Obsolete React/Fyne clients and generated executables are recoverable from the preserved integration/rasmus-auth checkpoint.

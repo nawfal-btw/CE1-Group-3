@@ -11,8 +11,8 @@
   let incidents = [], incidentCursor = null, selected = null, assignments = [], assignmentCursor = null, history = [], historyCursor = null
   let incidentFilters = { status: [...activeStatuses], priority: [], type: [], agencyId: '' }
   let queue = [], queueCursor = null, queueFilters = { incidentId: '', resourceId: '', agencyId: '' }
-  let dispatchers = [], dispatcherCursor = null, resources = [], resourceCursor = null, terminalResources = [], terminalCursor = null
-  let crew = [], crewCursor = null, crewAssignment = null, crewOperators = [], crewOperatorCursor = null
+  let dispatchers = [], dispatcherCursor = null, resources = [], resourceCursor = null
+  let crew = [], crewCursor = null, crewAssignment = null
   let view = 'operations', adminTab = 'agency', agency = null, adminResources = [], adminResourceCursor = null, adminOperators = [], adminOperatorCursor = null
   let includeArchivedResources = false, includeArchivedOperators = false, selectedResource = null, selectedOperator = null
   let create = { ownerUserId: '', type: '', priority: '', description: '', address: '', locationDescription: '', latitude: '', longitude: '' }
@@ -75,11 +75,11 @@
   function clearSession(isLocked) {
     invalidateRequests(); locked = isLocked; sessionPending = false; profile = null
     selected = null; crewAssignment = null; agency = null; selectedResource = null; selectedOperator = null
-    incidents = []; assignments = []; history = []; queue = []; resources = []; terminalResources = []
-    crew = []; crewOperators = []; dispatchers = []; visibleAgencies = []; adminResources = []; adminOperators = []
+    incidents = []; assignments = []; history = []; queue = []; resources = []
+    crew = []; dispatchers = []; visibleAgencies = []; adminResources = []; adminOperators = []
     operatorNames = {}; agencyNames = {}; options = { types: [], priorities: [] }
-    incidentCursor = assignmentCursor = historyCursor = queueCursor = resourceCursor = terminalCursor = null
-    crewCursor = crewOperatorCursor = dispatcherCursor = agencyCursor = adminResourceCursor = adminOperatorCursor = null
+    incidentCursor = assignmentCursor = historyCursor = queueCursor = resourceCursor = null
+    crewCursor = dispatcherCursor = agencyCursor = adminResourceCursor = adminOperatorCursor = null
     create = { ownerUserId: '', type: '', priority: '', description: '', address: '', locationDescription: '', latitude: '', longitude: '' }
     incidentEdit = { ...create }; requestForm = { agencyId: '', types: [], resourceId: '', note: '' }
     resourceForm = { displayName: '', canonicalType: '', isOperational: true, tailscaleNodeId: '', attributes: '{}' }
@@ -287,7 +287,6 @@
   }
   async function openCrew(assignment) { crewAssignment = assignment; crewUserId = ''; await loadCrew() }
   async function loadCrew(cursor = null) { if (!crewAssignment) return; const page = await perform(() => api('GET', `/ops/assignments/${crewAssignment.id}/crew`, { limit: 50, cursor })); if (page) { crew = cursor ? [...crew, ...page.crew] : page.crew; crewCursor = page.nextCursor } }
-  async function loadCrewOperators(cursor = null) { if (!crewAssignment) return; const page = await perform(() => api('GET', '/ops/operators', { role: 'responder', agencyId: crewAssignment.resourceAgencyId, limit: 50, cursor })); if (page) { crewOperators = cursor ? [...crewOperators, ...page.operators] : page.operators; crewOperatorCursor = page.nextCursor } }
   async function addCrew() { if (!crewUserId) return; const item = await perform(() => api('POST', `/ops/assignments/${crewAssignment.id}/crew`, {}, { userId: crewUserId }), 'Crew member added.'); if (item) { crewUserId = ''; await loadCrew() } }
   async function removeCrew(member) { const item = await perform(() => api('DELETE', `/ops/assignments/${crewAssignment.id}/crew/${member.userId}`), 'Crew member removed.'); if (item) await loadCrew() }
 
@@ -381,7 +380,6 @@
   function fieldLabel(key) { return ({ id: 'Incident ID', ownerUserId: 'Owner', ownerAgencyId: 'Owner agency', createdAtUtc: 'Created', updatedAtUtc: 'Updated', resolvedAtUtc: 'Resolved', cancelledAtUtc: 'Cancelled', closedAtUtc: 'Closed', locationDescription: 'Location description', latitude: 'Latitude', longitude: 'Longitude' })[key] || key.replace(/([A-Z])/g, ' $1').replace(/^./, x => x.toUpperCase()) }
   function fieldValue(key, value) { if (value == null) return '—'; if (key.endsWith('AtUtc')) return fmt(value); if (key === 'ownerUserId') return value === profile?.userID ? `${profile.userName} (you)` : operatorNames[value] || 'Dispatcher name unavailable'; if (key === 'ownerAgencyId') return value === profile?.agencyID ? profile.agencyName : agencyNames[value] || 'Assigned agency'; return value }
   $: ownsSelected = selected && profile && selected.ownerUserId === profile.userID
-  $: currentTerminal = terminalResources.find(resource => resource.mannedByUserId === profile?.userID)
   onMount(() => {
     const events = ['pointerdown', 'keydown', 'touchstart']
     const visibility = () => {
