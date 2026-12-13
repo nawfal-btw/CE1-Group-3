@@ -34,6 +34,14 @@ type resourceResponse struct {
 	Attributes        json.RawMessage `json:"attributes"`
 	CreatedAtUTC      time.Time       `json:"createdAtUtc"`
 	UpdatedAtUTC      time.Time       `json:"updatedAtUtc"`
+	// Last reported position; null when the resource has not reported one.
+	Location *resourceLocationResponse `json:"location"`
+}
+
+type resourceLocationResponse struct {
+	Latitude      float64   `json:"latitude"`
+	Longitude     float64   `json:"longitude"`
+	RecordedAtUTC time.Time `json:"recordedAtUtc"`
 }
 
 type resourceListResponse struct {
@@ -166,5 +174,9 @@ func toListResourcesCommand(r *http.Request) (application.ListResourcesCommand, 
 }
 
 func toResourceResponse(resource *application.ResourceResult) resourceResponse {
-	return resourceResponse{ID: resource.ID, AgencyID: resource.AgencyID, DisplayName: resource.DisplayName, CanonicalType: resource.CanonicalType, Availability: resource.Availability, OperationalStatus: resource.OperationalStatus, MannedByUserID: resource.MannedByUserID, Attributes: resource.Attributes, CreatedAtUTC: resource.CreatedAtUTC, UpdatedAtUTC: resource.UpdatedAtUTC}
+	response := resourceResponse{ID: resource.ID, AgencyID: resource.AgencyID, DisplayName: resource.DisplayName, CanonicalType: resource.CanonicalType, Availability: resource.Availability, OperationalStatus: resource.OperationalStatus, MannedByUserID: resource.MannedByUserID, Attributes: resource.Attributes, CreatedAtUTC: resource.CreatedAtUTC, UpdatedAtUTC: resource.UpdatedAtUTC}
+	if resource.Location != nil {
+		response.Location = &resourceLocationResponse{Latitude: resource.Location.Latitude, Longitude: resource.Location.Longitude, RecordedAtUTC: resource.Location.RecordedAtUTC}
+	}
+	return response
 }

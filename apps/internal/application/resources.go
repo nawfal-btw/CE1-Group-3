@@ -27,6 +27,13 @@ type ResourceResult struct {
 	Attributes        json.RawMessage
 	CreatedAtUTC      time.Time
 	UpdatedAtUTC      time.Time
+	Location          *ResourceLocationResult // nil when the resource has not reported a position
+}
+
+type ResourceLocationResult struct {
+	Latitude      float64
+	Longitude     float64
+	RecordedAtUTC time.Time
 }
 
 type ListResourcesCommand struct {
@@ -216,5 +223,9 @@ func fromDomainResource(resource *domain.Resource) *ResourceResult {
 	if resource.IsOperational {
 		operationalStatus = "operational"
 	}
-	return &ResourceResult{ID: uuid.UUID(resource.ID), AgencyID: resource.AgencyID, DisplayName: resource.DisplayName, CanonicalType: resource.CanonicalType, Availability: availability, OperationalStatus: operationalStatus, MannedByUserID: resource.MannedByUserID, Attributes: attributes, CreatedAtUTC: resource.CreatedAtUTC, UpdatedAtUTC: resource.UpdatedAtUTC}
+	result := &ResourceResult{ID: uuid.UUID(resource.ID), AgencyID: resource.AgencyID, DisplayName: resource.DisplayName, CanonicalType: resource.CanonicalType, Availability: availability, OperationalStatus: operationalStatus, MannedByUserID: resource.MannedByUserID, Attributes: attributes, CreatedAtUTC: resource.CreatedAtUTC, UpdatedAtUTC: resource.UpdatedAtUTC}
+	if resource.Location != nil {
+		result.Location = &ResourceLocationResult{Latitude: resource.Location.Latitude, Longitude: resource.Location.Longitude, RecordedAtUTC: resource.Location.RecordedAtUTC}
+	}
+	return result
 }

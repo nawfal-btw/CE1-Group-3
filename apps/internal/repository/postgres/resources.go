@@ -34,6 +34,19 @@ type resourceRow struct {
 	CreatedAtUTC   time.Time       `gorm:"column:created_at_utc"`
 	UpdatedAtUTC   time.Time       `gorm:"column:updated_at_utc"`
 	ArchivedAtUTC  *time.Time      `gorm:"column:archived_at_utc"`
+	// Last reported position, filled by withLocation's LEFT JOIN on resource_locations.
+	// Read-only ("->"): never written to the resources table. NULL when no position was reported.
+	LocationLatitude      *float64   `gorm:"column:location_latitude;->"`
+	LocationLongitude     *float64   `gorm:"column:location_longitude;->"`
+	LocationRecordedAtUTC *time.Time `gorm:"column:location_recorded_at_utc;->"`
+}
+
+// withLocation adds each resource's last reported position to a query on "resources AS r".
+// LEFT JOIN keeps resources that have no position yet.
+func withLocation(query *gorm.DB) *gorm.DB {
+	return query.
+		Joins("LEFT JOIN resource_locations AS rl ON rl.resource_id = r.id").
+		Select("r.*, rl.latitude AS location_latitude, rl.longitude AS location_longitude, rl.recorded_at_utc AS location_recorded_at_utc")
 }
 
 func NewResourceRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Tracer) *ResourceRepository {
@@ -52,7 +65,7 @@ func (r *ResourceRepository) GetResource(ctx context.Context, id domain.Resource
 		return nil, domain.ErrResourceNotFound
 	}
 	var row resourceRow
-	err = query.Select("r.*").Where("r.id = ?", uuid.UUID(id)).Take(&row).Error
+	err = withLocation(query).Where("r.id = ?", uuid.UUID(id)).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, domain.ErrResourceNotFound
 	}
@@ -88,7 +101,7 @@ func (r *ResourceRepository) ListResources(ctx context.Context, filter domain.Li
 		query = query.Where("(r.created_at_utc, r.id) < (?, ?)", filter.Cursor.CreatedAtUTC, uuid.UUID(filter.Cursor.ID))
 	}
 	var rows []resourceRow
-	if err = query.Order("r.created_at_utc DESC, r.id DESC").Limit(filter.Limit + 1).Find(&rows).Error; err != nil {
+	if err = withLocation(query).Order("r.created_at_utc DESC, r.id DESC").Limit(filter.Limit + 1).Find(&rows).Error; err != nil {
 		return nil, nil, err
 	}
 	if len(rows) > filter.Limit {
@@ -165,7 +178,11 @@ func (r *ResourceRepository) resourceVisibilityQuery(ctx context.Context, scope 
 }
 
 func rowToResource(row resourceRow) *domain.Resource {
-	return &domain.Resource{ID: domain.ResourceID(row.ID), AgencyID: row.AgencyID, DisplayName: row.DisplayName, CanonicalType: row.CanonicalType, IsAvailable: row.IsAvailable, IsOperational: row.IsOperational, MannedByUserID: row.MannedByUserID, Attributes: row.Attributes, CreatedAtUTC: row.CreatedAtUTC, UpdatedAtUTC: row.UpdatedAtUTC, ArchivedAtUTC: row.ArchivedAtUTC}
+	resource := &domain.Resource{ID: domain.ResourceID(row.ID), AgencyID: row.AgencyID, DisplayName: row.DisplayName, CanonicalType: row.CanonicalType, IsAvailable: row.IsAvailable, IsOperational: row.IsOperational, MannedByUserID: row.MannedByUserID, Attributes: row.Attributes, CreatedAtUTC: row.CreatedAtUTC, UpdatedAtUTC: row.UpdatedAtUTC, ArchivedAtUTC: row.ArchivedAtUTC}
+	if row.LocationLatitude != nil && row.LocationLongitude != nil && row.LocationRecordedAtUTC != nil {
+		resource.Location = &domain.ResourceLocation{Latitude: *row.LocationLatitude, Longitude: *row.LocationLongitude, RecordedAtUTC: row.LocationRecordedAtUTC.UTC()}
+	}
+	return resource
 }
 
 func (resourceRow) TableName() string {

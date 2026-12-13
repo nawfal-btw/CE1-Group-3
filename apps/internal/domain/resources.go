@@ -24,6 +24,16 @@ type Resource struct {
 	ArchivedAtUTC  *time.Time
 	CreatedAtUTC   time.Time
 	UpdatedAtUTC   time.Time
+	// Location is the last reported position (resource_locations), or nil if none was reported.
+	Location *ResourceLocation
+}
+
+// ResourceLocation is a resource's last reported position. Dispatchers use it to judge how far a
+// resource is from an incident.
+type ResourceLocation struct {
+	Latitude      float64
+	Longitude     float64
+	RecordedAtUTC time.Time
 }
 
 type ResourceVisibilityScope struct {
