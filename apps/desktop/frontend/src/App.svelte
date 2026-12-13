@@ -78,10 +78,8 @@
   async function selectIncident(item) {
     selected = item
     await perform(async () => {
-      const [detail, active] = await Promise.all([
-        api('GET', `/ops/incidents/${item.id}`),
-        api('GET', `/ops/incidents/${item.id}/assignments`, { status: ['requested', 'accepted'] })
-      ])
+      const detail = await api('GET', `/ops/incidents/${item.id}`)
+      const active = profile.role === 'call-taker' ? { assignments: [] } : await api('GET', `/ops/incidents/${item.id}/assignments`, { status: ['requested', 'accepted'] })
       updateIncident(detail); assignments = active.assignments; history = []; editingIncident = false
       incidentEdit = { type: detail.type, priority: detail.priority, description: detail.description || '', address: detail.location?.address || '', locationDescription: detail.location?.locationDescription || '', latitude: detail.location?.latitude ?? '', longitude: detail.location?.longitude ?? '' }
       await resolveOwnerName(detail.ownerUserId)
@@ -91,13 +89,13 @@
   async function resolveIncidentNames(incident) { /* Global operator and agency browsing is intentionally unavailable. */ }
   async function resolveOwnerName(ownerID) { /* Dispatcher names are selected from the directory at creation time. */ }
   async function loadAssignmentHistory() {
-    if (!selected) return
+    if (!selected || profile.role === 'call-taker') return
     const result = await perform(() => api('GET', `/ops/incidents/${selected.id}/assignments`, { status: ['rejected', 'cancelled', 'completed', 'freed'] }))
     if (result) history = result.assignments
   }
   async function incidentAction(action) {
     if (!selected) return
-    const result = await perform(() => api('POST', `/ops/incidents/${selected.id}/${action}`), `Incident ${action}d.`)
+    const result = await perform(() => api('POST', `/ops/incidents/${selected.id}/transition`, {}, { action }), `Incident ${action}d.`)
     if (result) { updateIncident(result); await selectIncident(result) }
   }
   async function saveIncident() {
@@ -134,7 +132,7 @@
   function editMapPoint(event) { const box = event.currentTarget.getBoundingClientRect(); incidentEdit.longitude = ((event.clientX - box.left) / box.width * 360 - 180).toFixed(5); incidentEdit.latitude = (90 - (event.clientY - box.top) / box.height * 180).toFixed(5) }
 
   async function loadResources() {
-    const result = await perform(() => api('GET', '/ops/resources'))
+    const result = await perform(() => api('GET', '/ops/resources', { agencyId: requestForm.agencyId, type: requestForm.types }))
     if (result) resources = result.resources
   }
   async function requestResource() {
@@ -143,7 +141,7 @@
     if (result) { requestForm.resourceId = ''; requestForm.note = ''; await selectIncident(selected) }
   }
   async function assignmentAction(assignment, action) {
-    const result = await perform(() => api('POST', `/ops/assignments/${assignment.id}/${action}`), `Assignment ${action}ed.`)
+    const result = await perform(() => api('POST', `/ops/assignments/${assignment.id}/transition`, {}, { action }), `Assignment ${action}ed.`)
     if (result) await refreshAfterAssignment()
   }
   async function refreshAfterAssignment() { if (profile.role === 'responder') await loadQueue(); if (selected) await selectIncident(selected) }

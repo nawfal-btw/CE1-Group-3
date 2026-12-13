@@ -2,9 +2,20 @@ package postgres
 
 import (
 	"context"
+	"errors"
 
 	"gorm.io/gorm"
 )
+
+var (
+	ErrInvalid  = errors.New("invalid entry")
+	ErrNotFound = errors.New("entry not found")
+)
+
+type Patch[T any] struct {
+	Set   bool
+	Value *T
+}
 
 type transactionContextKey struct{}
 

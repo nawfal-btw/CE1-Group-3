@@ -34,13 +34,7 @@ type Action string
 const (
 	ActionCreateIncident          Action = "create_incident"
 	ActionEditIncident            Action = "edit_incident"
-	ActionResolveIncident         Action = "resolve_incident"
-	ActionCancelIncident          Action = "cancel_incident"
-	ActionCloseIncident           Action = "close_incident"
 	ActionRequestAssignment       Action = "request_assignment"
-	ActionRespondToAssignment     Action = "respond_to_assignment"
-	ActionCancelAssignment        Action = "cancel_assignment"
-	ActionCompleteAssignment      Action = "complete_assignment"
 	ActionReadIncidents           Action = "read_incidents"
 	ActionReadAssignments         Action = "read_assignments"
 	ActionReadResourceCatalogue   Action = "read_resource_catalogue"
@@ -54,16 +48,8 @@ func Authorize(role Role, action Action) error {
 		if role == RoleCallTaker {
 			return nil
 		}
-	case ActionEditIncident, ActionResolveIncident, ActionCancelIncident, ActionCloseIncident, ActionRequestAssignment:
+	case ActionEditIncident, ActionRequestAssignment:
 		if role == RoleDispatcher {
-			return nil
-		}
-	case ActionRespondToAssignment, ActionCompleteAssignment:
-		if role == RoleResponder {
-			return nil
-		}
-	case ActionCancelAssignment:
-		if role == RoleDispatcher || role == RoleResponder {
 			return nil
 		}
 	case ActionReadIncidents:
@@ -297,7 +283,7 @@ func WithIdentity(ctx context.Context, identity Identity) context.Context {
 	return context.WithValue(ctx, identityContextKey{}, identity)
 }
 
-func IdentityFromContext(ctx context.Context) (Identity, bool) {
-	identity, ok := ctx.Value(identityContextKey{}).(Identity)
-	return identity, ok
+func IdentityFromContext(ctx context.Context) Identity {
+	identity, _ := ctx.Value(identityContextKey{}).(Identity)
+	return identity
 }

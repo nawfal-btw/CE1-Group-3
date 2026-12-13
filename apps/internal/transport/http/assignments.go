@@ -8,7 +8,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
-	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
+	support "github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 )
 
 type AssignmentHandler struct {
@@ -28,20 +29,21 @@ func NewAssignmentHandler(assignmentService *application.AssignmentService) *Ass
 
 func (h AssignmentHandler) requestAssignment(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	identity := endpointIdentity(r)
+	identity := support.IdentityFromContext(r.Context())
 	incidentID, err := pathUUID(r, "incidentId")
 	if err != nil {
-		writeError(w, err)
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	request, err := decodeAssignmentJSON[requestAssignmentRequest](r)
+	request, err := decodeJSON[requestAssignmentRequest](r)
 	if err != nil {
-		writeError(w, err)
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
 	assignment, err := h.assignmentService.RequestAssignment(ctx, identity, incidentID, request.ResourceID, request.RequestNote.Value)
 	if err != nil {
-		writeError(w, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, assignment)
@@ -49,123 +51,93 @@ func (h AssignmentHandler) requestAssignment(w http.ResponseWriter, r *http.Requ
 
 func (h AssignmentHandler) getAssignment(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	identity := endpointIdentity(r)
+	identity := support.IdentityFromContext(r.Context())
 	id, err := pathUUID(r, "assignmentId")
 	if err != nil {
-		writeError(w, err)
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
 	assignment, err := h.assignmentService.GetAssignment(ctx, identity, id)
 	if err != nil {
-		writeError(w, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, assignment)
 }
 
 func (h AssignmentHandler) transitionAssignment(w http.ResponseWriter, r *http.Request) {
-	identity := endpointIdentity(r)
+	identity := support.IdentityFromContext(r.Context())
 	id, err := pathUUID(r, "assignmentId")
 	if err != nil {
-		writeError(w, err)
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	request, err := decodeAssignmentJSON[assignmentTransitionRequest](r)
+	request, err := decodeJSON[assignmentTransitionRequest](r)
 	if err != nil {
-		writeError(w, err)
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	assignment, err := h.assignmentService.TransitionAssignment(r.Context(), identity, application.TransitionAssignmentCommand{
-		ID: id, Action: domain.AssignmentAction(request.Action),
-	})
+	assignment, err := h.assignmentService.TransitionAssignment(r.Context(), identity, id, request.Action)
 	if err != nil {
-		writeError(w, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, assignment)
 }
 
 func (h AssignmentHandler) listAssignments(w http.ResponseWriter, r *http.Request) {
-	identity := endpointIdentity(r)
-	command, err := assignmentListCommand(r)
+	incidentID, resourceID, agencyID, statuses, err := assignmentListCommand(r)
 	if err != nil {
-		writeError(w, err)
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	result, err := h.assignmentService.ListAssignments(r.Context(), identity, command)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, result)
+	h.writeAssignments(w, r, incidentID, resourceID, agencyID, statuses)
 }
 
 func (h AssignmentHandler) listIncidentAssignments(w http.ResponseWriter, r *http.Request) {
-	identity := endpointIdentity(r)
 	id, err := pathUUID(r, "incidentId")
 	if err != nil {
-		writeError(w, err)
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	command, err := assignmentListCommand(r)
+	_, resourceID, agencyID, statuses, err := assignmentListCommand(r)
 	if err != nil {
-		writeError(w, err)
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	command.IncidentID = &id
-	result, err := h.assignmentService.ListAssignments(r.Context(), identity, command)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, result)
+	h.writeAssignments(w, r, &id, resourceID, agencyID, statuses)
 }
 
-func (h AssignmentHandler) listResourceAssignments(w http.ResponseWriter, r *http.Request) {
-	identity := endpointIdentity(r)
-	id, err := pathUUID(r, "resourceId")
+func (h AssignmentHandler) writeAssignments(w http.ResponseWriter, r *http.Request, incidentID, resourceID, agencyID *uuid.UUID, statuses []string) {
+	assignments, err := h.assignmentService.ListAssignments(r.Context(), support.IdentityFromContext(r.Context()), incidentID, resourceID, agencyID, statuses)
 	if err != nil {
-		writeError(w, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
-	command, err := assignmentListCommand(r)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	command.ResourceID = &id
-	result, err := h.assignmentService.ListAssignments(r.Context(), identity, command)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, result)
+	writeJSON(w, http.StatusOK, struct {
+		Assignments []*postgres.Assignment `json:"assignments"`
+	}{assignments})
 }
 
-func assignmentListCommand(r *http.Request) (application.ListAssignmentsCommand, error) {
+func assignmentListCommand(r *http.Request) (incidentID, resourceID, agencyID *uuid.UUID, statuses []string, err error) {
 	query := r.URL.Query()
-	command := application.ListAssignmentsCommand{Statuses: queryValues(query["status"])}
-	if len(command.Statuses) == 0 {
-		command.Statuses = []string{"requested", "accepted"}
+	statuses = queryValues(query["status"])
+	if len(statuses) == 0 {
+		statuses = []string{"requested", "accepted"}
 	}
 	for key, target := range map[string]**uuid.UUID{
-		"incidentId": &command.IncidentID, "resourceId": &command.ResourceID, "agencyId": &command.AgencyID,
+		"incidentId": &incidentID, "resourceId": &resourceID, "agencyId": &agencyID,
 	} {
 		if value := query.Get(key); value != "" {
 			id, err := uuid.Parse(value)
 			if err != nil {
-				return application.ListAssignmentsCommand{}, fmt.Errorf("%w: %s must be a UUID", errBadRequest, key)
+				return nil, nil, nil, nil, fmt.Errorf("%w: %s must be a UUID", errBadRequest, key)
 			}
 			*target = &id
 		}
 	}
-	return command, nil
-}
-
-func decodeAssignmentJSON[T any](r *http.Request) (T, error) {
-	request, err := decodeJSON[T](r)
-	if err != nil {
-		return request, fmt.Errorf("%w: %v", errBadRequest, err)
-	}
-	return request, nil
+	return incidentID, resourceID, agencyID, statuses, nil
 }

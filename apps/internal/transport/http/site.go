@@ -7,18 +7,13 @@ import (
 	"strconv"
 
 	"github.com/google/uuid"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
-	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 )
 
 type SiteAdminHandler struct {
-	siteService *application.SiteService
-}
-type agencyResponse struct {
-	ID          uuid.UUID `json:"id"`
-	Name        string    `json:"name"`
-	Description *string   `json:"description"`
-	AgencyType  string    `json:"agencyType"`
+	repo        *postgres.Repo
+	provisioner support.OperatorProvisioner
 }
 type operatorResponse struct {
 	ID           uuid.UUID `json:"id"`
@@ -31,10 +26,7 @@ type operatorListResponse struct {
 	Operators []operatorResponse `json:"operators"`
 }
 
-func toAgencyResponse(agency *domain.Agency) agencyResponse {
-	return agencyResponse{ID: agency.ID, Name: agency.Name, Description: agency.Description, AgencyType: agency.AgencyType}
-}
-func toOperatorResponse(operator *domain.Operator) operatorResponse {
+func toOperatorResponse(operator *postgres.Operator) operatorResponse {
 	availability := "unavailable"
 	if operator.IsAvailable {
 		availability = "available"
@@ -72,274 +64,305 @@ type patchOperatorRequest struct {
 	Name Option[string] `json:"name"`
 }
 
-func NewSiteAdminHandler(service *application.SiteService) *SiteAdminHandler {
-	return &SiteAdminHandler{siteService: service}
+func NewSiteAdminHandler(repo *postgres.Repo, provisioner support.OperatorProvisioner) *SiteAdminHandler {
+	return &SiteAdminHandler{repo: repo, provisioner: provisioner}
 }
 
 func (h SiteAdminHandler) getAgencyProfile(w http.ResponseWriter, r *http.Request) {
-	identity := endpointIdentity(r)
-	agency, err := h.siteService.GetAgencyProfile(r.Context(), identity)
+	user, err := h.siteAdmin(r)
 	if err != nil {
-		writeError(w, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toAgencyResponse(agency))
+	agency, err := h.repo.GetSiteAgency(r.Context(), user.AgencyID)
+	if err != nil {
+		status, err := mapError(err)
+		writeError(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, agency)
 }
 func (h SiteAdminHandler) patchAgencyProfile(w http.ResponseWriter, r *http.Request) {
-	identity := endpointIdentity(r)
 	request, err := decodeJSON[patchAgencyRequest](r)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	command := application.PatchAgencyCommand{
-		Name:        toDomainPatch(request.Name),
-		Description: toDomainPatch(request.Description),
-		AgencyType:  toDomainPatch(request.AgencyType),
-	}
-	agency, err := h.siteService.PatchAgencyProfile(r.Context(), identity, command)
+	user, err := h.siteAdmin(r)
 	if err != nil {
-		writeError(w, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toAgencyResponse(agency))
+	agency, err := h.repo.PatchSiteAgency(r.Context(), user.AgencyID, toDomainPatch(request.Name), toDomainPatch(request.Description), toDomainPatch(request.AgencyType))
+	if err != nil {
+		status, err := mapError(err)
+		writeError(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, agency)
 }
 
 func (h SiteAdminHandler) listResources(w http.ResponseWriter, r *http.Request) {
-	identity := endpointIdentity(r)
 	archived, err := siteListQuery(r)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	command := application.ListSiteResourcesCommand{
-		IncludeArchived: archived,
-	}
-	result, err := h.siteService.ListResources(r.Context(), identity, command)
+	user, err := h.siteAdmin(r)
 	if err != nil {
-		writeError(w, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
-	resources := make([]resourceResponse, len(result.Resources))
-	for i := range result.Resources {
-		resources[i] = toResourceResponse(result.Resources[i])
+	resources, err := h.repo.ListSiteResources(r.Context(), user.AgencyID, archived)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
 	}
-	writeJSON(w, http.StatusOK, resourceListResponse{Resources: resources})
+	response := make([]resourceResponse, len(resources))
+	for i := range resources {
+		response[i] = toResourceResponse(resources[i])
+	}
+	writeJSON(w, http.StatusOK, resourceListResponse{Resources: response})
 }
 func (h SiteAdminHandler) createResource(w http.ResponseWriter, r *http.Request) {
-	identity := endpointIdentity(r)
 	request, err := decodeJSON[createResourceRequest](r)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	command := application.CreateResourceCommand{
-		DisplayName:   request.Name,
-		CanonicalType: request.Type,
-		IsOperational: request.IsOperational,
-		Attributes:    request.Attributes,
-	}
-	resource, err := h.siteService.CreateResource(r.Context(), identity, command)
+	user, err := h.siteAdmin(r)
 	if err != nil {
-		writeError(w, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
+		return
+	}
+	resource, err := h.repo.CreateSiteResource(r.Context(), user.AgencyID, request.Name, request.Type, request.IsOperational, request.Attributes)
+	if err != nil {
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, toResourceResponse(resource))
 }
 func (h SiteAdminHandler) getResource(w http.ResponseWriter, r *http.Request) {
-	identity := endpointIdentity(r)
 	id, err := pathUUID(r, "resourceId")
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	resource, err := h.siteService.GetResource(r.Context(), identity, id)
+	user, err := h.siteAdmin(r)
 	if err != nil {
-		writeError(w, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
+		return
+	}
+	resource, err := h.repo.GetSiteResource(r.Context(), uuid.UUID(id), user.AgencyID)
+	if err != nil {
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, toResourceResponse(resource))
 }
 func (h SiteAdminHandler) patchResource(w http.ResponseWriter, r *http.Request) {
-	identity := endpointIdentity(r)
 	id, err := pathUUID(r, "resourceId")
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
 	request, err := decodeJSON[patchResourceRequest](r)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	command := application.PatchResourceCommand{
-		ID:            id,
-		DisplayName:   toDomainPatch(request.Name),
-		CanonicalType: toDomainPatch(request.Type),
-		IsOperational: toDomainPatch(request.IsOperational),
-		Attributes:    toDomainPatch(request.Attributes),
-	}
-	resource, err := h.siteService.PatchResource(r.Context(), identity, command)
+	user, err := h.siteAdmin(r)
 	if err != nil {
-		writeError(w, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
+		return
+	}
+	resource, err := h.repo.PatchSiteResource(r.Context(), uuid.UUID(id), user.AgencyID, toDomainPatch(request.Name), toDomainPatch(request.Type), toDomainPatch(request.IsOperational), toDomainPatch(request.Attributes))
+	if err != nil {
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, toResourceResponse(resource))
 }
 func (h SiteAdminHandler) setResourceOperationalStatus(w http.ResponseWriter, r *http.Request) {
-	identity := endpointIdentity(r)
 	id, err := pathUUID(r, "resourceId")
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
 	request, err := decodeJSON[setResourceOperationalStatusRequest](r)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	command := application.SetResourceOperationalStatusCommand{
-		ID:            id,
-		IsOperational: request.IsOperational,
-	}
-	resource, err := h.siteService.SetResourceOperationalStatus(r.Context(), identity, command)
+	user, err := h.siteAdmin(r)
 	if err != nil {
-		writeError(w, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
+		return
+	}
+	resource, err := h.repo.PatchSiteResource(r.Context(), uuid.UUID(id), user.AgencyID, postgres.Patch[string]{}, postgres.Patch[string]{}, postgres.Patch[bool]{Value: &request.IsOperational, Set: true}, postgres.Patch[json.RawMessage]{})
+	if err != nil {
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, toResourceResponse(resource))
 }
 func (h SiteAdminHandler) archiveResource(w http.ResponseWriter, r *http.Request) {
-	identity := endpointIdentity(r)
-	resourceID, err := pathUUID(r, "resourceId")
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	resource, err := h.siteService.ArchiveResource(r.Context(), identity, resourceID)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, toResourceResponse(resource))
+	h.setResourceArchived(w, r, true)
 }
-func (h SiteAdminHandler) restoreResource(w http.ResponseWriter, r *http.Request) {
-	identity := endpointIdentity(r)
+func (h SiteAdminHandler) rerepoResource(w http.ResponseWriter, r *http.Request) {
+	h.setResourceArchived(w, r, false)
+}
+func (h SiteAdminHandler) setResourceArchived(w http.ResponseWriter, r *http.Request, archived bool) {
 	resourceID, err := pathUUID(r, "resourceId")
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	resource, err := h.siteService.RestoreResource(r.Context(), identity, resourceID)
+	user, err := h.siteAdmin(r)
 	if err != nil {
-		writeError(w, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
+		return
+	}
+	resource, err := h.repo.SetSiteResourceArchived(r.Context(), uuid.UUID(resourceID), user.AgencyID, archived)
+	if err != nil {
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, toResourceResponse(resource))
 }
 
 func (h SiteAdminHandler) listOperators(w http.ResponseWriter, r *http.Request) {
-	identity := endpointIdentity(r)
 	archived, err := siteListQuery(r)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	command := application.ListSiteOperatorsCommand{
-		IncludeArchived: archived,
-	}
-	result, err := h.siteService.ListOperators(r.Context(), identity, command)
+	user, err := h.siteAdmin(r)
 	if err != nil {
-		writeError(w, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
-	operators := make([]operatorResponse, len(result.Operators))
-	for i := range result.Operators {
-		operators[i] = toOperatorResponse(result.Operators[i])
+	operators, err := h.repo.ListSiteOperators(r.Context(), user.AgencyID, archived)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
 	}
-	writeJSON(w, http.StatusOK, operatorListResponse{Operators: operators})
+	response := make([]operatorResponse, len(operators))
+	for i := range operators {
+		response[i] = toOperatorResponse(operators[i])
+	}
+	writeJSON(w, http.StatusOK, operatorListResponse{Operators: response})
 }
 func (h SiteAdminHandler) createOperator(w http.ResponseWriter, r *http.Request) {
-	identity := endpointIdentity(r)
 	request, err := decodeJSON[createOperatorRequest](r)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	command := application.CreateOperatorCommand{
-		Username: request.Username,
-		PIN:      request.PIN,
-		Name:     request.Name,
-		Role:     request.Role,
-	}
-	operator, err := h.siteService.CreateOperator(r.Context(), identity, command)
+	user, err := h.siteAdmin(r)
 	if err != nil {
-		writeError(w, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
+		return
+	}
+	if request.Role != "dispatcher" && request.Role != "responder" && request.Role != "call_taker" && request.Role != "site_administrator" {
+		writeError(w, http.StatusBadRequest, errors.New("unknown operator role"))
+		return
+	}
+	id, err := h.provisioner.ProvisionOperator(r.Context(), support.OperatorAccount{Username: request.Username, PIN: request.PIN, Name: request.Name})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	operator, err := h.repo.CreateSiteOperator(r.Context(), id, user.AgencyID, request.Name, request.Role)
+	if err != nil {
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, toOperatorResponse(operator))
 }
 func (h SiteAdminHandler) getOperator(w http.ResponseWriter, r *http.Request) {
-	identity := endpointIdentity(r)
 	id, err := pathUUID(r, "operatorId")
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	operator, err := h.siteService.GetOperator(r.Context(), identity, id)
+	user, err := h.siteAdmin(r)
 	if err != nil {
-		writeError(w, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
+		return
+	}
+	operator, err := h.repo.GetSiteOperator(r.Context(), id, user.AgencyID)
+	if err != nil {
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, toOperatorResponse(operator))
 }
 func (h SiteAdminHandler) patchOperator(w http.ResponseWriter, r *http.Request) {
-	identity := endpointIdentity(r)
 	id, err := pathUUID(r, "operatorId")
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
 	request, err := decodeJSON[patchOperatorRequest](r)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	command := application.PatchOperatorCommand{
-		ID:   id,
-		Name: toDomainPatch(request.Name),
-	}
-	operator, err := h.siteService.PatchOperator(r.Context(), identity, command)
+	user, err := h.siteAdmin(r)
 	if err != nil {
-		writeError(w, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
+		return
+	}
+	operator, err := h.repo.PatchSiteOperator(r.Context(), id, user.AgencyID, toDomainPatch(request.Name))
+	if err != nil {
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, toOperatorResponse(operator))
 }
 func (h SiteAdminHandler) archiveOperator(w http.ResponseWriter, r *http.Request) {
-	identity := endpointIdentity(r)
-	operatorID, err := pathUUID(r, "operatorId")
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	operator, err := h.siteService.ArchiveOperator(r.Context(), identity, operatorID)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, toOperatorResponse(operator))
+	h.setOperatorArchived(w, r, true)
 }
-func (h SiteAdminHandler) restoreOperator(w http.ResponseWriter, r *http.Request) {
-	identity := endpointIdentity(r)
+func (h SiteAdminHandler) rerepoOperator(w http.ResponseWriter, r *http.Request) {
+	h.setOperatorArchived(w, r, false)
+}
+func (h SiteAdminHandler) setOperatorArchived(w http.ResponseWriter, r *http.Request, archived bool) {
 	operatorID, err := pathUUID(r, "operatorId")
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	operator, err := h.siteService.RestoreOperator(r.Context(), identity, operatorID)
+	user, err := h.siteAdmin(r)
 	if err != nil {
-		writeError(w, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
+		return
+	}
+	operator, err := h.repo.SetSiteOperatorArchived(r.Context(), operatorID, user.AgencyID, archived)
+	if err != nil {
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, toOperatorResponse(operator))
@@ -354,4 +377,15 @@ func siteListQuery(r *http.Request) (bool, error) {
 		return false, errors.New("includeArchived must be a boolean")
 	}
 	return value, nil
+}
+
+func (h SiteAdminHandler) siteAdmin(r *http.Request) (*postgres.User, error) {
+	user, err := h.repo.GetUser(r.Context(), support.IdentityFromContext(r.Context()).SubjectID)
+	if err != nil {
+		return nil, err
+	}
+	if support.Role(user.Role) != support.RoleSiteAdministrator {
+		return nil, support.ErrUnauthorized
+	}
+	return user, nil
 }

@@ -107,7 +107,7 @@ func main() {
 }
 
 func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, config config) (*transport.Handler, error) {
-	httpMetrics, err := support.NewHTTPMetrics(otel.Meter("incident-api/http"))
+	metrics, err := support.NewMetrics(otel.Meter("incident-api/http"))
 	if err != nil {
 		return nil, fmt.Errorf("initialize HTTP metrics: %w", err)
 	}
@@ -119,24 +119,20 @@ func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, config 
 	if err != nil {
 		return nil, err
 	}
-	store := repository.NewStore(db, logger, tracer)
-	incidentService := application.NewIncidentService(store, logger, tracer)
+	repository := repository.NewRepository(db, logger, tracer)
+	incidentService := application.NewIncidentService(repository)
 	incidentHandler := transport.NewIncidentHandler(incidentService)
-	assignmentService := application.NewAssignmentService(store, logger, tracer)
+	assignmentService := application.NewAssignmentService(repository)
 	assignmentHandler := transport.NewAssignmentHandler(assignmentService)
 
-	operatorService := application.NewOperatorService(store, logger, tracer)
-	operatorHandler := transport.NewOperatorHandler(operatorService)
-
-	resourceService := application.NewResourceService(store, logger, tracer)
-	resourceHandler := transport.NewResourceHandler(resourceService)
+	operatorHandler := transport.NewOperatorHandler(repository)
+	resourceHandler := transport.NewResourceHandler(repository)
 
 	operatorProvisioner, err := support.NewKeycloakOperatorProvisioner(support.KeycloakAdminConfig{IssuerURL: config.keycloak.issuerURL, BaseURL: config.keycloak.adminURL, ClientID: config.keycloak.adminClientID, ClientSecret: config.keycloak.adminClientSecret})
 	if err != nil {
 		return nil, err
 	}
-	siteService := application.NewSiteService(store, operatorProvisioner, logger, tracer)
-	siteAdminHandler := transport.NewSiteAdminHandler(siteService)
+	siteAdminHandler := transport.NewSiteAdminHandler(repository, operatorProvisioner)
 
 	handler := transport.NewHandler(
 		assignmentHandler,
@@ -144,12 +140,12 @@ func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, config 
 		operatorHandler,
 		resourceHandler,
 		siteAdminHandler,
-		store,
+		repository,
 		authenticator,
 		logger,
 		tracer,
 		otel.GetTextMapPropagator(),
-		httpMetrics,
+		metrics,
 	)
 
 	return handler, nil

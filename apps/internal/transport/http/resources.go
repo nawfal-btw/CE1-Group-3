@@ -3,17 +3,19 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
-	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 )
 
 type ResourceHandler struct {
-	resourceService *application.ResourceService
+	repo *postgres.Repo
 }
 
 type resourceResponse struct {
@@ -50,21 +52,27 @@ type resourceCatalogueListResponse struct {
 	Resources []resourceCatalogueResponse `json:"resources"`
 }
 
-func NewResourceHandler(resourceService *application.ResourceService) *ResourceHandler {
-	return &ResourceHandler{resourceService: resourceService}
+func NewResourceHandler(repo *postgres.Repo) *ResourceHandler {
+	return &ResourceHandler{repo: repo}
 }
 
 func (h ResourceHandler) getResourceCatalogue(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	identity := endpointIdentity(r)
+	identity := support.IdentityFromContext(r.Context())
 	id, err := pathUUID(r, "resourceId")
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	resource, err := h.resourceService.GetResourceCatalogue(ctx, identity, id)
+	if _, err := h.authorize(ctx, identity, support.ActionReadResourceCatalogue); err != nil {
+		status, err := mapError(err)
+		writeError(w, status, err)
+		return
+	}
+	resource, err := h.repo.GetResourceCatalogue(ctx, uuid.UUID(id))
 	if err != nil {
-		writeError(w, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, toResourceCatalogueResponse(resource))
@@ -72,54 +80,84 @@ func (h ResourceHandler) getResourceCatalogue(w http.ResponseWriter, r *http.Req
 
 func (h ResourceHandler) listResourceCatalogue(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	identity := endpointIdentity(r)
-	resources, err := h.resourceService.ListResourceCatalogue(ctx, identity)
-	if err != nil {
-		writeError(w, err)
+	identity := support.IdentityFromContext(r.Context())
+	if _, err := h.authorize(ctx, identity, support.ActionReadResourceCatalogue); err != nil {
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
-	response := make([]resourceCatalogueResponse, len(resources.Resources))
-	for i, resource := range resources.Resources {
+	var agencyID *uuid.UUID
+	if value := r.URL.Query().Get("agencyId"); value != "" {
+		parsed, err := uuid.Parse(value)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, fmt.Errorf("%w: agencyId must be a UUID", errBadRequest))
+			return
+		}
+		agencyID = &parsed
+	}
+	resources, err := h.repo.ListResourceCatalogue(ctx, agencyID, queryValues(r.URL.Query()["type"]))
+	if err != nil {
+		status, err := mapError(err)
+		writeError(w, status, err)
+		return
+	}
+	response := make([]resourceCatalogueResponse, len(resources))
+	for i, resource := range resources {
 		response[i] = toResourceCatalogueResponse(resource)
 	}
 	writeJSON(w, http.StatusOK, resourceCatalogueListResponse{Resources: response})
 }
 
 func (h ResourceHandler) manResource(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-
-	identity := endpointIdentity(r)
-	resourceID, err := pathUUID(r, "resourceId")
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	resource, err := h.resourceService.ManResource(ctx, identity, resourceID)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, toResourceResponse(resource))
+	h.setManning(w, r, true)
 }
 
 func (h ResourceHandler) unmanResource(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-
-	identity := endpointIdentity(r)
+	h.setManning(w, r, false)
+}
+func (h ResourceHandler) setManning(w http.ResponseWriter, r *http.Request, man bool) {
 	resourceID, err := pathUUID(r, "resourceId")
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	resource, err := h.resourceService.UnmanResource(ctx, identity, resourceID)
+	user, err := h.authorize(r.Context(), support.IdentityFromContext(r.Context()), support.ActionManResource)
 	if err != nil {
-		writeError(w, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
+		return
+	}
+	if _, err = h.repo.GetResource(r.Context(), uuid.UUID(resourceID), user.AgencyID); err != nil {
+		status, err := mapError(err)
+		writeError(w, status, err)
+		return
+	}
+	var resource *postgres.Resource
+	if man {
+		resource, err = h.repo.SetResourceManning(r.Context(), uuid.UUID(resourceID), user.ID)
+	} else {
+		resource, err = h.repo.ClearResourceManning(r.Context(), uuid.UUID(resourceID), user.ID)
+	}
+	if err != nil {
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, toResourceResponse(resource))
 }
 
-func toResourceResponse(resource *domain.Resource) resourceResponse {
+func (h ResourceHandler) authorize(ctx context.Context, identity support.Identity, action support.Action) (*postgres.User, error) {
+	user, err := h.repo.GetUser(ctx, identity.SubjectID)
+	if err != nil {
+		return nil, err
+	}
+	if err = support.Authorize(support.Role(user.Role), action); err != nil {
+		return nil, err
+	}
+	return user, nil
+}
+
+func toResourceResponse(resource *postgres.Resource) resourceResponse {
 	attributes := resource.Attributes
 	if len(attributes) == 0 {
 		attributes = json.RawMessage("{}")
@@ -146,7 +184,7 @@ func toResourceResponse(resource *domain.Resource) resourceResponse {
 	}
 }
 
-func toResourceCatalogueResponse(resource *domain.ResourceCatalogueEntry) resourceCatalogueResponse {
+func toResourceCatalogueResponse(resource *postgres.ResourceCatalogueEntry) resourceCatalogueResponse {
 	availability := "unavailable"
 	if resource.IsAvailable {
 		availability = "available"

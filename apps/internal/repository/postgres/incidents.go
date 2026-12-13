@@ -7,11 +7,67 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+type Location struct {
+	Latitude            *float64 `json:"Latitude"`
+	Longitude           *float64 `json:"Longitude"`
+	Address             *string  `json:"Address"`
+	LocationDescription *string  `json:"LocationDescription"`
+}
+
+type PatchLocation struct {
+	Latitude, Longitude          Patch[float64]
+	Address, LocationDescription Patch[string]
+}
+
+type Incident struct {
+	ID              uuid.UUID  `json:"ID"`
+	OwnerUserID     uuid.UUID  `json:"OwnerUserID"`
+	OwnerAgencyID   uuid.UUID  `json:"OwnerAgencyID"`
+	CreatedByUserID uuid.UUID  `json:"CreatedByUserID"`
+	Status          string     `json:"status"`
+	Type            string     `json:"type"`
+	Priority        string     `json:"priority"`
+	Description     *string    `json:"description"`
+	Location        Location   `json:"location"`
+	CreatedAtUTC    time.Time  `json:"CreatedAtUTC"`
+	UpdatedAtUTC    time.Time  `json:"UpdatedAtUTC"`
+	ResolvedAtUTC   *time.Time `json:"ResolvedAtUTC"`
+	CancelledAtUTC  *time.Time `json:"CancelledAtUTC"`
+	ClosedAtUTC     *time.Time `json:"ClosedAtUTC"`
+	Version         int64      `json:"Version"`
+}
+
+type CreateIncident struct {
+	OwnerUserID, OwnerAgencyID, CreatedByUserID uuid.UUID
+	Type, Priority                              string
+	Location                                    Location
+	Description                                 *string
+}
+
+type PatchIncident struct {
+	ID             uuid.UUID
+	Type, Priority Patch[string]
+	Location       PatchLocation
+	Description    Patch[string]
+}
+
+type IncidentOptions struct{ Types, Priorities []string }
+
+type IncidentVisibilityScope struct {
+	AgencyID, UserID   uuid.UUID
+	IncludeInvolvement bool
+}
+
+type ListIncidentsFilter struct {
+	Scope             IncidentVisibilityScope
+	Statuses          []string
+	OwnerAgencyID     *uuid.UUID
+	Priorities, Types []string
+}
 
 type incidentRow struct {
 	ID                  uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
@@ -39,145 +95,124 @@ type incidentOptionRow struct {
 	Priority     *string `gorm:"column:priority"`
 }
 
-func (s *Store) CreateIncident(ctx context.Context, createIncidentDom *domain.CreateIncidentDom, options domain.IncidentOptions) (_ *domain.Incident, err error) {
+func (s *Repo) CreateIncident(ctx context.Context, createIncidentDom *CreateIncident, options IncidentOptions) (_ *Incident, err error) {
 	ctx, span := s.tracer.Start(ctx, "repository.post_incident")
-	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
+	defer span.End()
 
-	incidentDom, domainErr := domain.CreateIncident(createIncidentDom, options)
-	if domainErr != nil {
-		support.Logger(ctx, s.logger).With("layer", "domain").WarnContext(ctx, "incident validation failed", "error", domainErr)
-		return nil, domainErr
+	if createIncidentDom.OwnerUserID == uuid.Nil || createIncidentDom.OwnerAgencyID == uuid.Nil || createIncidentDom.CreatedByUserID == uuid.Nil || createIncidentDom.Type == "" || createIncidentDom.Priority == "" {
+		return nil, ErrInvalid
 	}
+	incidentDom := &Incident{ID: uuid.New(), OwnerUserID: createIncidentDom.OwnerUserID, OwnerAgencyID: createIncidentDom.OwnerAgencyID, CreatedByUserID: createIncidentDom.CreatedByUserID, Status: "open", Type: createIncidentDom.Type, Priority: createIncidentDom.Priority, Description: createIncidentDom.Description, Location: createIncidentDom.Location, Version: 1}
 
 	row := incidentToRow(incidentDom)
 	if err = s.orm.WithContext(ctx).Create(&row).Error; err != nil {
-		support.Logger(ctx, s.logger).ErrorContext(ctx, "incident insert failed", "error", err)
+		s.logger.ErrorContext(ctx, "incident insert failed", "error", err)
 	}
 	incidentDom = rowToIncident(row)
 	return incidentDom, err
 }
 
-func (s *Store) PatchIncident(ctx context.Context, patchIncidentDom *domain.PatchIncidentDom, options domain.IncidentOptions) (_ *domain.Incident, err error) {
-	ctx, span := s.tracer.Start(ctx, "repository.patch_incident")
-	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
-
-	// using generic domain trace wrapper: bit verbose but should standardize domain tracing
-	var patchedIncidentDom *domain.Incident
-	err = dbFromContext(ctx, s.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var currentRow incidentRow
-		// FOR UPDATE locks the row until the transaction ends: a second PATCH of the same
-		// incident waits here, so the two changes cannot overwrite each othes.
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&currentRow, "id = ?", patchIncidentDom.ID).Error; err != nil {
+func (s *Repo) PatchIncident(ctx context.Context, patch *PatchIncident, options IncidentOptions) (*Incident, error) {
+	var result *Incident
+	err := dbFromContext(ctx, s.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var row incidentRow
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&row, "id = ?", patch.ID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return domain.ErrIncidentNotFound
+				return ErrNotFound
 			}
 			return err
 		}
-
-		currentIncidentDom := rowToIncident(currentRow)
-		if domainErr := domain.ValidateIncident(currentIncidentDom, options); domainErr != nil {
-			support.Logger(ctx, s.logger).With("layer", "domain").ErrorContext(ctx, "existing incident invalid", "incident_id", patchIncidentDom.ID, "error", domainErr)
+		updates := map[string]any{"updated_at_utc": time.Now().UTC(), "version": row.Version + 1}
+		if patch.Type.Set {
+			updates["incident_type"] = patchColumnValue(patch.Type)
 		}
-		var domainErr error
-		patchedIncidentDom, domainErr = domain.PatchIncident(patchIncidentDom, currentIncidentDom, options)
-
-		if domainErr != nil {
-			support.Logger(ctx, s.logger).With("layer", "domain").ErrorContext(ctx, "incident not valid", "incident_id", patchIncidentDom.ID, "error", domainErr)
-			return domainErr
+		if patch.Priority.Set {
+			updates["priority"] = patchColumnValue(patch.Priority)
 		}
-		patchedIncidentDom.UpdatedAtUTC = time.Now().UTC()
-		patchedIncidentDom.Version++
-		updates := map[string]any{"updated_at_utc": patchedIncidentDom.UpdatedAtUTC, "version": patchedIncidentDom.Version}
-		if patchIncidentDom.Type.Set {
-			updates["incident_type"] = string(*patchIncidentDom.Type.Value)
+		if patch.Description.Set {
+			updates["description"] = patchColumnValue(patch.Description)
 		}
-		if patchIncidentDom.Priority.Set {
-			updates["priority"] = string(*patchIncidentDom.Priority.Value)
+		if patch.Location.Latitude.Set {
+			updates["latitude"] = patchColumnValue(patch.Location.Latitude)
 		}
-		if patchIncidentDom.Description.Set {
-			updates["description"] = patchColumnValue(patchIncidentDom.Description)
+		if patch.Location.Longitude.Set {
+			updates["longitude"] = patchColumnValue(patch.Location.Longitude)
 		}
-		if patchIncidentDom.Location.Latitude.Set {
-			updates["latitude"] = patchColumnValue(patchIncidentDom.Location.Latitude)
+		if patch.Location.Address.Set {
+			updates["address"] = patchColumnValue(patch.Location.Address)
 		}
-		if patchIncidentDom.Location.Longitude.Set {
-			updates["longitude"] = patchColumnValue(patchIncidentDom.Location.Longitude)
+		if patch.Location.LocationDescription.Set {
+			updates["location_description"] = patchColumnValue(patch.Location.LocationDescription)
 		}
-		if patchIncidentDom.Location.Address.Set {
-			updates["address"] = patchColumnValue(patchIncidentDom.Location.Address)
+		if err := tx.Model(&incidentRow{}).Where("id = ?", row.ID).Updates(updates).Error; err != nil {
+			return err
 		}
-		if patchIncidentDom.Location.LocationDescription.Set {
-			updates["location_description"] = patchColumnValue(patchIncidentDom.Location.LocationDescription)
+		result = rowToIncident(row)
+		result.UpdatedAtUTC = updates["updated_at_utc"].(time.Time)
+		result.Version++
+		if patch.Type.Set && patch.Type.Value != nil {
+			result.Type = *patch.Type.Value
 		}
-		update := tx.Model(&incidentRow{}).Where("id = ?", currentRow.ID).Updates(updates)
-		if update.Error != nil {
-			return update.Error
+		if patch.Priority.Set && patch.Priority.Value != nil {
+			result.Priority = *patch.Priority.Value
 		}
-		if update.RowsAffected != 1 {
-			return domain.ErrIncidentNotFound
+		if patch.Description.Set {
+			result.Description = patch.Description.Value
 		}
 		return nil
 	})
-	return patchedIncidentDom, err
+	return result, err
 }
 
-func (s *Store) GetIncident(ctx context.Context, id domain.IncidentID, scope domain.IncidentVisibilityScope) (incident *domain.Incident, err error) {
+func (s *Repo) GetIncident(ctx context.Context, id uuid.UUID, scope IncidentVisibilityScope) (incident *Incident, err error) {
 	ctx, span := s.tracer.Start(ctx, "repository.get_incident")
-	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
+	defer span.End()
 
 	query, visible := s.incidentVisibilityQuery(ctx, scope)
 	if !visible {
-		return nil, domain.ErrIncidentNotFound
+		return nil, ErrNotFound
 	}
 	var row incidentRow
 	err = query.Select("i.*").Where("i.id = ?", uuid.UUID(id)).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		// Return the domain's error, not GORM's: the layers above must not depend on GORM,
 		// and the transport layer maps ErrNotFound to HTTP 404.
-		support.Logger(ctx, s.logger).WarnContext(ctx, "incident not found", "incident_id", id)
-		return nil, domain.ErrIncidentNotFound
+		s.logger.WarnContext(ctx, "incident not found", "incident_id", id)
+		return nil, ErrNotFound
 	}
 	if err != nil {
-		support.Logger(ctx, s.logger).ErrorContext(ctx, "incident lookup failed", "incident_id", id, "error", err)
+		s.logger.ErrorContext(ctx, "incident lookup failed", "incident_id", id, "error", err)
 		return nil, err
 	}
 	return rowToIncident(row), nil
 }
 
-func (s *Store) TransitionIncident(ctx context.Context, id domain.IncidentID, action domain.IncidentAction, actorUserID uuid.UUID) (_ *domain.Incident, err error) {
-	ctx, span := s.tracer.Start(ctx, "repository.transition_incident")
-	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
+func (s *Repo) LockIncident(ctx context.Context, id uuid.UUID) (*Incident, error) {
+	var row incidentRow
+	err := dbFromContext(ctx, s.orm).WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).First(&row, "id = ?", id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return rowToIncident(row), nil
+}
 
-	var transitioned *domain.Incident
-	err = dbFromContext(ctx, s.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var currentRow incidentRow
-		if txErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&currentRow, "id = ?", uuid.UUID(id)).Error; txErr != nil {
-			if errors.Is(txErr, gorm.ErrRecordNotFound) {
-				return domain.ErrIncidentNotFound
-			}
-			return txErr
-		}
-		var transitionErr error
-		transitioned, transitionErr = domain.TransitionIncident(rowToIncident(currentRow), action, time.Now().UTC())
-		if transitionErr != nil {
-			return transitionErr
-		}
-		if txErr := tx.Model(&incidentRow{}).Where("id = ?", currentRow.ID).Select("status", "updated_at_utc", "resolved_at_utc", "cancelled_at_utc", "closed_at_utc", "version").Updates(incidentToRow(transitioned)).Error; txErr != nil {
-			return txErr
-		}
-		if action == domain.IncidentActionResolve || action == domain.IncidentActionCancel {
-			if txErr := releaseActiveAssignments(tx, id, actorUserID); txErr != nil {
-				return txErr
-			}
-		}
-		return nil
-	})
-	return transitioned, err
+func (s *Repo) SaveIncidentTransition(ctx context.Context, incident *Incident, actorUserID uuid.UUID, releaseAssignments bool) error {
+	db := dbFromContext(ctx, s.orm).WithContext(ctx)
+	if err := db.Model(&incidentRow{}).Where("id = ?", incident.ID).Select("status", "updated_at_utc", "resolved_at_utc", "cancelled_at_utc", "closed_at_utc", "version").Updates(incidentToRow(incident)).Error; err != nil {
+		return err
+	}
+	if releaseAssignments {
+		return releaseActiveAssignments(db, incident.ID, actorUserID)
+	}
+	return nil
 }
 
 // releaseActiveAssignments will cancel requested and accepted assignments once their vertical
 // slice owns those records. It remains in this transaction so lifecycle release is atomic.
-func releaseActiveAssignments(tx *gorm.DB, incidentID domain.IncidentID, actorUserID uuid.UUID) error {
+func releaseActiveAssignments(tx *gorm.DB, incidentID uuid.UUID, actorUserID uuid.UUID) error {
 	now := time.Now().UTC()
 	var resourceIDs []uuid.UUID
 	if err := tx.Table("assignments").Where("incident_id = ? AND status IN ?", uuid.UUID(incidentID), []string{"requested", "accepted"}).Pluck("resource_id", &resourceIDs).Error; err != nil {
@@ -192,36 +227,36 @@ func releaseActiveAssignments(tx *gorm.DB, incidentID domain.IncidentID, actorUs
 	return tx.Table("resources").Where("id IN ?", resourceIDs).Update("is_available", true).Error
 }
 
-func (s *Store) GetIncidentOptions(ctx context.Context) (options domain.IncidentOptions, err error) {
+func (s *Repo) GetIncidentOptions(ctx context.Context) (options IncidentOptions, err error) {
 	ctx, span := s.tracer.Start(ctx, "repository.get_incident_options")
-	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
+	defer span.End()
 
 	var rows []incidentOptionRow
 	if err = s.orm.WithContext(ctx).
 		Order("incident_type ASC NULLS LAST").
 		Order("priority ASC NULLS LAST").
 		Find(&rows).Error; err != nil {
-		support.Logger(ctx, s.logger).ErrorContext(ctx, "incident options lookup failed", "error", err)
-		return domain.IncidentOptions{}, err
+		s.logger.ErrorContext(ctx, "incident options lookup failed", "error", err)
+		return IncidentOptions{}, err
 	}
 	for _, row := range rows {
 		if row.IncidentType != nil {
-			options.Types = append(options.Types, domain.IncidentType(*row.IncidentType))
+			options.Types = append(options.Types, string(*row.IncidentType))
 		}
 		if row.Priority != nil {
-			options.Priorities = append(options.Priorities, domain.IncidentPriority(*row.Priority))
+			options.Priorities = append(options.Priorities, string(*row.Priority))
 		}
 	}
 	return options, nil
 }
 
-func (s *Store) ListIncidents(ctx context.Context, filter domain.ListIncidentsDom) (incidents []*domain.Incident, err error) {
+func (s *Repo) ListIncidents(ctx context.Context, filter ListIncidentsFilter) (incidents []*Incident, err error) {
 	ctx, span := s.tracer.Start(ctx, "repository.list_incidents")
-	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
+	defer span.End()
 
 	query, visible := s.incidentVisibilityQuery(ctx, filter.Scope)
 	if !visible {
-		return []*domain.Incident{}, nil
+		return []*Incident{}, nil
 	}
 
 	if len(filter.Statuses) > 0 {
@@ -240,14 +275,14 @@ func (s *Store) ListIncidents(ctx context.Context, filter domain.ListIncidentsDo
 	if err = query.Order("i.created_at_utc DESC, i.id DESC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	incidents = make([]*domain.Incident, len(rows))
+	incidents = make([]*Incident, len(rows))
 	for i, row := range rows {
 		incidents[i] = rowToIncident(row)
 	}
 	return incidents, nil
 }
 
-func (s *Store) incidentVisibilityQuery(ctx context.Context, scope domain.IncidentVisibilityScope) (*gorm.DB, bool) {
+func (s *Repo) incidentVisibilityQuery(ctx context.Context, scope IncidentVisibilityScope) (*gorm.DB, bool) {
 	query := dbFromContext(ctx, s.orm).WithContext(ctx).Table("incidents AS i")
 	var visibility []string
 	var visibilityArgs []any
@@ -269,7 +304,7 @@ func (s *Store) incidentVisibilityQuery(ctx context.Context, scope domain.Incide
 	return query, true
 }
 
-// incidentRow is deliberately separate from domain.Incident so GORM remains a
+// incidentRow is deliberately separate from Incident so GORM remains a
 // repository concern. A nil column value maps to an uninitialized domain field.
 
 func (incidentRow) TableName() string {
@@ -280,7 +315,7 @@ func (incidentOptionRow) TableName() string {
 	return "incident_options"
 }
 
-func incidentToRow(incident *domain.Incident) incidentRow {
+func incidentToRow(incident *Incident) incidentRow {
 	return incidentRow{
 		ID:                  uuid.UUID(incident.ID),
 		OwnerUserID:         incident.OwnerUserID,
@@ -303,17 +338,17 @@ func incidentToRow(incident *domain.Incident) incidentRow {
 	}
 }
 
-func rowToIncident(row incidentRow) *domain.Incident {
-	return &domain.Incident{
-		ID:              domain.IncidentID(row.ID),
+func rowToIncident(row incidentRow) *Incident {
+	return &Incident{
+		ID:              uuid.UUID(row.ID),
 		OwnerUserID:     row.OwnerUserID,
 		OwnerAgencyID:   row.OwnerAgencyID,
 		CreatedByUserID: row.CreatedByUserID,
-		Status:          domain.IncidentStatus(row.Status),
-		Type:            domain.IncidentType(row.IncidentType),
-		Priority:        domain.IncidentPriority(row.Priority),
+		Status:          row.Status,
+		Type:            string(row.IncidentType),
+		Priority:        string(row.Priority),
 		Description:     row.Description,
-		Location: domain.Location{
+		Location: Location{
 			Latitude:            row.Latitude,
 			Longitude:           row.Longitude,
 			Address:             row.Address,
@@ -328,7 +363,7 @@ func rowToIncident(row incidentRow) *domain.Incident {
 	}
 }
 
-func patchColumnValue[T any](patch domain.Patch[T]) any {
+func patchColumnValue[T any](patch Patch[T]) any {
 	if patch.Value == nil {
 		return nil
 	}

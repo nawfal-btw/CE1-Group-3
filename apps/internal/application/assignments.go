@@ -2,141 +2,126 @@ package application
 
 import (
 	"context"
-	"log/slog"
+	"fmt"
+	"time"
 
 	"github.com/google/uuid"
-	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
-	"go.opentelemetry.io/otel/trace"
 )
 
-type ListAssignmentsCommand struct {
-	IncidentID, ResourceID, AgencyID *uuid.UUID
-	Statuses                         []string
-}
-
-type ListAssignmentsResult struct {
-	Assignments []*domain.Assignment `json:"assignments"`
-}
-
-type TransitionAssignmentCommand struct {
-	ID     uuid.UUID
-	Action domain.AssignmentAction
-}
-
 type AssignmentService struct {
-	store  *postgres.Store
-	logger *slog.Logger
-	tracer trace.Tracer
+	repo *postgres.Repo
 }
 
-func NewAssignmentService(store *postgres.Store, logger *slog.Logger, tracer trace.Tracer) *AssignmentService {
-	return &AssignmentService{store: store, logger: logger.With("layer", "application", "component", "application"), tracer: tracer}
+const (
+	assignmentStatusRequested = "requested"
+	assignmentStatusAccepted  = "accepted"
+	assignmentStatusRejected  = "rejected"
+	assignmentStatusCancelled = "cancelled"
+	assignmentStatusCompleted = "completed"
+	assignmentStatusFreed     = "freed"
+
+	assignmentActionAccept   = "accept"
+	assignmentActionReject   = "reject"
+	assignmentActionCancel   = "cancel"
+	assignmentActionComplete = "complete"
+)
+
+func NewAssignmentService(repo *postgres.Repo) *AssignmentService {
+	return &AssignmentService{repo: repo}
 }
 
-func (s AssignmentService) GetAssignment(ctx context.Context, identity support.Identity, id uuid.UUID) (*domain.Assignment, error) {
-	user, err := s.assignmentUser(ctx, identity, support.ActionReadAssignments)
+func (service AssignmentService) GetAssignment(ctx context.Context, identity support.Identity, assignmentID uuid.UUID) (*postgres.Assignment, error) {
+	user, err := service.assignmentUser(ctx, identity, support.ActionReadAssignments)
 	if err != nil {
 		return nil, err
 	}
-	assignment, err := s.visibleAssignment(ctx, user, id)
-	if err != nil {
-		return nil, err
-	}
-	return assignment, nil
+	assignment, err := service.repo.GetAssignment(ctx, assignmentID, user.ID, support.Role(user.Role) == support.RoleDispatcher)
+	return assignment, err
 }
 
-func (s AssignmentService) ListAssignments(ctx context.Context, identity support.Identity, command ListAssignmentsCommand) (*ListAssignmentsResult, error) {
-	user, err := s.assignmentUser(ctx, identity, support.ActionReadAssignments)
+func (service AssignmentService) ListAssignments(ctx context.Context, identity support.Identity, incidentID, resourceID, agencyID *uuid.UUID, statuses []string) ([]*postgres.Assignment, error) {
+	user, err := service.assignmentUser(ctx, identity, support.ActionReadAssignments)
 	if err != nil {
 		return nil, err
 	}
-	statuses := make([]domain.AssignmentStatus, len(command.Statuses))
-	for i, status := range command.Statuses {
-		statuses[i] = domain.AssignmentStatus(status)
-		if err := domain.ValidateAssignmentStatus(statuses[i]); err != nil {
-			return nil, err
+	for _, status := range statuses {
+		if !assignmentStatus(status) {
+			return nil, ErrInvalidEntry
 		}
 	}
-	filter := domain.ListAssignmentsFilter{
-		IncidentID: command.IncidentID,
-		ResourceID: command.ResourceID, AgencyID: command.AgencyID, Statuses: statuses,
-	}
-	assignments, err := s.visibleAssignments(ctx, user, filter)
+	assignments, err := service.repo.ListAssignments(ctx, user.ID, support.Role(user.Role) == support.RoleDispatcher, postgres.ListAssignmentsFilter{
+		IncidentID: incidentID, ResourceID: resourceID, AgencyID: agencyID, Statuses: statuses,
+	})
 	if err != nil {
 		return nil, err
 	}
-	return &ListAssignmentsResult{Assignments: assignments}, nil
+	return assignments, nil
 }
 
-func (s AssignmentService) RequestAssignment(ctx context.Context, identity support.Identity, incidentID, resourceID uuid.UUID, requestNote *string) (*domain.Assignment, error) {
-	user, err := s.assignmentUser(ctx, identity, support.ActionRequestAssignment)
+func (service AssignmentService) RequestAssignment(ctx context.Context, identity support.Identity, incidentID, resourceID uuid.UUID, requestNote *string) (*postgres.Assignment, error) {
+	user, err := service.assignmentUser(ctx, identity, support.ActionRequestAssignment)
 	if err != nil {
 		return nil, err
 	}
-	incident, err := s.store.GetIncident(ctx, domain.IncidentID(incidentID), incidentVisibilityScope(user))
+	incident, err := service.repo.GetIncident(ctx, incidentID, incidentVisibilityScope(user))
 	if err != nil {
 		return nil, err
 	}
 	if incident.OwnerUserID != user.ID {
 		return nil, support.ErrUnauthorized
 	}
-	assignment, err := s.store.RequestAssignment(ctx, &domain.RequestAssignment{IncidentID: incidentID, ResourceID: resourceID, RequestedByUserID: user.ID, RequestNote: requestNote})
-	if err != nil {
-		return nil, err
-	}
-	return assignment, nil
+	assignment, err := service.repo.RequestAssignment(ctx, &postgres.RequestAssignment{
+		IncidentID: incidentID, ResourceID: resourceID, RequestedByUserID: user.ID, RequestNote: requestNote,
+	})
+	return assignment, err
 }
 
-func (s AssignmentService) TransitionAssignment(ctx context.Context, identity support.Identity, command TransitionAssignmentCommand) (_ *domain.Assignment, err error) {
-	user, err := loadUser(ctx, s.store, identity)
+func (service AssignmentService) TransitionAssignment(ctx context.Context, identity support.Identity, assignmentID uuid.UUID, action string) (*postgres.Assignment, error) {
+	user, err := loadUser(ctx, service.repo, identity)
 	if err != nil {
 		return nil, err
 	}
-
-	role := support.Role(user.Role)
-	var authorizationAction support.Action
-	switch command.Action {
-	case domain.AssignmentActionAccept, domain.AssignmentActionReject:
-		authorizationAction = support.ActionRespondToAssignment
-	case domain.AssignmentActionCancel:
-		authorizationAction = support.ActionCancelAssignment
-	case domain.AssignmentActionComplete:
-		authorizationAction = support.ActionCompleteAssignment
-	default:
-		return nil, ErrInvalidEntry
-	}
-	if err = support.Authorize(role, authorizationAction); err != nil {
-		return nil, err
-	}
-	if command.Action != domain.AssignmentActionAccept {
-		return s.store.TransitionAssignment(ctx, command.ID, command.Action, user.ID, role == support.RoleDispatcher)
+	if !authorizeAssignment(support.Role(user.Role), action) {
+		return nil, support.ErrUnauthorized
 	}
 
-	var result *domain.Assignment
-	err = s.store.WithinTransaction(ctx, func(tx context.Context) error {
-		updated, err := s.store.TransitionAssignment(tx, command.ID, command.Action, user.ID, false)
+	var result *postgres.Assignment
+	err = service.repo.WithinTransaction(ctx, func(transactionContext context.Context) error {
+		assignment, err := service.repo.LockAssignmentForTransition(transactionContext, assignmentID, user.ID, support.Role(user.Role) == support.RoleDispatcher, action)
 		if err != nil {
 			return err
 		}
-		incident, err := s.store.GetIncident(tx, domain.IncidentID(updated.IncidentID), incidentVisibilityScope(user))
+		if err := applyAssignmentTransition(assignment, action, user.ID); err != nil {
+			return err
+		}
+		if err := service.repo.SaveAssignmentTransition(transactionContext, assignment); err != nil {
+			return err
+		}
+		result = assignment
+		if action != assignmentActionAccept {
+			return nil
+		}
+
+		incident, err := service.repo.GetIncident(transactionContext, assignment.IncidentID, incidentVisibilityScope(user))
+		if err != nil || incident.Status != incidentStatusOpen {
+			return err
+		}
+		incident, err = service.repo.LockIncident(transactionContext, incident.ID)
 		if err != nil {
 			return err
 		}
-		if incident.Status == domain.IncidentStatusOpen {
-			if _, err := s.store.TransitionIncident(tx, incident.ID, domain.IncidentActionStart, user.ID); err != nil {
-				return err
-			}
+		if err := applyIncidentTransition(incident, incidentActionStart); err != nil {
+			return err
 		}
-		result = updated
-		return nil
+		return service.repo.SaveIncidentTransition(transactionContext, incident, user.ID, false)
 	})
 	return result, err
 }
 
-func (s AssignmentService) assignmentUser(ctx context.Context, identity support.Identity, action support.Action) (*domain.User, error) {
-	user, err := loadUser(ctx, s.store, identity)
+func (service AssignmentService) assignmentUser(ctx context.Context, identity support.Identity, action support.Action) (*postgres.User, error) {
+	user, err := loadUser(ctx, service.repo, identity)
 	if err != nil {
 		return nil, err
 	}
@@ -146,16 +131,64 @@ func (s AssignmentService) assignmentUser(ctx context.Context, identity support.
 	return user, nil
 }
 
-func (s AssignmentService) visibleAssignment(ctx context.Context, user *domain.User, id uuid.UUID) (*domain.Assignment, error) {
-	if support.Role(user.Role) == support.RoleDispatcher {
-		return s.store.GetDispatcherAssignment(ctx, id, user.ID)
+func assignmentStatus(status string) bool {
+	switch status {
+	case assignmentStatusRequested, assignmentStatusAccepted, assignmentStatusRejected, assignmentStatusCancelled, assignmentStatusCompleted, assignmentStatusFreed:
+		return true
 	}
-	return s.store.GetResponderAssignment(ctx, id, user.ID)
+	return false
 }
 
-func (s AssignmentService) visibleAssignments(ctx context.Context, user *domain.User, filter domain.ListAssignmentsFilter) ([]*domain.Assignment, error) {
-	if support.Role(user.Role) == support.RoleDispatcher {
-		return s.store.ListDispatcherAssignments(ctx, user.ID, filter)
+func authorizeAssignment(role support.Role, action string) bool {
+	switch action {
+	case assignmentActionAccept, assignmentActionReject, assignmentActionComplete:
+		return role == support.RoleResponder
+	case assignmentActionCancel:
+		return role == support.RoleDispatcher || role == support.RoleResponder
 	}
-	return s.store.ListResponderAssignments(ctx, user.ID, filter)
+	return false
+}
+
+func nextAssignmentStatus(current, action string) (string, error) {
+	switch action {
+	case assignmentActionAccept:
+		if current == assignmentStatusRequested {
+			return assignmentStatusAccepted, nil
+		}
+	case assignmentActionReject:
+		if current == assignmentStatusRequested {
+			return assignmentStatusRejected, nil
+		}
+	case assignmentActionCancel:
+		if current == assignmentStatusRequested || current == assignmentStatusAccepted {
+			return assignmentStatusCancelled, nil
+		}
+	case assignmentActionComplete:
+		if current == assignmentStatusAccepted {
+			return assignmentStatusCompleted, nil
+		}
+	default:
+		return "", fmt.Errorf("%w: unknown assignment action %q", ErrInvalidEntry, action)
+	}
+	return "", fmt.Errorf("%w: cannot %s an assignment in %s", ErrInvalidTransition, action, current)
+}
+
+func applyAssignmentTransition(assignment *postgres.Assignment, action string, actorID uuid.UUID) error {
+	nextStatus, err := nextAssignmentStatus(assignment.Status, action)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	assignment.Status = nextStatus
+	switch action {
+	case assignmentActionAccept:
+		assignment.AcceptedByUserID, assignment.AcceptedAtUTC = &actorID, &now
+	case assignmentActionReject:
+		assignment.RejectedByUserID, assignment.RejectedAtUTC = &actorID, &now
+	case assignmentActionCancel:
+		assignment.CancelledByUserID, assignment.CancelledAtUTC = &actorID, &now
+	case assignmentActionComplete:
+		assignment.CompletedByUserID, assignment.CompletedAtUTC = &actorID, &now
+	}
+	return nil
 }

@@ -6,10 +6,40 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+type Assignment struct {
+	ID                uuid.UUID  `json:"ID"`
+	IncidentID        uuid.UUID  `json:"IncidentID"`
+	ResourceID        uuid.UUID  `json:"ResourceID"`
+	ResourceAgencyID  uuid.UUID  `json:"ResourceAgencyID"`
+	Status            string     `json:"status"`
+	RequestedByUserID uuid.UUID  `json:"RequestedByUserID"`
+	RequestedAtUTC    time.Time  `json:"RequestedAtUTC"`
+	AcceptedByUserID  *uuid.UUID `json:"AcceptedByUserID"`
+	AcceptedAtUTC     *time.Time `json:"AcceptedAtUTC"`
+	RejectedByUserID  *uuid.UUID `json:"RejectedByUserID"`
+	RejectedAtUTC     *time.Time `json:"RejectedAtUTC"`
+	CancelledByUserID *uuid.UUID `json:"CancelledByUserID"`
+	CancelledAtUTC    *time.Time `json:"CancelledAtUTC"`
+	CompletedByUserID *uuid.UUID `json:"CompletedByUserID"`
+	CompletedAtUTC    *time.Time `json:"CompletedAtUTC"`
+	FreedByUserID     *uuid.UUID `json:"FreedByUserID"`
+	FreedAtUTC        *time.Time `json:"FreedAtUTC"`
+	RequestNote       *string    `json:"requestNote"`
+}
+
+type ListAssignmentsFilter struct {
+	IncidentID, ResourceID, AgencyID *uuid.UUID
+	Statuses                         []string
+}
+
+type RequestAssignment struct {
+	IncidentID, ResourceID, RequestedByUserID uuid.UUID
+	RequestNote                               *string
+}
 
 type assignmentRow struct {
 	ID                uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
@@ -38,23 +68,15 @@ type resourceAvailabilityRow struct {
 	ID uuid.UUID `gorm:"column:id;type:uuid;primaryKey"`
 }
 
-func (s *Store) GetDispatcherAssignment(ctx context.Context, id, dispatcherID uuid.UUID) (*domain.Assignment, error) {
-	return s.getVisibleAssignment(s.dispatcherAssignments(ctx, dispatcherID), id)
+func (s *Repo) GetAssignment(ctx context.Context, id, userID uuid.UUID, dispatcher bool) (*Assignment, error) {
+	return s.getVisibleAssignment(s.assignmentQuery(ctx, userID, dispatcher), id)
 }
 
-func (s *Store) GetResponderAssignment(ctx context.Context, id, responderID uuid.UUID) (*domain.Assignment, error) {
-	return s.getVisibleAssignment(s.responderAssignments(ctx, responderID), id)
+func (s *Repo) ListAssignments(ctx context.Context, userID uuid.UUID, dispatcher bool, filter ListAssignmentsFilter) ([]*Assignment, error) {
+	return s.listVisibleAssignments(s.assignmentQuery(ctx, userID, dispatcher), filter)
 }
 
-func (s *Store) ListDispatcherAssignments(ctx context.Context, dispatcherID uuid.UUID, filter domain.ListAssignmentsFilter) ([]*domain.Assignment, error) {
-	return s.listVisibleAssignments(s.dispatcherAssignments(ctx, dispatcherID), filter)
-}
-
-func (s *Store) ListResponderAssignments(ctx context.Context, responderID uuid.UUID, filter domain.ListAssignmentsFilter) ([]*domain.Assignment, error) {
-	return s.listVisibleAssignments(s.responderAssignments(ctx, responderID), filter)
-}
-
-func (s *Store) listVisibleAssignments(query *gorm.DB, filter domain.ListAssignmentsFilter) ([]*domain.Assignment, error) {
+func (s *Repo) listVisibleAssignments(query *gorm.DB, filter ListAssignmentsFilter) ([]*Assignment, error) {
 	if filter.IncidentID != nil {
 		query = query.Where("a.incident_id = ?", *filter.IncidentID)
 	}
@@ -71,26 +93,23 @@ func (s *Store) listVisibleAssignments(query *gorm.DB, filter domain.ListAssignm
 	if err := query.Select("a.*, r.agency_id AS resource_agency_id").Order("a.requested_at_utc DESC, a.id DESC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	assignments := make([]*domain.Assignment, len(rows))
+	assignments := make([]*Assignment, len(rows))
 	for i := range rows {
 		assignments[i] = rowToAssignment(rows[i])
 	}
 	return assignments, nil
 }
 
-func (s *Store) RequestAssignment(ctx context.Context, request *domain.RequestAssignment) (*domain.Assignment, error) {
-	assignment, err := domain.NewAssignment(request)
-	if err != nil {
-		return nil, err
-	}
+func (s *Repo) RequestAssignment(ctx context.Context, request *RequestAssignment) (*Assignment, error) {
+	assignment := &Assignment{ID: uuid.New(), IncidentID: request.IncidentID, ResourceID: request.ResourceID, RequestedByUserID: request.RequestedByUserID, Status: "requested", RequestNote: request.RequestNote}
 	row := assignmentToRow(assignment)
-	err = dbFromContext(ctx, s.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := dbFromContext(ctx, s.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		update := tx.Model(&resourceAvailabilityRow{}).Where("id = ? AND is_available AND is_operational AND archived_at_utc IS NULL AND manned_by_user_id IS NOT NULL", row.ResourceID).Update("is_available", false)
 		if update.Error != nil {
 			return update.Error
 		}
 		if update.RowsAffected != 1 {
-			return domain.ErrInvalidAssignment
+			return ErrInvalid
 		}
 		return tx.Clauses(clause.Returning{}).Create(&row).Error
 	})
@@ -100,26 +119,28 @@ func (s *Store) RequestAssignment(ctx context.Context, request *domain.RequestAs
 	return s.getAssignmentUnscoped(ctx, assignment.ID)
 }
 
-// TransitionAssignment applies an allowed workflow action with the lock predicate
-// appropriate to the actor and action. Callers authorize the actor before invoking it.
-func (s *Store) TransitionAssignment(ctx context.Context, id uuid.UUID, action domain.AssignmentAction, actorID uuid.UUID, actorIsDispatcher bool) (*domain.Assignment, error) {
-	return s.transitionAssignment(ctx, func(tx *gorm.DB) (*assignmentRow, error) {
-		switch action {
-		case domain.AssignmentActionAccept, domain.AssignmentActionReject:
-			return lockMannedAssignment(tx, id, actorID)
-		case domain.AssignmentActionCancel:
-			if actorIsDispatcher {
-				return lockDispatcherAssignment(tx, id, actorID)
-			}
-			return lockAcceptedResponderAssignment(tx, id, actorID)
-		case domain.AssignmentActionComplete:
-			return lockAcceptedResponderAssignment(tx, id, actorID)
-		default:
-			return nil, domain.ErrInvalidAssignment
+func (s *Repo) LockAssignmentForTransition(ctx context.Context, id, actorID uuid.UUID, actorIsDispatcher bool, action string) (*Assignment, error) {
+	db := dbFromContext(ctx, s.orm).WithContext(ctx)
+	var row *assignmentRow
+	var err error
+	switch action {
+	case "accept", "reject":
+		row, err = lockMannedAssignment(db, id, actorID)
+	case "cancel":
+		if actorIsDispatcher {
+			row, err = lockDispatcherAssignment(db, id, actorID)
+		} else {
+			row, err = lockAcceptedResponderAssignment(db, id, actorID)
 		}
-	}, func(assignment *domain.Assignment) (*domain.Assignment, error) {
-		return domain.TransitionAssignment(assignment, action, actorID, time.Now())
-	})
+	case "complete":
+		row, err = lockAcceptedResponderAssignment(db, id, actorID)
+	default:
+		return nil, ErrInvalid
+	}
+	if err != nil {
+		return nil, err
+	}
+	return rowToAssignment(*row), nil
 }
 
 func (assignmentRow) TableName() string {
@@ -130,55 +151,24 @@ func (resourceAvailabilityRow) TableName() string {
 	return "resources"
 }
 
-func (s *Store) dispatcherAssignments(ctx context.Context, dispatcherID uuid.UUID) *gorm.DB {
-	return dbFromContext(ctx, s.orm).WithContext(ctx).Table("assignments AS a").
-		Joins("JOIN incidents AS i ON i.id = a.incident_id").
-		Joins("JOIN resources AS r ON r.id = a.resource_id").
-		Where("i.owner_user_id = ?", dispatcherID)
+func (s *Repo) assignmentQuery(ctx context.Context, userID uuid.UUID, dispatcher bool) *gorm.DB {
+	query := dbFromContext(ctx, s.orm).WithContext(ctx).Table("assignments AS a").Joins("JOIN resources AS r ON r.id = a.resource_id")
+	if dispatcher {
+		return query.Joins("JOIN incidents AS i ON i.id = a.incident_id").Where("i.owner_user_id = ?", userID)
+	}
+	return query.Where("r.manned_by_user_id = ? OR a.accepted_by_user_id = ?", userID, userID)
 }
 
-func (s *Store) responderAssignments(ctx context.Context, responderID uuid.UUID) *gorm.DB {
-	return dbFromContext(ctx, s.orm).WithContext(ctx).Table("assignments AS a").
-		Joins("JOIN resources AS r ON r.id = a.resource_id").
-		Where("r.manned_by_user_id = ? OR a.accepted_by_user_id = ?", responderID, responderID)
-}
-
-func (s *Store) getVisibleAssignment(query *gorm.DB, id uuid.UUID) (*domain.Assignment, error) {
+func (s *Repo) getVisibleAssignment(query *gorm.DB, id uuid.UUID) (*Assignment, error) {
 	var row assignmentRow
 	err := query.Select("a.*, r.agency_id AS resource_agency_id").Where("a.id = ?", uuid.UUID(id)).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, domain.ErrAssignmentNotFound
+		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
 	return rowToAssignment(row), nil
-}
-
-func (s *Store) transitionAssignment(ctx context.Context, load func(*gorm.DB) (*assignmentRow, error), transition func(*domain.Assignment) (*domain.Assignment, error)) (*domain.Assignment, error) {
-	var updated *domain.Assignment
-	operation := func(tx *gorm.DB) error {
-		row, err := load(tx)
-		if err != nil {
-			return err
-		}
-		updated, err = transition(rowToAssignment(*row))
-		if err != nil {
-			return err
-		}
-		return persistAssignmentTransition(tx, *row, updated)
-	}
-	db := dbFromContext(ctx, s.orm).WithContext(ctx)
-	var err error
-	if _, withinTransaction := ctx.Value(transactionContextKey{}).(*gorm.DB); withinTransaction {
-		err = operation(db)
-	} else {
-		err = db.Transaction(operation)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return updated, nil
 }
 
 func lockMannedAssignment(tx *gorm.DB, id, responderID uuid.UUID) (*assignmentRow, error) {
@@ -190,14 +180,14 @@ func lockDispatcherAssignment(tx *gorm.DB, id, dispatcherID uuid.UUID) (*assignm
 }
 
 func lockAcceptedResponderAssignment(tx *gorm.DB, id, responderID uuid.UUID) (*assignmentRow, error) {
-	return lockAssignment(tx.Table("assignments AS a").Where("a.id = ? AND a.status = ? AND a.accepted_by_user_id = ?", id, domain.AssignmentStatusAccepted, responderID))
+	return lockAssignment(tx.Table("assignments AS a").Where("a.id = ? AND a.status = ? AND a.accepted_by_user_id = ?", id, "accepted", responderID))
 }
 
 func lockAssignment(query *gorm.DB) (*assignmentRow, error) {
 	var row assignmentRow
 	err := query.Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "a"}}).Select("a.*").Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, domain.ErrAssignmentNotFound
+		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
@@ -205,24 +195,25 @@ func lockAssignment(query *gorm.DB) (*assignmentRow, error) {
 	return &row, nil
 }
 
-func persistAssignmentTransition(tx *gorm.DB, row assignmentRow, updated *domain.Assignment) error {
+func (s *Repo) SaveAssignmentTransition(ctx context.Context, updated *Assignment) error {
+	db := dbFromContext(ctx, s.orm).WithContext(ctx)
 	updatedRow := assignmentToRow(updated)
-	if err := tx.Model(&assignmentRow{}).Where("id = ?", row.ID).Select("status", "accepted_by_user_id", "accepted_at_utc", "rejected_by_user_id", "rejected_at_utc", "cancelled_by_user_id", "cancelled_at_utc", "completed_by_user_id", "completed_at_utc", "freed_by_user_id", "freed_at_utc").Updates(updatedRow).Error; err != nil {
+	if err := db.Model(&assignmentRow{}).Where("id = ?", updated.ID).Select("status", "accepted_by_user_id", "accepted_at_utc", "rejected_by_user_id", "rejected_at_utc", "cancelled_by_user_id", "cancelled_at_utc", "completed_by_user_id", "completed_at_utc", "freed_by_user_id", "freed_at_utc").Updates(updatedRow).Error; err != nil {
 		return err
 	}
-	if updated.Status != domain.AssignmentStatusRequested && updated.Status != domain.AssignmentStatusAccepted {
-		return tx.Model(&resourceAvailabilityRow{}).Where("id = ?", updated.ResourceID).Update("is_available", true).Error
+	if updated.Status != "requested" && updated.Status != "accepted" {
+		return db.Model(&resourceAvailabilityRow{}).Where("id = ?", updated.ResourceID).Update("is_available", true).Error
 	}
 	return nil
 }
 
-func (s *Store) getAssignmentUnscoped(ctx context.Context, id uuid.UUID) (*domain.Assignment, error) {
+func (s *Repo) getAssignmentUnscoped(ctx context.Context, id uuid.UUID) (*Assignment, error) {
 	var row assignmentRow
 	err := dbFromContext(ctx, s.orm).WithContext(ctx).Table("assignments AS a").
 		Joins("JOIN resources AS r ON r.id = a.resource_id").
 		Select("a.*, r.agency_id AS resource_agency_id").Where("a.id = ?", uuid.UUID(id)).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, domain.ErrAssignmentNotFound
+		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
@@ -230,7 +221,7 @@ func (s *Store) getAssignmentUnscoped(ctx context.Context, id uuid.UUID) (*domai
 	return rowToAssignment(row), nil
 }
 
-func assignmentToRow(assignment *domain.Assignment) assignmentRow {
+func assignmentToRow(assignment *Assignment) assignmentRow {
 	return assignmentRow{
 		ID: uuid.UUID(assignment.ID), IncidentID: assignment.IncidentID, ResourceID: assignment.ResourceID,
 		RequestedByUserID: assignment.RequestedByUserID, Status: string(assignment.Status), RequestedAtUTC: assignment.RequestedAtUTC,
@@ -243,10 +234,10 @@ func assignmentToRow(assignment *domain.Assignment) assignmentRow {
 	}
 }
 
-func rowToAssignment(row assignmentRow) *domain.Assignment {
-	return &domain.Assignment{
+func rowToAssignment(row assignmentRow) *Assignment {
+	return &Assignment{
 		ID: uuid.UUID(row.ID), IncidentID: row.IncidentID, ResourceID: row.ResourceID, ResourceAgencyID: row.ResourceAgencyID,
-		Status: domain.AssignmentStatus(row.Status), RequestedByUserID: row.RequestedByUserID, RequestedAtUTC: row.RequestedAtUTC,
+		Status: row.Status, RequestedByUserID: row.RequestedByUserID, RequestedAtUTC: row.RequestedAtUTC,
 		AcceptedByUserID: row.AcceptedByUserID, AcceptedAtUTC: row.AcceptedAtUTC, RejectedByUserID: row.RejectedByUserID, RejectedAtUTC: row.RejectedAtUTC,
 		CancelledByUserID: row.CancelledByUserID, CancelledAtUTC: row.CancelledAtUTC, CompletedByUserID: row.CompletedByUserID, CompletedAtUTC: row.CompletedAtUTC,
 		FreedByUserID: row.FreedByUserID, FreedAtUTC: row.FreedAtUTC, RequestNote: row.RequestNote,

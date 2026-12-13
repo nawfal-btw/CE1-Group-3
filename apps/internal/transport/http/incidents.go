@@ -4,11 +4,10 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	application "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
-	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 )
 
@@ -40,26 +39,8 @@ type listIncidentsRequest struct {
 	Type     []string   `json:"type"`
 }
 
-type incidentResponse struct {
-	ID              uuid.UUID        `json:"id"`
-	OwnerUserID     uuid.UUID        `json:"ownerUserId"`
-	OwnerAgencyID   uuid.UUID        `json:"ownerAgencyId"`
-	CreatedByUserID uuid.UUID        `json:"createdByUserId"`
-	Status          string           `json:"status"`
-	Type            string           `json:"type"`
-	Priority        string           `json:"priority"`
-	Description     *string          `json:"description"`
-	Location        locationResponse `json:"location"`
-	CreatedAtUTC    time.Time        `json:"createdAtUtc"`
-	UpdatedAtUTC    time.Time        `json:"updatedAtUtc"`
-	ResolvedAtUTC   *time.Time       `json:"resolvedAtUtc"`
-	CancelledAtUTC  *time.Time       `json:"cancelledAtUtc"`
-	ClosedAtUTC     *time.Time       `json:"closedAtUtc"`
-	Version         int64            `json:"version"`
-}
-
 type incidentListResponse struct {
-	Incidents []incidentResponse `json:"incidents"`
+	Incidents []*postgres.Incident `json:"incidents"`
 }
 
 type locationRequest struct {
@@ -68,12 +49,6 @@ type locationRequest struct {
 	Address             Option[string]  `json:"address"`
 	LocationDescription Option[string]  `json:"locationDescription"`
 }
-type locationResponse struct {
-	Latitude            *float64 `json:"latitude"`
-	Longitude           *float64 `json:"longitude"`
-	Address             *string  `json:"address"`
-	LocationDescription *string  `json:"locationDescription"`
-}
 
 func NewIncidentHandler(incidentService *application.IncidentService) *IncidentHandler {
 	return &IncidentHandler{incidentService: incidentService}
@@ -81,33 +56,31 @@ func NewIncidentHandler(incidentService *application.IncidentService) *IncidentH
 
 func (h IncidentHandler) createIncident(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	r = r.WithContext(ctx)
-	identity := endpointIdentity(r)
+	identity := support.IdentityFromContext(r.Context())
 	createIncidentReq, err := decodeJSON[createIncidentRequest](r)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		support.ActiveLogger(ctx).WarnContext(ctx, "incident request body rejected")
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
 	createIncidentCommand := toCreateIncidentInput(createIncidentReq)
 
 	incident, err := h.incidentService.CreateIncident(ctx, identity, createIncidentCommand)
 	if err != nil {
-		writeError(w, err) // 400 / 403 / 404 / 500, see helpers.go
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, toIncidentResponse(incident))
+	writeJSON(w, http.StatusCreated, incident)
 }
 
 func (h IncidentHandler) getIncidentOptions(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	r = r.WithContext(ctx)
-	identity := endpointIdentity(r)
+	identity := support.IdentityFromContext(r.Context())
 
 	options, err := h.incidentService.GetIncidentOptions(ctx, identity)
 	if err != nil {
-		support.ActiveLogger(ctx).ErrorContext(ctx, "incident options request failed", "error", err)
-		writeError(w, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, options)
@@ -115,104 +88,92 @@ func (h IncidentHandler) getIncidentOptions(w http.ResponseWriter, r *http.Reque
 
 func (h IncidentHandler) patchIncident(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	r = r.WithContext(ctx)
-	identity := endpointIdentity(r)
+	identity := support.IdentityFromContext(r.Context())
 	patchIncidentReq, err := decodeJSON[patchIncidentRequest](r)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		support.ActiveLogger(ctx).WarnContext(ctx, "incident patch request body rejected")
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
 	incidentID, err := pathUUID(r, "incidentId")
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		support.ActiveLogger(ctx).WarnContext(ctx, "incident patch request has invalid ID")
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
 	patchIncidentCommand := toPatchIncidentInput(incidentID, patchIncidentReq)
 	incident, err := h.incidentService.PatchIncident(ctx, identity, patchIncidentCommand)
 	if err != nil {
-		support.ActiveLogger(ctx).WarnContext(ctx, "incident patch request failed", "incident_id", incidentID, "error", err)
-		writeError(w, err) // 400 / 403 / 404 / 500, see helpers.go
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toIncidentResponse(incident))
+	writeJSON(w, http.StatusOK, incident)
 }
 
 func (h IncidentHandler) getIncident(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	r = r.WithContext(ctx)
-	identity := endpointIdentity(r)
+	identity := support.IdentityFromContext(r.Context())
 	id, err := pathUUID(r, "incidentId")
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		support.ActiveLogger(ctx).WarnContext(ctx, "incident ID could not be parsed")
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
 	incidentResponse, err := h.incidentService.GetIncident(ctx, identity, id)
 	if err != nil {
-		support.ActiveLogger(ctx).WarnContext(ctx, "incident get request failed", "incident_id", id, "error", err)
-		writeError(w, err) // 400 / 403 / 404 / 500, see helpers.go
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toIncidentResponse(incidentResponse))
+	writeJSON(w, http.StatusOK, incidentResponse)
 }
 
 func (h IncidentHandler) listIncidents(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	r = r.WithContext(ctx)
-	identity := endpointIdentity(r)
+	identity := support.IdentityFromContext(r.Context())
 	request, err := toListIncidentsRequest(r)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	command := toListIncidentsCommand(request)
-	incidents, err := h.incidentService.ListIncidents(ctx, identity, command)
+	incidents, err := h.incidentService.ListIncidents(ctx, identity, request.Status, request.AgencyID, request.Priority, request.Type)
 	if err != nil {
-		support.ActiveLogger(ctx).WarnContext(ctx, "retrieving incidents resulted in error", "error", err)
-		writeError(w, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
-	incidentsResponse := make([]incidentResponse, len(incidents.Incidents))
-	for i, incident := range incidents.Incidents {
-		incidentsResponse[i] = toIncidentResponse(incident)
-	}
-	writeJSON(w, http.StatusOK, incidentListResponse{Incidents: incidentsResponse})
+	writeJSON(w, http.StatusOK, incidentListResponse{Incidents: incidents})
 }
 
 func (h IncidentHandler) transitionIncident(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	identity := endpointIdentity(r)
+	identity := support.IdentityFromContext(r.Context())
 	id, err := pathUUID(r, "incidentId")
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
 	request, err := decodeJSON[incidentTransitionRequest](r)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	incident, err := h.incidentService.TransitionIncident(ctx, identity, application.TransitionIncidentCommand{
-		ID: id, Action: domain.IncidentAction(request.Action),
-	})
+	incident, err := h.incidentService.TransitionIncident(ctx, identity, id, request.Action)
 	if err != nil {
-		writeError(w, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toIncidentResponse(incident))
+	writeJSON(w, http.StatusOK, incident)
 }
 
 // Helpers
 
-func toCreateIncidentInput(request createIncidentRequest) domain.CreateIncidentDom {
-	return domain.CreateIncidentDom{
+func toCreateIncidentInput(request createIncidentRequest) postgres.CreateIncident {
+	return postgres.CreateIncident{
 		OwnerUserID: request.OwnerUserID,
-		Type:        domain.IncidentType(request.Type),
-		Priority:    domain.IncidentPriority(request.Priority),
+		Type:        string(request.Type),
+		Priority:    string(request.Priority),
 		Description: request.Description.Value,
-		Location: domain.Location{
+		Location: postgres.Location{
 			Latitude:            request.Location.Latitude.Value,
 			Longitude:           request.Location.Longitude.Value,
 			Address:             request.Location.Address.Value,
@@ -220,36 +181,19 @@ func toCreateIncidentInput(request createIncidentRequest) domain.CreateIncidentD
 		},
 	}
 }
-func toPatchIncidentInput(id uuid.UUID, request patchIncidentRequest) domain.PatchIncidentDom {
-	typePatch := toDomainPatch(request.Type)
-	priorityPatch := toDomainPatch(request.Priority)
-	return domain.PatchIncidentDom{
+func toPatchIncidentInput(id uuid.UUID, request patchIncidentRequest) postgres.PatchIncident {
+	return postgres.PatchIncident{
 		ID:          id,
-		Type:        domain.Patch[domain.IncidentType]{Set: typePatch.Set, Value: convertIncidentType(typePatch.Value)},
-		Priority:    domain.Patch[domain.IncidentPriority]{Set: priorityPatch.Set, Value: convertIncidentPriority(priorityPatch.Value)},
+		Type:        toDomainPatch(request.Type),
+		Priority:    toDomainPatch(request.Priority),
 		Description: toDomainPatch(request.Description),
-		Location: domain.PatchLocation{
+		Location: postgres.PatchLocation{
 			Latitude:            toDomainPatch(request.Location.Latitude),
 			Longitude:           toDomainPatch(request.Location.Longitude),
 			Address:             toDomainPatch(request.Location.Address),
 			LocationDescription: toDomainPatch(request.Location.LocationDescription),
 		},
 	}
-}
-
-func convertIncidentType(value *string) *domain.IncidentType {
-	if value == nil {
-		return nil
-	}
-	result := domain.IncidentType(*value)
-	return &result
-}
-func convertIncidentPriority(value *string) *domain.IncidentPriority {
-	if value == nil {
-		return nil
-	}
-	result := domain.IncidentPriority(*value)
-	return &result
 }
 
 func toListIncidentsRequest(r *http.Request) (listIncidentsRequest, error) {
@@ -272,15 +216,6 @@ func toListIncidentsRequest(r *http.Request) (listIncidentsRequest, error) {
 	return request, nil
 }
 
-func toListIncidentsCommand(request listIncidentsRequest) application.ListIncidentsCommand {
-	return application.ListIncidentsCommand{
-		Statuses:      request.Status,
-		OwnerAgencyID: request.AgencyID,
-		Priorities:    request.Priority,
-		Types:         request.Type,
-	}
-}
-
 func queryValues(values []string) []string {
 	var result []string
 	for _, value := range values {
@@ -291,29 +226,4 @@ func queryValues(values []string) []string {
 		}
 	}
 	return result
-}
-
-func toIncidentResponse(incident *domain.Incident) incidentResponse {
-	return incidentResponse{
-		ID:              uuid.UUID(incident.ID),
-		OwnerUserID:     incident.OwnerUserID,
-		OwnerAgencyID:   incident.OwnerAgencyID,
-		CreatedByUserID: incident.CreatedByUserID,
-		Status:          string(incident.Status),
-		Type:            string(incident.Type),
-		Priority:        string(incident.Priority),
-		Description:     incident.Description,
-		CreatedAtUTC:    incident.CreatedAtUTC,
-		UpdatedAtUTC:    incident.UpdatedAtUTC,
-		ResolvedAtUTC:   incident.ResolvedAtUTC,
-		CancelledAtUTC:  incident.CancelledAtUTC,
-		ClosedAtUTC:     incident.ClosedAtUTC,
-		Version:         incident.Version,
-		Location: locationResponse{
-			Latitude:            incident.Location.Latitude,
-			Longitude:           incident.Location.Longitude,
-			Address:             incident.Location.Address,
-			LocationDescription: incident.Location.LocationDescription,
-		},
-	}
 }

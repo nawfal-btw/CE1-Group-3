@@ -6,13 +6,29 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"gorm.io/gorm"
 )
+
+type Resource struct {
+	ID, AgencyID               uuid.UUID
+	DisplayName, CanonicalType string
+	IsAvailable, IsOperational bool
+	MannedByUserID             *uuid.UUID
+	Attributes                 json.RawMessage
+	ArchivedAtUTC              *time.Time
+	CreatedAtUTC, UpdatedAtUTC time.Time
+}
+
+type ResourceCatalogueEntry struct {
+	ID, AgencyID                           uuid.UUID
+	AgencyName, DisplayName, CanonicalType string
+	IsAvailable, IsOperational, IsManned   bool
+}
 
 type resourceRow struct {
 	ID             uuid.UUID       `gorm:"column:id"`
@@ -28,17 +44,17 @@ type resourceRow struct {
 	ArchivedAtUTC  *time.Time      `gorm:"column:archived_at_utc"`
 }
 
-func (s *Store) GetResource(ctx context.Context, id domain.ResourceID, agencyID uuid.UUID) (_ *domain.Resource, err error) {
+func (s *Repo) GetResource(ctx context.Context, id uuid.UUID, agencyID uuid.UUID) (_ *Resource, err error) {
 	ctx, span := s.tracer.Start(ctx, "repository.get_resource")
-	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
+	defer span.End()
 	if agencyID == uuid.Nil {
-		return nil, domain.ErrResourceNotFound
+		return nil, ErrNotFound
 	}
 	query := s.orm.WithContext(ctx).Table("resources AS r").Where("r.archived_at_utc IS NULL AND r.agency_id = ?", agencyID)
 	var row resourceRow
 	err = query.Select("r.*").Where("r.id = ?", uuid.UUID(id)).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, domain.ErrResourceNotFound
+		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
@@ -46,43 +62,47 @@ func (s *Store) GetResource(ctx context.Context, id domain.ResourceID, agencyID 
 	return rowToResource(row), nil
 }
 
-func (s *Store) GetResourceCatalogue(ctx context.Context, id domain.ResourceID) (_ *domain.ResourceCatalogueEntry, err error) {
+func (s *Repo) GetResourceCatalogue(ctx context.Context, id uuid.UUID) (_ *ResourceCatalogueEntry, err error) {
 	ctx, span := s.tracer.Start(ctx, "repository.get_resource_catalogue")
-	defer func() { support.EndSpan(span, err) }()
+	defer span.End()
 	var row resourceCatalogueRow
 	if err = s.catalogueQuery(ctx).Where("r.id = ?", uuid.UUID(id)).Take(&row).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, domain.ErrResourceNotFound
+			return nil, ErrNotFound
 		}
 		return nil, err
 	}
 	return catalogueRowToDomain(row), nil
 }
 
-func (s *Store) ListResourceCatalogue(ctx context.Context) (_ []*domain.ResourceCatalogueEntry, err error) {
+func (s *Repo) ListResourceCatalogue(ctx context.Context, agencyID *uuid.UUID, types []string) (_ []*ResourceCatalogueEntry, err error) {
 	ctx, span := s.tracer.Start(ctx, "repository.list_resource_catalogue")
-	defer func() { support.EndSpan(span, err) }()
+	defer span.End()
+	query := s.catalogueQuery(ctx)
+	if agencyID != nil {
+		query = query.Where("r.agency_id = ?", *agencyID)
+	}
+	if len(types) > 0 {
+		query = query.Where("r.canonical_type IN ?", types)
+	}
 	var rows []resourceCatalogueRow
-	if err = s.catalogueQuery(ctx).Order("r.created_at_utc DESC, r.id DESC").Find(&rows).Error; err != nil {
+	if err = query.Order("r.created_at_utc DESC, r.id DESC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	result := make([]*domain.ResourceCatalogueEntry, len(rows))
+	result := make([]*ResourceCatalogueEntry, len(rows))
 	for i, row := range rows {
 		result[i] = catalogueRowToDomain(row)
 	}
 	return result, nil
 }
 
-func (s *Store) SetResourceManning(ctx context.Context, id domain.ResourceID, userID uuid.UUID) (*domain.Resource, error) {
+func (s *Repo) SetResourceManning(ctx context.Context, id uuid.UUID, userID uuid.UUID) (*Resource, error) {
 	var row resourceRow
 	err := dbFromContext(ctx, s.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("id = ? AND (manned_by_user_id IS NULL OR manned_by_user_id = ?)", uuid.UUID(id), userID).First(&row).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return domain.ErrResourceNotFound
+				return ErrNotFound
 			}
-			return err
-		}
-		if _, err := domain.SetResourceManning(rowToResource(row), userID); err != nil {
 			return err
 		}
 		return tx.Model(&resourceRow{}).Where("id = ?", uuid.UUID(id)).Updates(map[string]any{"manned_by_user_id": userID, "updated_at_utc": time.Now().UTC()}).Error
@@ -94,16 +114,13 @@ func (s *Store) SetResourceManning(ctx context.Context, id domain.ResourceID, us
 	return rowToResource(row), nil
 }
 
-func (s *Store) ClearResourceManning(ctx context.Context, id domain.ResourceID, userID uuid.UUID) (*domain.Resource, error) {
+func (s *Repo) ClearResourceManning(ctx context.Context, id uuid.UUID, userID uuid.UUID) (*Resource, error) {
 	var row resourceRow
 	err := dbFromContext(ctx, s.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("id = ? AND manned_by_user_id = ?", uuid.UUID(id), userID).First(&row).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return domain.ErrResourceNotFound
+				return ErrNotFound
 			}
-			return err
-		}
-		if _, err := domain.ClearResourceManning(rowToResource(row), userID); err != nil {
 			return err
 		}
 		return tx.Model(&resourceRow{}).Where("id = ?", uuid.UUID(id)).Updates(map[string]any{"manned_by_user_id": nil, "updated_at_utc": time.Now().UTC()}).Error
@@ -115,30 +132,27 @@ func (s *Store) ClearResourceManning(ctx context.Context, id domain.ResourceID, 
 	return rowToResource(row), nil
 }
 
-func (s *Store) ListSiteResources(ctx context.Context, filter domain.SiteResourceFilter) (_ []*domain.Resource, err error) {
-	query := dbFromContext(ctx, s.orm).WithContext(ctx).Table("resources").Where("agency_id = ?", filter.AgencyID)
-	if !filter.IncludeArchived {
+func (s *Repo) ListSiteResources(ctx context.Context, agencyID uuid.UUID, includeArchived bool) (_ []*Resource, err error) {
+	query := dbFromContext(ctx, s.orm).WithContext(ctx).Table("resources").Where("agency_id = ?", agencyID)
+	if !includeArchived {
 		query = query.Where("archived_at_utc IS NULL")
 	}
 	var rows []resourceRow
 	if err = query.Order("created_at_utc DESC, id DESC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	result := make([]*domain.Resource, len(rows))
+	result := make([]*Resource, len(rows))
 	for i := range rows {
 		result[i] = rowToResource(rows[i])
 	}
 	return result, nil
 }
 
-func (s *Store) GetSiteResource(ctx context.Context, id domain.ResourceID, agencyID uuid.UUID, includeArchived bool) (_ *domain.Resource, err error) {
+func (s *Repo) GetSiteResource(ctx context.Context, id uuid.UUID, agencyID uuid.UUID) (_ *Resource, err error) {
 	query := dbFromContext(ctx, s.orm).WithContext(ctx).Where("id = ? AND agency_id = ?", uuid.UUID(id), agencyID)
-	if !includeArchived {
-		query = query.Where("archived_at_utc IS NULL")
-	}
 	var row resourceRow
 	if err = query.Take(&row).Error; errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, domain.ErrResourceNotFound
+		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
@@ -146,56 +160,57 @@ func (s *Store) GetSiteResource(ctx context.Context, id domain.ResourceID, agenc
 	return rowToResource(row), nil
 }
 
-func (s *Store) CreateSiteResource(ctx context.Context, input *domain.CreateResourceDom) (_ *domain.Resource, err error) {
-	resource, err := domain.CreateResource(input)
-	if err != nil {
+func (s *Repo) CreateSiteResource(ctx context.Context, agencyID uuid.UUID, displayName, canonicalType string, isOperational bool, attributes json.RawMessage) (_ *Resource, err error) {
+	if err := validateSiteResource(displayName, canonicalType, attributes); err != nil {
 		return nil, err
 	}
-	row := resourceRow{ID: uuid.UUID(resource.ID), AgencyID: resource.AgencyID, DisplayName: resource.DisplayName, CanonicalType: resource.CanonicalType, IsAvailable: resource.IsAvailable, IsOperational: resource.IsOperational, Attributes: resource.Attributes}
+	row := resourceRow{ID: uuid.New(), AgencyID: agencyID, DisplayName: displayName, CanonicalType: canonicalType, IsAvailable: true, IsOperational: isOperational, Attributes: attributes}
 	if err = dbFromContext(ctx, s.orm).WithContext(ctx).Create(&row).Error; err != nil {
 		return nil, err
 	}
-	return s.GetSiteResource(ctx, resource.ID, resource.AgencyID, true)
+	return s.GetSiteResource(ctx, uuid.UUID(row.ID), agencyID)
 }
 
-func (s *Store) PatchSiteResource(ctx context.Context, input *domain.PatchResourceDom) (_ *domain.Resource, err error) {
+func (s *Repo) PatchSiteResource(ctx context.Context, id uuid.UUID, agencyID uuid.UUID, displayName, canonicalType Patch[string], isOperational Patch[bool], attributes Patch[json.RawMessage]) (_ *Resource, err error) {
 	var row resourceRow
-	if err = dbFromContext(ctx, s.orm).WithContext(ctx).Where("id = ?", uuid.UUID(input.ID)).Take(&row).Error; err != nil {
+	if err = dbFromContext(ctx, s.orm).WithContext(ctx).Where("id = ? AND agency_id = ?", uuid.UUID(id), agencyID).Take(&row).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, domain.ErrResourceNotFound
+			return nil, ErrNotFound
 		}
 		return nil, err
 	}
-	updated, err := domain.PatchResource(input, rowToResource(row))
-	if err != nil {
-		return nil, err
-	}
 	updates := map[string]any{"updated_at_utc": time.Now().UTC()}
-	if input.DisplayName.Set {
-		updates["display_name"] = updated.DisplayName
+	if displayName.Set {
+		if displayName.Value == nil || strings.TrimSpace(*displayName.Value) == "" {
+			return nil, fmt.Errorf("%w: resource display name is required", ErrInvalid)
+		}
+		updates["display_name"] = *displayName.Value
 	}
-	if input.CanonicalType.Set {
-		updates["canonical_type"] = updated.CanonicalType
+	if canonicalType.Set {
+		if canonicalType.Value == nil || strings.TrimSpace(*canonicalType.Value) == "" {
+			return nil, fmt.Errorf("%w: resource canonical type is required", ErrInvalid)
+		}
+		updates["canonical_type"] = *canonicalType.Value
 	}
-	if input.IsOperational.Set {
-		updates["is_operational"] = updated.IsOperational
+	if isOperational.Set {
+		if isOperational.Value == nil {
+			return nil, fmt.Errorf("%w: resource operational status cannot be null", ErrInvalid)
+		}
+		updates["is_operational"] = *isOperational.Value
 	}
-	if input.Attributes.Set {
-		updates["attributes"] = updated.Attributes
+	if attributes.Set {
+		if attributes.Value != nil && !json.Valid(*attributes.Value) {
+			return nil, fmt.Errorf("%w: attributes must be valid JSON", ErrInvalid)
+		}
+		updates["attributes"] = attributes.Value
 	}
-	if err = dbFromContext(ctx, s.orm).WithContext(ctx).Table("resources").Where("id = ?", uuid.UUID(input.ID)).Updates(updates).Error; err != nil {
+	if err = dbFromContext(ctx, s.orm).WithContext(ctx).Table("resources").Where("id = ? AND agency_id = ?", uuid.UUID(id), agencyID).Updates(updates).Error; err != nil {
 		return nil, err
 	}
-	return s.GetSiteResource(ctx, input.ID, row.AgencyID, true)
+	return s.GetSiteResource(ctx, id, agencyID)
 }
 
-func (s *Store) ArchiveSiteResource(ctx context.Context, id domain.ResourceID, agencyID uuid.UUID) (_ *domain.Resource, err error) {
-	return s.setSiteResourceArchived(ctx, id, agencyID, true)
-}
-func (s *Store) RestoreSiteResource(ctx context.Context, id domain.ResourceID, agencyID uuid.UUID) (_ *domain.Resource, err error) {
-	return s.setSiteResourceArchived(ctx, id, agencyID, false)
-}
-func (s *Store) setSiteResourceArchived(ctx context.Context, id domain.ResourceID, agencyID uuid.UUID, archived bool) (*domain.Resource, error) {
+func (s *Repo) SetSiteResourceArchived(ctx context.Context, id uuid.UUID, agencyID uuid.UUID, archived bool) (*Resource, error) {
 	updates := map[string]any{"updated_at_utc": time.Now().UTC()}
 	if archived {
 		now := time.Now().UTC()
@@ -209,9 +224,9 @@ func (s *Store) setSiteResourceArchived(ctx context.Context, id domain.ResourceI
 		return nil, result.Error
 	}
 	if result.RowsAffected == 0 {
-		return nil, domain.ErrResourceNotFound
+		return nil, ErrNotFound
 	}
-	return s.GetSiteResource(ctx, id, agencyID, true)
+	return s.GetSiteResource(ctx, id, agencyID)
 }
 
 type resourceCatalogueRow struct {
@@ -225,13 +240,22 @@ type resourceCatalogueRow struct {
 	IsManned      bool
 }
 
-func (s *Store) catalogueQuery(ctx context.Context) *gorm.DB {
+func (s *Repo) catalogueQuery(ctx context.Context) *gorm.DB {
 	return s.orm.WithContext(ctx).Table("resources AS r").Select("r.id, r.agency_id, a.name AS agency_name, r.display_name, r.canonical_type, r.is_available, r.is_operational, (r.manned_by_user_id IS NOT NULL) AS is_manned").Joins("JOIN agencies AS a ON a.id = r.agency_id").Where("r.archived_at_utc IS NULL")
 }
-func catalogueRowToDomain(row resourceCatalogueRow) *domain.ResourceCatalogueEntry {
-	return &domain.ResourceCatalogueEntry{ID: domain.ResourceID(row.ID), AgencyID: row.AgencyID, AgencyName: row.AgencyName, DisplayName: row.DisplayName, CanonicalType: row.CanonicalType, IsAvailable: row.IsAvailable, IsOperational: row.IsOperational, IsManned: row.IsManned}
+func catalogueRowToDomain(row resourceCatalogueRow) *ResourceCatalogueEntry {
+	return &ResourceCatalogueEntry{ID: uuid.UUID(row.ID), AgencyID: row.AgencyID, AgencyName: row.AgencyName, DisplayName: row.DisplayName, CanonicalType: row.CanonicalType, IsAvailable: row.IsAvailable, IsOperational: row.IsOperational, IsManned: row.IsManned}
 }
-func rowToResource(row resourceRow) *domain.Resource {
-	return &domain.Resource{ID: domain.ResourceID(row.ID), AgencyID: row.AgencyID, DisplayName: row.DisplayName, CanonicalType: row.CanonicalType, IsAvailable: row.IsAvailable, IsOperational: row.IsOperational, MannedByUserID: row.MannedByUserID, Attributes: row.Attributes, CreatedAtUTC: row.CreatedAtUTC, UpdatedAtUTC: row.UpdatedAtUTC, ArchivedAtUTC: row.ArchivedAtUTC}
+func rowToResource(row resourceRow) *Resource {
+	return &Resource{ID: uuid.UUID(row.ID), AgencyID: row.AgencyID, DisplayName: row.DisplayName, CanonicalType: row.CanonicalType, IsAvailable: row.IsAvailable, IsOperational: row.IsOperational, MannedByUserID: row.MannedByUserID, Attributes: row.Attributes, CreatedAtUTC: row.CreatedAtUTC, UpdatedAtUTC: row.UpdatedAtUTC, ArchivedAtUTC: row.ArchivedAtUTC}
+}
+func validateSiteResource(displayName, canonicalType string, attributes json.RawMessage) error {
+	if strings.TrimSpace(displayName) == "" || strings.TrimSpace(canonicalType) == "" {
+		return fmt.Errorf("%w: resource display name and canonical type are required", ErrInvalid)
+	}
+	if len(attributes) > 0 && !json.Valid(attributes) {
+		return fmt.Errorf("%w: attributes must be valid JSON", ErrInvalid)
+	}
+	return nil
 }
 func (resourceRow) TableName() string { return "resources" }

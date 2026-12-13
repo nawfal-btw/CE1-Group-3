@@ -3,8 +3,10 @@
 package http
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
@@ -19,7 +21,7 @@ type Handler struct {
 	operatorHandler   *OperatorHandler
 	resourceHandler   *ResourceHandler
 	siteAdminHandler  *SiteAdminHandler
-	store             *postgres.Store
+	repo              *postgres.Repo
 	authenticator     support.Authenticator
 	logger            *slog.Logger
 	tracer            trace.Tracer
@@ -33,7 +35,7 @@ func NewHandler(
 	operatorHandler *OperatorHandler,
 	resourceHandler *ResourceHandler,
 	siteAdminHandler *SiteAdminHandler,
-	store *postgres.Store,
+	repo *postgres.Repo,
 	authenticator support.Authenticator,
 	logger *slog.Logger,
 	tracer trace.Tracer,
@@ -45,7 +47,7 @@ func NewHandler(
 		operatorHandler:   operatorHandler,
 		resourceHandler:   resourceHandler,
 		siteAdminHandler:  siteAdminHandler,
-		store:             store,
+		repo:              repo,
 		authenticator:     authenticator,
 		logger:            logger,
 		tracer:            tracer,
@@ -56,7 +58,7 @@ func NewHandler(
 func (h Handler) Routes() http.Handler {
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("GET /api/v1/me", h.endpoint(h.getUserProfile))
+	mux.HandleFunc("GET /api/v1/me", h.getUserProfile)
 	optionRoutes(mux, h)
 	operationRoutes(mux, h)
 	siteAdminRoutes(mux, h)
@@ -66,59 +68,59 @@ func (h Handler) Routes() http.Handler {
 
 func operationRoutes(mux *http.ServeMux, h Handler) {
 	// Incidents
-	mux.HandleFunc("GET /api/v1/ops/incidents", h.endpoint(h.incidentHandler.listIncidents))
-	mux.HandleFunc("POST /api/v1/ops/incidents", h.endpoint(h.incidentHandler.createIncident))
+	mux.HandleFunc("GET /api/v1/ops/incidents", h.incidentHandler.listIncidents)
+	mux.HandleFunc("POST /api/v1/ops/incidents", h.incidentHandler.createIncident)
 
-	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentId}", h.endpoint(h.incidentHandler.getIncident))
-	mux.HandleFunc("PATCH /api/v1/ops/incidents/{incidentId}", h.endpoint(h.incidentHandler.patchIncident))
+	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentId}", h.incidentHandler.getIncident)
+	mux.HandleFunc("PATCH /api/v1/ops/incidents/{incidentId}", h.incidentHandler.patchIncident)
 
-	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/transition", h.endpoint(h.incidentHandler.transitionIncident))
-	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentId}/assignments", h.endpoint(h.assignmentHandler.listIncidentAssignments))
-	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/assignments", h.endpoint(h.assignmentHandler.requestAssignment))
+	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/transition", h.incidentHandler.transitionIncident)
+	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentId}/assignments", h.assignmentHandler.listIncidentAssignments)
+	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/assignments", h.assignmentHandler.requestAssignment)
 
 	// Assignments
-	mux.HandleFunc("GET /api/v1/ops/assignments", h.endpoint(h.assignmentHandler.listAssignments))
-	mux.HandleFunc("GET /api/v1/ops/assignments/{assignmentId}", h.endpoint(h.assignmentHandler.getAssignment))
+	mux.HandleFunc("GET /api/v1/ops/assignments", h.assignmentHandler.listAssignments)
+	mux.HandleFunc("GET /api/v1/ops/assignments/{assignmentId}", h.assignmentHandler.getAssignment)
 
-	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/transition", h.endpoint(h.assignmentHandler.transitionAssignment))
+	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/transition", h.assignmentHandler.transitionAssignment)
 
 	// Dispatcher catalogue and responder manning are intentionally distinct.
-	mux.HandleFunc("GET /api/v1/ops/resources", h.endpoint(h.resourceHandler.listResourceCatalogue))
-	mux.HandleFunc("GET /api/v1/ops/resources/{resourceId}", h.endpoint(h.resourceHandler.getResourceCatalogue))
-	mux.HandleFunc("PUT /api/v1/ops/resources/{resourceId}/manning", h.endpoint(h.resourceHandler.manResource))
-	mux.HandleFunc("DELETE /api/v1/ops/resources/{resourceId}/manning", h.endpoint(h.resourceHandler.unmanResource))
+	mux.HandleFunc("GET /api/v1/ops/resources", h.resourceHandler.listResourceCatalogue)
+	mux.HandleFunc("GET /api/v1/ops/resources/{resourceId}", h.resourceHandler.getResourceCatalogue)
+	mux.HandleFunc("PUT /api/v1/ops/resources/{resourceId}/manning", h.resourceHandler.manResource)
+	mux.HandleFunc("DELETE /api/v1/ops/resources/{resourceId}/manning", h.resourceHandler.unmanResource)
 
 	// Call takers select an incident owner from this redacted global directory.
-	mux.HandleFunc("GET /api/v1/ops/dispatchers", h.endpoint(h.operatorHandler.listDispatcherDirectory))
+	mux.HandleFunc("GET /api/v1/ops/dispatchers", h.operatorHandler.listDispatcherDirectory)
 }
 
 func optionRoutes(mux *http.ServeMux, h Handler) {
-	mux.HandleFunc("GET /api/v1/opt/incident", h.endpoint(h.incidentHandler.getIncidentOptions))
+	mux.HandleFunc("GET /api/v1/opt/incident", h.incidentHandler.getIncidentOptions)
 }
 
 func siteAdminRoutes(mux *http.ServeMux, h Handler) {
 	// The singular /agency represents the site administrator's own agency.
-	mux.HandleFunc("GET /api/v1/site-admin/agency", h.endpoint(h.siteAdminHandler.getAgencyProfile))
-	mux.HandleFunc("PATCH /api/v1/site-admin/agency", h.endpoint(h.siteAdminHandler.patchAgencyProfile))
+	mux.HandleFunc("GET /api/v1/site-admin/agency", h.siteAdminHandler.getAgencyProfile)
+	mux.HandleFunc("PATCH /api/v1/site-admin/agency", h.siteAdminHandler.patchAgencyProfile)
 
 	// Agency resources
-	mux.HandleFunc("GET /api/v1/site-admin/agency/resources", h.endpoint(h.siteAdminHandler.listResources))
-	mux.HandleFunc("POST /api/v1/site-admin/agency/resources", h.endpoint(h.siteAdminHandler.createResource))
+	mux.HandleFunc("GET /api/v1/site-admin/agency/resources", h.siteAdminHandler.listResources)
+	mux.HandleFunc("POST /api/v1/site-admin/agency/resources", h.siteAdminHandler.createResource)
 
-	mux.HandleFunc("GET /api/v1/site-admin/agency/resources/{resourceId}", h.endpoint(h.siteAdminHandler.getResource))
-	mux.HandleFunc("PATCH /api/v1/site-admin/agency/resources/{resourceId}", h.endpoint(h.siteAdminHandler.patchResource))
-	mux.HandleFunc("POST /api/v1/site-admin/agency/resources/{resourceId}/operational-status", h.endpoint(h.siteAdminHandler.setResourceOperationalStatus))
-	mux.HandleFunc("POST /api/v1/site-admin/agency/resources/{resourceId}/archive", h.endpoint(h.siteAdminHandler.archiveResource))
-	mux.HandleFunc("POST /api/v1/site-admin/agency/resources/{resourceId}/restore", h.endpoint(h.siteAdminHandler.restoreResource))
+	mux.HandleFunc("GET /api/v1/site-admin/agency/resources/{resourceId}", h.siteAdminHandler.getResource)
+	mux.HandleFunc("PATCH /api/v1/site-admin/agency/resources/{resourceId}", h.siteAdminHandler.patchResource)
+	mux.HandleFunc("POST /api/v1/site-admin/agency/resources/{resourceId}/operational-status", h.siteAdminHandler.setResourceOperationalStatus)
+	mux.HandleFunc("POST /api/v1/site-admin/agency/resources/{resourceId}/archive", h.siteAdminHandler.archiveResource)
+	mux.HandleFunc("POST /api/v1/site-admin/agency/resources/{resourceId}/rerepo", h.siteAdminHandler.rerepoResource)
 
 	// Agency operators
-	mux.HandleFunc("GET /api/v1/site-admin/agency/operators", h.endpoint(h.siteAdminHandler.listOperators))
-	mux.HandleFunc("POST /api/v1/site-admin/agency/operators", h.endpoint(h.siteAdminHandler.createOperator))
+	mux.HandleFunc("GET /api/v1/site-admin/agency/operators", h.siteAdminHandler.listOperators)
+	mux.HandleFunc("POST /api/v1/site-admin/agency/operators", h.siteAdminHandler.createOperator)
 
-	mux.HandleFunc("GET /api/v1/site-admin/agency/operators/{operatorId}", h.endpoint(h.siteAdminHandler.getOperator))
-	mux.HandleFunc("PATCH /api/v1/site-admin/agency/operators/{operatorId}", h.endpoint(h.siteAdminHandler.patchOperator))
-	mux.HandleFunc("POST /api/v1/site-admin/agency/operators/{operatorId}/archive", h.endpoint(h.siteAdminHandler.archiveOperator))
-	mux.HandleFunc("POST /api/v1/site-admin/agency/operators/{operatorId}/restore", h.endpoint(h.siteAdminHandler.restoreOperator))
+	mux.HandleFunc("GET /api/v1/site-admin/agency/operators/{operatorId}", h.siteAdminHandler.getOperator)
+	mux.HandleFunc("PATCH /api/v1/site-admin/agency/operators/{operatorId}", h.siteAdminHandler.patchOperator)
+	mux.HandleFunc("POST /api/v1/site-admin/agency/operators/{operatorId}/archive", h.siteAdminHandler.archiveOperator)
+	mux.HandleFunc("POST /api/v1/site-admin/agency/operators/{operatorId}/rerepo", h.siteAdminHandler.rerepoOperator)
 }
 
 // meResponse is GET /api/v1/me: identity claims plus the current user and agency profile.
@@ -131,10 +133,11 @@ type meResponse struct {
 }
 
 func (h Handler) getUserProfile(w http.ResponseWriter, r *http.Request) {
-	identity := endpointIdentity(r)
-	currentUser, err := h.store.GetUser(r.Context(), identity.SubjectID)
+	identity := support.IdentityFromContext(r.Context())
+	currentUser, err := h.repo.GetUser(r.Context(), identity.SubjectID)
 	if err != nil {
-		writeError(w, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, meResponse{
@@ -147,23 +150,43 @@ func (h Handler) getUserProfile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Handler) middleware(next http.Handler) http.Handler {
-	return h.requestLifecycleMiddleware(h.authMiddleware(next))
+	return h.observabilityMiddleware(h.authMiddleware(next))
 }
 
-// authMiddleware validates the Keycloak token and stores its claims-derived identity.
-// Authorization remains in application services.
+func (h Handler) observabilityMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, span := h.tracer.Start(h.traceContext.Extract(r.Context(), propagation.HeaderCarrier(r.Header)), "http")
+		recorder := &responseRecorder{ResponseWriter: w}
+		start := time.Now()
+		next.ServeHTTP(recorder, r.WithContext(ctx))
+		route := recorder.route
+		if route == "" {
+			route = "unmatched"
+		}
+		status := recorder.finalStatus()
+		duration := time.Since(start)
+		span.End()
+		h.metrics.Complete(ctx, route, status, duration)
+		if status >= http.StatusBadRequest {
+			h.logger.WarnContext(ctx, "HTTP request failed", "status", status, "duration_ms", duration.Milliseconds(), "route", route)
+		}
+	})
+}
+
 func (h Handler) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		identity, err := h.authenticator.Authenticate(r.Context(), r.Header.Get("Authorization"))
 		if err != nil {
-			if recorder := recorderFromContext(r.Context()); recorder != nil {
+			if recorder, ok := w.(*responseRecorder); ok {
 				recorder.route = "authentication"
 			}
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+			writeError(w, http.StatusUnauthorized, errors.New("authentication required"))
 			return
 		}
-
 		r = r.WithContext(support.WithIdentity(r.Context(), identity))
 		next.ServeHTTP(w, r)
+		if recorder, ok := w.(*responseRecorder); ok && r.Pattern != "" {
+			recorder.route = r.Pattern
+		}
 	})
 }
