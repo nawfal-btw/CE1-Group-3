@@ -23,6 +23,7 @@ type AuthHandler struct {
 	issuer   string
 	proxies  []netip.Prefix
 	terminal *support.TerminalResolver
+	mux      *http.ServeMux
 }
 
 func NewAuthHandler(service *application.AuthService, publicOrigin, issuer, trustedProxies string) (*AuthHandler, error) {
@@ -110,6 +111,7 @@ func (h *AuthHandler) SetTerminalResolver(resolver *support.TerminalResolver) { 
 
 func (h *AuthHandler) Routes() http.Handler {
 	mux := http.NewServeMux()
+	h.mux = mux
 	mux.HandleFunc("POST /auth/login", h.login)
 	mux.HandleFunc("GET /auth/callback", h.callback)
 	mux.HandleFunc("POST /auth/logout", h.logout)

@@ -65,9 +65,9 @@ type TerminalResolver struct{ client *http.Client }
 
 func NewTerminalResolver(socket string) *TerminalResolver {
 	return &TerminalResolver{client: &http.Client{Timeout: 3 * time.Second,
-		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		Transport: TraceHTTP(&http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-		}}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+		}}, "tailscale"), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 func (r *TerminalResolver) Resolve(ctx context.Context, peer string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://local-tailscaled.sock/localapi/v0/whois?addr="+url.QueryEscape(peer), nil)
@@ -246,7 +246,7 @@ func NewKeycloakOperatorProvisioner(config KeycloakAdminConfig) (OperatorProvisi
 	if issuerErr != nil || baseErr != nil || issuer.Host != base.Host {
 		return nil, errors.New("invalid HTTPS administrative origin")
 	}
-	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Timeout: 10 * time.Second, Transport: TraceHTTP(nil, "keycloak"), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return &keycloakOperatorProvisioner{issuerURL: strings.TrimRight(config.IssuerURL, "/"), baseURL: strings.TrimRight(config.BaseURL, "/"), clientID: config.ClientID, clientSecret: config.ClientSecret, httpClient: client}, nil
 }
 
@@ -563,6 +563,7 @@ func NewBrowserOIDC(ctx context.Context, authenticator *KeycloakAuthenticator, c
 		client.Timeout = 10 * time.Second
 	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	client.Transport = TraceHTTP(client.Transport, "keycloak")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, authenticator.issuer+"/.well-known/openid-configuration", nil)
 	if err != nil {
 		return nil, errors.New("invalid discovery URL")

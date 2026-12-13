@@ -12,6 +12,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace"
 
@@ -21,6 +23,7 @@ import (
 	transport "github.com/nawfal-btw/CE1-Group-3/apps/internal/transport/http"
 	gormpostgres "gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 type config struct {
@@ -84,25 +87,29 @@ func main() {
 	config.enrollment.secret = os.Getenv("KEYCLOAK_ENROLLMENT_CLIENT_SECRET")
 
 	// should use real attributes not `nil`
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	logger := support.NewLogger()
+	slog.SetDefault(logger)
 	tracer := otel.Tracer("incident-api")
 	// Concrete persistence and authorization adapters are composed here once
 	// their infrastructure configuration is available.
 	db, err := setupDB(config)
 	if err != nil {
-		logger.Error(err.Error())
+		logger.Error("database startup failed", "error", err)
 		os.Exit(1)
 	}
 	sqlDB, err := db.DB()
 	if err != nil {
-		logger.Error(err.Error())
+		logger.Error("database pool unavailable", "error", err)
 		os.Exit(1)
 	}
 	defer sqlDB.Close()
-
+	telemetry, telemetryErr := support.InitObservability(context.Background(), sqlDB, logger)
+	if telemetryErr != nil {
+		logger.Warn("observability initialization failed", "error", telemetryErr)
+	}
 	handler, err := setupHandler(db, logger, tracer, config)
 	if err != nil {
-		logger.Error(err.Error())
+		logger.Error("application startup failed", "error", err)
 		os.Exit(1)
 	}
 
@@ -110,6 +117,7 @@ func main() {
 		handler: handler,
 		config:  config,
 	}
+	handler.SetTelemetry(telemetry)
 	server := &http.Server{
 		Addr:         net.JoinHostPort(config.host, fmt.Sprint(config.port)),
 		Handler:      app.handler.Routes(),
@@ -226,8 +234,15 @@ func setupDB(cfg config) (*gorm.DB, error) {
 	if cfg.db.dsn == "" {
 		return nil, fmt.Errorf("no database address: set DEATHSTAR_DB_DSN or DATABASE_URL, or pass -db-dsn")
 	}
-	db, err := gorm.Open(gormpostgres.Open(cfg.db.dsn), &gorm.Config{})
+	connection, err := pgx.ParseConfig(cfg.db.dsn)
 	if err != nil {
+		return nil, fmt.Errorf("invalid database configuration")
+	}
+	connection.Tracer = support.QueryTracer{}
+	pool := stdlib.OpenDB(*connection)
+	db, err := gorm.Open(gormpostgres.New(gormpostgres.Config{Conn: pool}), &gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)})
+	if err != nil {
+		pool.Close()
 		return nil, err
 	}
 

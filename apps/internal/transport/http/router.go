@@ -8,11 +8,16 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -29,6 +34,7 @@ type Handler struct {
 	logger            *slog.Logger
 	tracer            trace.Tracer
 	traceContext      propagation.TextMapPropagator
+	telemetry         *support.Telemetry
 }
 
 func NewHandler(
@@ -74,8 +80,25 @@ func (h Handler) Routes() http.Handler {
 		root.Handle("/auth", authRoutes)
 		root.Handle("/auth/", authRoutes)
 	}
-	return root
+	return h.tracingMiddleware(root, func(r *http.Request) string {
+		_, pattern := root.Handler(r)
+		if pattern == "/" {
+			_, pattern = mux.Handler(r)
+		}
+		if (pattern == "/auth" || pattern == "/auth/") && h.authHandler != nil {
+			_, pattern = h.authHandler.mux.Handler(r)
+		}
+		if pattern == "" {
+			return "unmatched"
+		}
+		if _, path, ok := strings.Cut(pattern, " "); ok {
+			return path
+		}
+		return pattern
+	})
 }
+
+func (h *Handler) SetTelemetry(t *support.Telemetry) { h.telemetry = t }
 
 // Only the landing page and built assets are public; API/auth paths never fall back to HTML.
 func (h Handler) frontend(w http.ResponseWriter, r *http.Request) {
@@ -220,7 +243,7 @@ func (h Handler) getUserProfile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Handler) middleware(next http.Handler) http.Handler {
-	return h.tracingMiddleware(h.authMiddleware(next))
+	return h.authMiddleware(next)
 }
 
 // authMiddleware validates the browser session and resolves current operational callers from PostgreSQL.
@@ -316,18 +339,85 @@ func requiresTerminal(r *http.Request, role support.Role) bool {
 	return r.Method == "POST" && len(parts) == 6 && (parts[5] == "accept" || parts[5] == "reject" || parts[5] == "cancel" || parts[5] == "complete" || parts[5] == "crew")
 }
 
-// Adds request headers to context - specifically tracing?
-func (h Handler) tracingMiddleware(next http.Handler) http.Handler {
+type responseStatus struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *responseStatus) WriteHeader(status int) {
+	if w.status == 0 {
+		w.ResponseWriter.WriteHeader(status)
+		if status >= 200 || status == http.StatusSwitchingProtocols {
+			w.status = status
+		}
+	}
+}
+func (w *responseStatus) Write(p []byte) (int, error) {
+	if w.status == 0 {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(p)
+}
+func (w *responseStatus) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// Every route, including authentication failures and mux404/405 responses, is observed
+// once. Route labels come only from registered patterns, never URLs or query strings.
+func (h Handler) tracingMiddleware(next http.Handler, route func(*http.Request) string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		method := r.Method
+		switch method {
+		case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE":
+		default:
+			method = "OTHER"
+		}
+		pattern := route(r)
 		ctx := h.traceContext.Extract(r.Context(), propagation.HeaderCarrier(r.Header))
-		requestID := r.Header.Get("X-Request-ID")
-		if requestID == "" {
-			requestID = uuid.NewString()
+		ctx, span := otel.Tracer("ce1.http").Start(ctx, method+" "+pattern, trace.WithSpanKind(trace.SpanKindServer), trace.WithAttributes(attribute.String("http.route", pattern), attribute.String("http.request.method", method)))
+		traceID := ""
+		if span.SpanContext().IsValid() {
+			traceID = span.SpanContext().TraceID().String()
+			w.Header().Set("X-Trace-ID", traceID)
 		}
 		ctx = support.AddMetadataToContext(ctx, support.RequestMetadata{
-			RequestID: requestID,
-			Method:    r.Method,
+			RequestID: uuid.NewString(), TraceID: traceID, Endpoint: pattern,
+			Method: method,
 		})
-		next.ServeHTTP(w, r.WithContext(ctx))
+		wrapped := &responseStatus{ResponseWriter: w}
+		start, completed := time.Now(), false
+		if h.telemetry != nil {
+			h.telemetry.Active.Inc()
+		}
+		defer func() {
+			status := wrapped.status
+			if !completed {
+				status = 500
+			} else if status == 0 {
+				status = 200
+			}
+			elapsed := time.Since(start).Seconds()
+			span.SetAttributes(attribute.Int("http.response.status_code", status))
+			if status >= 500 {
+				span.SetStatus(codes.Error, "request failed")
+			}
+			if h.telemetry != nil {
+				h.telemetry.Active.Dec()
+				h.telemetry.Requests.WithLabelValues(method, pattern, strconv.Itoa(status)).Inc()
+				h.telemetry.Duration.WithLabelValues(method, pattern).Observe(elapsed)
+			}
+			logger := h.logger
+			if logger == nil {
+				logger = slog.Default()
+			}
+			level := slog.LevelInfo
+			if status >= 500 {
+				level = slog.LevelError
+			} else if status >= 400 {
+				level = slog.LevelWarn
+			}
+			support.AddPersistentAttributes(ctx, logger, "transport").Log(ctx, level, "http request completed", "http_route", pattern, "http_status", status, "duration_seconds", elapsed)
+			span.End()
+		}()
+		next.ServeHTTP(wrapped, r.WithContext(ctx))
+		completed = true
 	})
 }
