@@ -181,9 +181,7 @@ All collection endpoints apply scope first, then filters. Filters may narrow but
 | POST | `/api/v1/ops/incidents` | Call-taker creates an Open incident and selects its dispatcher owner. |
 | GET | `/api/v1/ops/incidents/{incidentId}` | Scoped incident detail. |
 | PATCH | `/api/v1/ops/incidents/{incidentId}` | Owner updates canonical fields. |
-| POST | `/api/v1/ops/incidents/{incidentId}/resolve` | Resolve and release active assignments. |
-| POST | `/api/v1/ops/incidents/{incidentId}/cancel` | Cancel the incident and free active assignments. |
-| POST | `/api/v1/ops/incidents/{incidentId}/close` | Close a resolved or cancelled incident. |
+| POST | `/api/v1/ops/incidents/{incidentId}/transition` | Dispatcher owner action body: `resolve`, `cancel`, or `close`; resolve/cancel release active assignments. |
 | GET | `/api/v1/ops/incidents/{incidentId}/assignments` | Scoped incident assignments. Filters: `status`. |
 | POST | `/api/v1/ops/incidents/{incidentId}/assignments` | Dispatcher requests a staffed vehicle resource. |
 ### Assignments
@@ -192,10 +190,7 @@ All collection endpoints apply scope first, then filters. Filters may narrow but
 |---|---|---|
 | GET | `/api/v1/ops/assignments` | Scoped list. Filters: `incidentId`, `resourceId`, `status`, `agencyId`. Defaults to active. |
 | GET | `/api/v1/ops/assignments/{assignmentId}` | Scoped assignment detail. |
-| POST | `/api/v1/ops/assignments/{assignmentId}/accept` | Accept request. |
-| POST | `/api/v1/ops/assignments/{assignmentId}/reject` | Reject request. |
-| POST | `/api/v1/ops/assignments/{assignmentId}/cancel` | Cancel non-terminal assignment. |
-| POST | `/api/v1/ops/assignments/{assignmentId}/complete` | Complete accepted assignment. |
+| POST | `/api/v1/ops/assignments/{assignmentId}/transition` | Action body: `accept`, `reject`, `cancel`, or `complete`. |
 
 ### Operational Reference Views
 

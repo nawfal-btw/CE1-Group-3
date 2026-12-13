@@ -20,8 +20,10 @@ type ListAssignmentsResult struct {
 	Assignments []*domain.Assignment `json:"assignments"`
 }
 
-// AssignmentRepository is owned by the application layer. Its domain DTOs keep persistence
-// translation at the repository boundary.
+type TransitionAssignmentCommand struct {
+	ID     uuid.UUID
+	Action domain.AssignmentAction
+}
 
 type AssignmentService struct {
 	store  *postgres.Store
@@ -87,14 +89,34 @@ func (s AssignmentService) RequestAssignment(ctx context.Context, identity suppo
 	return assignment, nil
 }
 
-func (s AssignmentService) AcceptAssignment(ctx context.Context, identity support.Identity, assignmentID uuid.UUID) (_ *domain.Assignment, err error) {
-	user, err := s.assignmentUser(ctx, identity, support.ActionRespondToAssignment)
+func (s AssignmentService) TransitionAssignment(ctx context.Context, identity support.Identity, command TransitionAssignmentCommand) (_ *domain.Assignment, err error) {
+	user, err := loadUser(ctx, s.store, identity)
 	if err != nil {
 		return nil, err
 	}
+
+	role := support.Role(user.Role)
+	var authorizationAction support.Action
+	switch command.Action {
+	case domain.AssignmentActionAccept, domain.AssignmentActionReject:
+		authorizationAction = support.ActionRespondToAssignment
+	case domain.AssignmentActionCancel:
+		authorizationAction = support.ActionCancelAssignment
+	case domain.AssignmentActionComplete:
+		authorizationAction = support.ActionCompleteAssignment
+	default:
+		return nil, ErrInvalidEntry
+	}
+	if err = support.Authorize(role, authorizationAction); err != nil {
+		return nil, err
+	}
+	if command.Action != domain.AssignmentActionAccept {
+		return s.store.TransitionAssignment(ctx, command.ID, command.Action, user.ID, role == support.RoleDispatcher)
+	}
+
 	var result *domain.Assignment
 	err = s.store.WithinTransaction(ctx, func(tx context.Context) error {
-		updated, err := s.store.AcceptRequestedAssignment(tx, assignmentID, user.ID)
+		updated, err := s.store.TransitionAssignment(tx, command.ID, command.Action, user.ID, false)
 		if err != nil {
 			return err
 		}
@@ -111,36 +133,6 @@ func (s AssignmentService) AcceptAssignment(ctx context.Context, identity suppor
 		return nil
 	})
 	return result, err
-}
-
-func (s AssignmentService) RejectAssignment(ctx context.Context, identity support.Identity, assignmentID uuid.UUID) (*domain.Assignment, error) {
-	user, err := s.assignmentUser(ctx, identity, support.ActionRespondToAssignment)
-	if err != nil {
-		return nil, err
-	}
-	return s.store.RejectRequestedAssignment(ctx, assignmentID, user.ID)
-}
-
-func (s AssignmentService) CancelAssignment(ctx context.Context, identity support.Identity, assignmentID uuid.UUID) (*domain.Assignment, error) {
-	user, err := loadUser(ctx, s.store, identity)
-	if err != nil {
-		return nil, err
-	}
-	if err = support.Authorize(support.Role(user.Role), support.ActionCancelAssignment); err != nil {
-		return nil, err
-	}
-	if support.Role(user.Role) == support.RoleDispatcher {
-		return s.store.CancelDispatcherAssignment(ctx, assignmentID, user.ID)
-	}
-	return s.store.CancelResponderAssignment(ctx, assignmentID, user.ID)
-}
-
-func (s AssignmentService) CompleteAssignment(ctx context.Context, identity support.Identity, assignmentID uuid.UUID) (*domain.Assignment, error) {
-	user, err := s.assignmentUser(ctx, identity, support.ActionCompleteAssignment)
-	if err != nil {
-		return nil, err
-	}
-	return s.store.CompleteResponderAssignment(ctx, assignmentID, user.ID)
 }
 
 func (s AssignmentService) assignmentUser(ctx context.Context, identity support.Identity, action support.Action) (*domain.User, error) {

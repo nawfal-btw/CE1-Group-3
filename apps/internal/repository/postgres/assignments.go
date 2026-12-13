@@ -3,25 +3,13 @@ package postgres
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
-	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
-
-type AssignmentRepository struct {
-	orm    *gorm.DB
-	logger *slog.Logger
-	tracer trace.Tracer
-}
-
-type TransactionManager struct {
-	orm *gorm.DB
-}
 
 type assignmentRow struct {
 	ID                uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
@@ -50,37 +38,23 @@ type resourceAvailabilityRow struct {
 	ID uuid.UUID `gorm:"column:id;type:uuid;primaryKey"`
 }
 
-func NewAssignmentRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Tracer) *AssignmentRepository {
-	return &AssignmentRepository{orm: orm, logger: logger.With("layer", "repository", "component", "postgres"), tracer: tracer}
+func (s *Store) GetDispatcherAssignment(ctx context.Context, id, dispatcherID uuid.UUID) (*domain.Assignment, error) {
+	return s.getVisibleAssignment(s.dispatcherAssignments(ctx, dispatcherID), id)
 }
 
-func NewTransactionManager(orm *gorm.DB) *TransactionManager {
-	return &TransactionManager{orm: orm}
+func (s *Store) GetResponderAssignment(ctx context.Context, id, responderID uuid.UUID) (*domain.Assignment, error) {
+	return s.getVisibleAssignment(s.responderAssignments(ctx, responderID), id)
 }
 
-func (m *TransactionManager) WithinTransaction(ctx context.Context, operation func(context.Context) error) error {
-	return m.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return operation(withTransaction(ctx, tx))
-	})
+func (s *Store) ListDispatcherAssignments(ctx context.Context, dispatcherID uuid.UUID, filter domain.ListAssignmentsFilter) ([]*domain.Assignment, error) {
+	return s.listVisibleAssignments(s.dispatcherAssignments(ctx, dispatcherID), filter)
 }
 
-func (r *AssignmentRepository) GetDispatcherAssignment(ctx context.Context, id, dispatcherID uuid.UUID) (*domain.Assignment, error) {
-	return r.getVisibleAssignment(r.dispatcherAssignments(ctx, dispatcherID), id)
+func (s *Store) ListResponderAssignments(ctx context.Context, responderID uuid.UUID, filter domain.ListAssignmentsFilter) ([]*domain.Assignment, error) {
+	return s.listVisibleAssignments(s.responderAssignments(ctx, responderID), filter)
 }
 
-func (r *AssignmentRepository) GetResponderAssignment(ctx context.Context, id, responderID uuid.UUID) (*domain.Assignment, error) {
-	return r.getVisibleAssignment(r.responderAssignments(ctx, responderID), id)
-}
-
-func (r *AssignmentRepository) ListDispatcherAssignments(ctx context.Context, dispatcherID uuid.UUID, filter domain.ListAssignmentsFilter) ([]*domain.Assignment, error) {
-	return r.listVisibleAssignments(r.dispatcherAssignments(ctx, dispatcherID), filter)
-}
-
-func (r *AssignmentRepository) ListResponderAssignments(ctx context.Context, responderID uuid.UUID, filter domain.ListAssignmentsFilter) ([]*domain.Assignment, error) {
-	return r.listVisibleAssignments(r.responderAssignments(ctx, responderID), filter)
-}
-
-func (r *AssignmentRepository) listVisibleAssignments(query *gorm.DB, filter domain.ListAssignmentsFilter) ([]*domain.Assignment, error) {
+func (s *Store) listVisibleAssignments(query *gorm.DB, filter domain.ListAssignmentsFilter) ([]*domain.Assignment, error) {
 	if filter.IncidentID != nil {
 		query = query.Where("a.incident_id = ?", *filter.IncidentID)
 	}
@@ -104,13 +78,13 @@ func (r *AssignmentRepository) listVisibleAssignments(query *gorm.DB, filter dom
 	return assignments, nil
 }
 
-func (r *AssignmentRepository) RequestAssignment(ctx context.Context, request *domain.RequestAssignment) (*domain.Assignment, error) {
+func (s *Store) RequestAssignment(ctx context.Context, request *domain.RequestAssignment) (*domain.Assignment, error) {
 	assignment, err := domain.NewAssignment(request)
 	if err != nil {
 		return nil, err
 	}
 	row := assignmentToRow(assignment)
-	err = dbFromContext(ctx, r.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = dbFromContext(ctx, s.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		update := tx.Model(&resourceAvailabilityRow{}).Where("id = ? AND is_available AND is_operational AND archived_at_utc IS NULL AND manned_by_user_id IS NOT NULL", row.ResourceID).Update("is_available", false)
 		if update.Error != nil {
 			return update.Error
@@ -123,46 +97,28 @@ func (r *AssignmentRepository) RequestAssignment(ctx context.Context, request *d
 	if err != nil {
 		return nil, err
 	}
-	return r.getAssignmentUnscoped(ctx, assignment.ID)
+	return s.getAssignmentUnscoped(ctx, assignment.ID)
 }
 
-func (r *AssignmentRepository) AcceptRequestedAssignment(ctx context.Context, id, responderID uuid.UUID) (*domain.Assignment, error) {
-	return r.transitionAssignment(ctx, func(tx *gorm.DB) (*assignmentRow, error) {
-		return lockMannedAssignment(tx, id, responderID)
+// TransitionAssignment applies an allowed workflow action with the lock predicate
+// appropriate to the actor and action. Callers authorize the actor before invoking it.
+func (s *Store) TransitionAssignment(ctx context.Context, id uuid.UUID, action domain.AssignmentAction, actorID uuid.UUID, actorIsDispatcher bool) (*domain.Assignment, error) {
+	return s.transitionAssignment(ctx, func(tx *gorm.DB) (*assignmentRow, error) {
+		switch action {
+		case domain.AssignmentActionAccept, domain.AssignmentActionReject:
+			return lockMannedAssignment(tx, id, actorID)
+		case domain.AssignmentActionCancel:
+			if actorIsDispatcher {
+				return lockDispatcherAssignment(tx, id, actorID)
+			}
+			return lockAcceptedResponderAssignment(tx, id, actorID)
+		case domain.AssignmentActionComplete:
+			return lockAcceptedResponderAssignment(tx, id, actorID)
+		default:
+			return nil, domain.ErrInvalidAssignment
+		}
 	}, func(assignment *domain.Assignment) (*domain.Assignment, error) {
-		return domain.AcceptAssignment(assignment, responderID, time.Now())
-	})
-}
-
-func (r *AssignmentRepository) RejectRequestedAssignment(ctx context.Context, id, responderID uuid.UUID) (*domain.Assignment, error) {
-	return r.transitionAssignment(ctx, func(tx *gorm.DB) (*assignmentRow, error) {
-		return lockMannedAssignment(tx, id, responderID)
-	}, func(assignment *domain.Assignment) (*domain.Assignment, error) {
-		return domain.RejectAssignment(assignment, responderID, time.Now())
-	})
-}
-
-func (r *AssignmentRepository) CancelDispatcherAssignment(ctx context.Context, id, dispatcherID uuid.UUID) (*domain.Assignment, error) {
-	return r.transitionAssignment(ctx, func(tx *gorm.DB) (*assignmentRow, error) {
-		return lockDispatcherAssignment(tx, id, dispatcherID)
-	}, func(assignment *domain.Assignment) (*domain.Assignment, error) {
-		return domain.CancelAssignment(assignment, dispatcherID, time.Now())
-	})
-}
-
-func (r *AssignmentRepository) CancelResponderAssignment(ctx context.Context, id, responderID uuid.UUID) (*domain.Assignment, error) {
-	return r.transitionAssignment(ctx, func(tx *gorm.DB) (*assignmentRow, error) {
-		return lockAcceptedResponderAssignment(tx, id, responderID)
-	}, func(assignment *domain.Assignment) (*domain.Assignment, error) {
-		return domain.CancelAssignment(assignment, responderID, time.Now())
-	})
-}
-
-func (r *AssignmentRepository) CompleteResponderAssignment(ctx context.Context, id, responderID uuid.UUID) (*domain.Assignment, error) {
-	return r.transitionAssignment(ctx, func(tx *gorm.DB) (*assignmentRow, error) {
-		return lockAcceptedResponderAssignment(tx, id, responderID)
-	}, func(assignment *domain.Assignment) (*domain.Assignment, error) {
-		return domain.CompleteAssignment(assignment, responderID, time.Now())
+		return domain.TransitionAssignment(assignment, action, actorID, time.Now())
 	})
 }
 
@@ -174,20 +130,20 @@ func (resourceAvailabilityRow) TableName() string {
 	return "resources"
 }
 
-func (r *AssignmentRepository) dispatcherAssignments(ctx context.Context, dispatcherID uuid.UUID) *gorm.DB {
-	return dbFromContext(ctx, r.orm).WithContext(ctx).Table("assignments AS a").
+func (s *Store) dispatcherAssignments(ctx context.Context, dispatcherID uuid.UUID) *gorm.DB {
+	return dbFromContext(ctx, s.orm).WithContext(ctx).Table("assignments AS a").
 		Joins("JOIN incidents AS i ON i.id = a.incident_id").
 		Joins("JOIN resources AS r ON r.id = a.resource_id").
 		Where("i.owner_user_id = ?", dispatcherID)
 }
 
-func (r *AssignmentRepository) responderAssignments(ctx context.Context, responderID uuid.UUID) *gorm.DB {
-	return dbFromContext(ctx, r.orm).WithContext(ctx).Table("assignments AS a").
+func (s *Store) responderAssignments(ctx context.Context, responderID uuid.UUID) *gorm.DB {
+	return dbFromContext(ctx, s.orm).WithContext(ctx).Table("assignments AS a").
 		Joins("JOIN resources AS r ON r.id = a.resource_id").
 		Where("r.manned_by_user_id = ? OR a.accepted_by_user_id = ?", responderID, responderID)
 }
 
-func (r *AssignmentRepository) getVisibleAssignment(query *gorm.DB, id uuid.UUID) (*domain.Assignment, error) {
+func (s *Store) getVisibleAssignment(query *gorm.DB, id uuid.UUID) (*domain.Assignment, error) {
 	var row assignmentRow
 	err := query.Select("a.*, r.agency_id AS resource_agency_id").Where("a.id = ?", uuid.UUID(id)).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -199,7 +155,7 @@ func (r *AssignmentRepository) getVisibleAssignment(query *gorm.DB, id uuid.UUID
 	return rowToAssignment(row), nil
 }
 
-func (r *AssignmentRepository) transitionAssignment(ctx context.Context, load func(*gorm.DB) (*assignmentRow, error), transition func(*domain.Assignment) (*domain.Assignment, error)) (*domain.Assignment, error) {
+func (s *Store) transitionAssignment(ctx context.Context, load func(*gorm.DB) (*assignmentRow, error), transition func(*domain.Assignment) (*domain.Assignment, error)) (*domain.Assignment, error) {
 	var updated *domain.Assignment
 	operation := func(tx *gorm.DB) error {
 		row, err := load(tx)
@@ -212,7 +168,7 @@ func (r *AssignmentRepository) transitionAssignment(ctx context.Context, load fu
 		}
 		return persistAssignmentTransition(tx, *row, updated)
 	}
-	db := dbFromContext(ctx, r.orm).WithContext(ctx)
+	db := dbFromContext(ctx, s.orm).WithContext(ctx)
 	var err error
 	if _, withinTransaction := ctx.Value(transactionContextKey{}).(*gorm.DB); withinTransaction {
 		err = operation(db)
@@ -260,9 +216,9 @@ func persistAssignmentTransition(tx *gorm.DB, row assignmentRow, updated *domain
 	return nil
 }
 
-func (r *AssignmentRepository) getAssignmentUnscoped(ctx context.Context, id uuid.UUID) (*domain.Assignment, error) {
+func (s *Store) getAssignmentUnscoped(ctx context.Context, id uuid.UUID) (*domain.Assignment, error) {
 	var row assignmentRow
-	err := dbFromContext(ctx, r.orm).WithContext(ctx).Table("assignments AS a").
+	err := dbFromContext(ctx, s.orm).WithContext(ctx).Table("assignments AS a").
 		Joins("JOIN resources AS r ON r.id = a.resource_id").
 		Select("a.*, r.agency_id AS resource_agency_id").Where("a.id = ?", uuid.UUID(id)).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {

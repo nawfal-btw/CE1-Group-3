@@ -29,6 +29,9 @@ type patchIncidentRequest struct {
 	Description Option[string]  `json:"description"`
 	Location    locationRequest `json:"location"`
 }
+type incidentTransitionRequest struct {
+	Action string `json:"action"`
+}
 
 type listIncidentsRequest struct {
 	Status   []string   `json:"status"`
@@ -178,23 +181,7 @@ func (h IncidentHandler) listIncidents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, incidentListResponse{Incidents: incidentsResponse})
 }
 
-func (h IncidentHandler) resolveIncident(w http.ResponseWriter, r *http.Request) {
-	h.transitionIncident(w, r, domain.IncidentActionResolve)
-}
-
-func (h IncidentHandler) cancelIncident(w http.ResponseWriter, r *http.Request) {
-	h.transitionIncident(w, r, domain.IncidentActionCancel)
-}
-
-func (h IncidentHandler) closeIncident(w http.ResponseWriter, r *http.Request) {
-	h.transitionIncident(w, r, domain.IncidentActionClose)
-}
-
-func (h IncidentHandler) transitionIncident(
-	w http.ResponseWriter,
-	r *http.Request,
-	action domain.IncidentAction,
-) {
+func (h IncidentHandler) transitionIncident(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	identity := endpointIdentity(r)
 	id, err := pathUUID(r, "incidentId")
@@ -202,34 +189,15 @@ func (h IncidentHandler) transitionIncident(
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	var incident *domain.Incident
-	switch action {
-	case domain.IncidentActionResolve:
-		incident, err = h.incidentService.ResolveIncident(
-			ctx,
-			identity,
-			application.ResolveIncidentCommand{ID: id},
-		)
-	case domain.IncidentActionCancel:
-		incident, err = h.incidentService.CancelIncident(
-			ctx,
-			identity,
-			application.CancelIncidentCommand{ID: id},
-		)
-	case domain.IncidentActionClose:
-		incident, err = h.incidentService.CloseIncident(
-			ctx,
-			identity,
-			application.CloseIncidentCommand{ID: id},
-		)
-	default:
-		err = errors.New("unsupported incident transition")
-	}
+	request, err := decodeJSON[incidentTransitionRequest](r)
 	if err != nil {
-		if errors.Is(err, domain.ErrInvalidIncidentState) {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
-			return
-		}
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	incident, err := h.incidentService.TransitionIncident(ctx, identity, application.TransitionIncidentCommand{
+		ID: id, Action: domain.IncidentAction(request.Action),
+	})
+	if err != nil {
 		writeError(w, err)
 		return
 	}

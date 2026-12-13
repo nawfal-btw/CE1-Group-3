@@ -13,6 +13,7 @@ var ErrAssignmentNotFound = errors.Join(ErrNotFound, errors.New("assignment"))
 var ErrInvalidAssignmentState = errors.New("invalid assignment state")
 
 type AssignmentStatus string
+type AssignmentAction string
 
 const (
 	AssignmentStatusRequested AssignmentStatus = "requested"
@@ -21,6 +22,13 @@ const (
 	AssignmentStatusCancelled AssignmentStatus = "cancelled"
 	AssignmentStatusCompleted AssignmentStatus = "completed"
 	AssignmentStatusFreed     AssignmentStatus = "freed"
+)
+
+const (
+	AssignmentActionAccept   AssignmentAction = "accept"
+	AssignmentActionReject   AssignmentAction = "reject"
+	AssignmentActionCancel   AssignmentAction = "cancel"
+	AssignmentActionComplete AssignmentAction = "complete"
 )
 
 // Assignment is the canonical assignment model for use cases and repository ports.
@@ -76,46 +84,38 @@ func NewAssignment(request *RequestAssignment) (*Assignment, error) {
 	return assignment, nil
 }
 
-func AcceptAssignment(assignment *Assignment, responderID uuid.UUID, now time.Time) (*Assignment, error) {
-	return transitionAssignment(assignment, "accept", responderID, now, []AssignmentStatus{AssignmentStatusRequested}, func(updated *Assignment, actorID uuid.UUID, at time.Time) {
-		updated.Status, updated.AcceptedByUserID, updated.AcceptedAtUTC = AssignmentStatusAccepted, &actorID, &at
-	})
-}
-
-func RejectAssignment(assignment *Assignment, responderID uuid.UUID, now time.Time) (*Assignment, error) {
-	return transitionAssignment(assignment, "reject", responderID, now, []AssignmentStatus{AssignmentStatusRequested}, func(updated *Assignment, actorID uuid.UUID, at time.Time) {
-		updated.Status, updated.RejectedByUserID, updated.RejectedAtUTC = AssignmentStatusRejected, &actorID, &at
-	})
-}
-
-func CancelAssignment(assignment *Assignment, actorID uuid.UUID, now time.Time) (*Assignment, error) {
-	return transitionAssignment(assignment, "cancel", actorID, now, []AssignmentStatus{AssignmentStatusRequested, AssignmentStatusAccepted}, func(updated *Assignment, actorID uuid.UUID, at time.Time) {
-		updated.Status, updated.CancelledByUserID, updated.CancelledAtUTC = AssignmentStatusCancelled, &actorID, &at
-	})
-}
-
-func CompleteAssignment(assignment *Assignment, responderID uuid.UUID, now time.Time) (*Assignment, error) {
-	return transitionAssignment(assignment, "complete", responderID, now, []AssignmentStatus{AssignmentStatusAccepted}, func(updated *Assignment, actorID uuid.UUID, at time.Time) {
-		updated.Status, updated.CompletedByUserID, updated.CompletedAtUTC = AssignmentStatusCompleted, &actorID, &at
-	})
-}
-
-func transitionAssignment(assignment *Assignment, action string, actorID uuid.UUID, now time.Time, permitted []AssignmentStatus, apply func(*Assignment, uuid.UUID, time.Time)) (*Assignment, error) {
+func TransitionAssignment(assignment *Assignment, action AssignmentAction, actorID uuid.UUID, now time.Time) (*Assignment, error) {
 	if err := validateAssignment(assignment); err != nil {
 		return nil, err
 	}
 	if actorID == uuid.Nil {
 		return nil, errors.Join(ErrInvalidAssignment, errors.New("actor user ID is required"))
 	}
-	for _, status := range permitted {
-		if assignment.Status == status {
-			updated := *assignment
-			now = now.UTC()
-			apply(&updated, actorID, now)
+	updated := *assignment
+	now = now.UTC()
+	switch action {
+	case AssignmentActionAccept:
+		if assignment.Status == AssignmentStatusRequested {
+			updated.Status, updated.AcceptedByUserID, updated.AcceptedAtUTC = AssignmentStatusAccepted, &actorID, &now
+			return &updated, nil
+		}
+	case AssignmentActionReject:
+		if assignment.Status == AssignmentStatusRequested {
+			updated.Status, updated.RejectedByUserID, updated.RejectedAtUTC = AssignmentStatusRejected, &actorID, &now
+			return &updated, nil
+		}
+	case AssignmentActionCancel:
+		if assignment.Status == AssignmentStatusRequested || assignment.Status == AssignmentStatusAccepted {
+			updated.Status, updated.CancelledByUserID, updated.CancelledAtUTC = AssignmentStatusCancelled, &actorID, &now
+			return &updated, nil
+		}
+	case AssignmentActionComplete:
+		if assignment.Status == AssignmentStatusAccepted {
+			updated.Status, updated.CompletedByUserID, updated.CompletedAtUTC = AssignmentStatusCompleted, &actorID, &now
 			return &updated, nil
 		}
 	}
-	return nil, invalidAssignmentTransition(assignment.Status, action)
+	return nil, invalidAssignmentTransition(assignment.Status, string(action))
 }
 
 func validateAssignment(assignment *Assignment) error {

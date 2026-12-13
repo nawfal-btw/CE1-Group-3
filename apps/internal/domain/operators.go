@@ -17,10 +17,6 @@ type Operator struct {
 	ArchivedAtUTC *time.Time
 }
 
-// DispatcherDirectoryPolicy explicitly permits the call-taker's limited,
-// all-agency dispatcher selection directory.
-type DispatcherDirectoryPolicy struct{}
-
 type DispatcherDirectoryEntry struct {
 	ID         uuid.UUID
 	Name       string

@@ -13,16 +13,9 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-type ResolveIncidentCommand struct {
-	ID uuid.UUID
-}
-
-type CancelIncidentCommand struct {
-	ID uuid.UUID
-}
-
-type CloseIncidentCommand struct {
-	ID uuid.UUID
+type TransitionIncidentCommand struct {
+	ID     uuid.UUID
+	Action domain.IncidentAction
 }
 
 type ListIncidentsCommand struct {
@@ -86,7 +79,7 @@ func (s IncidentService) CreateIncident(ctx context.Context, identity support.Id
 		return nil, err
 	}
 
-	owner, err := s.store.GetDispatcherDirectoryEntry(ctx, createIncidentDom.OwnerUserID, domain.DispatcherDirectoryPolicy{})
+	owner, err := s.store.GetDispatcherDirectoryEntry(ctx, createIncidentDom.OwnerUserID)
 	if err != nil {
 		support.Logger(ctx, s.logger).WarnContext(ctx, "incident owner not found", "owner_user_id", createIncidentDom.OwnerUserID, "error", err)
 		return nil, err
@@ -170,21 +163,23 @@ func (s IncidentService) GetIncident(ctx context.Context, identity support.Ident
 	return incident, nil
 }
 
-func (s IncidentService) ResolveIncident(ctx context.Context, identity support.Identity, command ResolveIncidentCommand) (*domain.Incident, error) {
-	return s.transitionIncident(ctx, identity, command.ID, support.ActionResolveIncident, domain.IncidentActionResolve)
-}
-
-func (s IncidentService) CancelIncident(ctx context.Context, identity support.Identity, command CancelIncidentCommand) (*domain.Incident, error) {
-	return s.transitionIncident(ctx, identity, command.ID, support.ActionCancelIncident, domain.IncidentActionCancel)
-}
-
-func (s IncidentService) CloseIncident(ctx context.Context, identity support.Identity, command CloseIncidentCommand) (*domain.Incident, error) {
-	return s.transitionIncident(ctx, identity, command.ID, support.ActionCloseIncident, domain.IncidentActionClose)
-}
-
-func (s IncidentService) transitionIncident(ctx context.Context, identity support.Identity, id uuid.UUID, authorizationAction support.Action, transitionAction domain.IncidentAction) (_ *domain.Incident, err error) {
+func (s IncidentService) TransitionIncident(ctx context.Context, identity support.Identity, command TransitionIncidentCommand) (_ *domain.Incident, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.transition_incident")
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
+	if command.Action == domain.IncidentActionStart {
+		return nil, fmt.Errorf("%w: incident action %q is internal", ErrInvalidEntry, command.Action)
+	}
+	var authorizationAction support.Action
+	switch command.Action {
+	case domain.IncidentActionResolve:
+		authorizationAction = support.ActionResolveIncident
+	case domain.IncidentActionCancel:
+		authorizationAction = support.ActionCancelIncident
+	case domain.IncidentActionClose:
+		authorizationAction = support.ActionCloseIncident
+	default:
+		return nil, fmt.Errorf("%w: unsupported incident action %q", ErrInvalidEntry, command.Action)
+	}
 
 	user, err := loadUser(ctx, s.store, identity)
 	if err != nil {
@@ -193,14 +188,14 @@ func (s IncidentService) transitionIncident(ctx context.Context, identity suppor
 	if err = support.Authorize(support.Role(user.Role), authorizationAction); err != nil {
 		return nil, err
 	}
-	incident, err := s.store.GetIncident(ctx, domain.IncidentID(id), incidentVisibilityScope(user))
+	incident, err := s.store.GetIncident(ctx, domain.IncidentID(command.ID), incidentVisibilityScope(user))
 	if err != nil {
 		return nil, err
 	}
 	if incident.OwnerUserID != user.ID {
 		return nil, support.ErrUnauthorized
 	}
-	transitioned, err := s.store.TransitionIncident(ctx, domain.IncidentID(id), transitionAction, identity.SubjectID)
+	transitioned, err := s.store.TransitionIncident(ctx, domain.IncidentID(command.ID), command.Action, identity.SubjectID)
 	if err != nil {
 		return nil, err
 	}

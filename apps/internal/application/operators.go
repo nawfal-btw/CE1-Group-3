@@ -34,7 +34,7 @@ func (s OperatorService) ListDispatcherDirectory(ctx context.Context, identity s
 	if err = support.Authorize(support.Role(user.Role), support.ActionReadDispatcherDirectory); err != nil {
 		return nil, support.ErrUnauthorized
 	}
-	dispatchers, err := s.store.ListDispatcherDirectory(ctx, domain.DispatcherDirectoryPolicy{})
+	dispatchers, err := s.store.ListDispatcherDirectory(ctx)
 	if err != nil {
 		return nil, err
 	}

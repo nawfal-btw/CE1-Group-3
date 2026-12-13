@@ -87,6 +87,9 @@ type Operator struct {
 	AgencyID     string `json:"agencyId"`
 	Availability string `json:"availability"`
 }
+type OperatorPage struct {
+	Operators []Operator `json:"operators"`
+}
 type DispatcherDirectoryEntry struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`

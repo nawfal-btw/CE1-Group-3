@@ -82,7 +82,7 @@ func writeError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, errBadRequest):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-	case errors.Is(err, domain.ErrInvalidAssignmentState):
+	case errors.Is(err, domain.ErrInvalidAssignmentState), errors.Is(err, domain.ErrInvalidIncidentState):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	case errors.Is(err, application.ErrInvalidEntry):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()}) // 400: the data broke a rule

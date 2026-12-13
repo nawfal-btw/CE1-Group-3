@@ -7,7 +7,7 @@ import (
 	"net/http"
 
 	"github.com/google/uuid"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
@@ -19,7 +19,7 @@ type Handler struct {
 	operatorHandler   *OperatorHandler
 	resourceHandler   *ResourceHandler
 	siteAdminHandler  *SiteAdminHandler
-	userService       *application.UserService
+	store             *postgres.Store
 	authenticator     support.Authenticator
 	logger            *slog.Logger
 	tracer            trace.Tracer
@@ -33,7 +33,7 @@ func NewHandler(
 	operatorHandler *OperatorHandler,
 	resourceHandler *ResourceHandler,
 	siteAdminHandler *SiteAdminHandler,
-	userService *application.UserService,
+	store *postgres.Store,
 	authenticator support.Authenticator,
 	logger *slog.Logger,
 	tracer trace.Tracer,
@@ -45,7 +45,7 @@ func NewHandler(
 		operatorHandler:   operatorHandler,
 		resourceHandler:   resourceHandler,
 		siteAdminHandler:  siteAdminHandler,
-		userService:       userService,
+		store:             store,
 		authenticator:     authenticator,
 		logger:            logger,
 		tracer:            tracer,
@@ -72,9 +72,7 @@ func operationRoutes(mux *http.ServeMux, h Handler) {
 	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentId}", h.endpoint(h.incidentHandler.getIncident))
 	mux.HandleFunc("PATCH /api/v1/ops/incidents/{incidentId}", h.endpoint(h.incidentHandler.patchIncident))
 
-	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/resolve", h.endpoint(h.incidentHandler.resolveIncident))
-	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/cancel", h.endpoint(h.incidentHandler.cancelIncident))
-	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/close", h.endpoint(h.incidentHandler.closeIncident))
+	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/transition", h.endpoint(h.incidentHandler.transitionIncident))
 	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentId}/assignments", h.endpoint(h.assignmentHandler.listIncidentAssignments))
 	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/assignments", h.endpoint(h.assignmentHandler.requestAssignment))
 
@@ -82,10 +80,7 @@ func operationRoutes(mux *http.ServeMux, h Handler) {
 	mux.HandleFunc("GET /api/v1/ops/assignments", h.endpoint(h.assignmentHandler.listAssignments))
 	mux.HandleFunc("GET /api/v1/ops/assignments/{assignmentId}", h.endpoint(h.assignmentHandler.getAssignment))
 
-	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/accept", h.endpoint(h.assignmentHandler.acceptAssignment))
-	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/reject", h.endpoint(h.assignmentHandler.rejectAssignment))
-	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/cancel", h.endpoint(h.assignmentHandler.cancelAssignment))
-	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/complete", h.endpoint(h.assignmentHandler.completeAssignment))
+	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/transition", h.endpoint(h.assignmentHandler.transitionAssignment))
 
 	// Dispatcher catalogue and responder manning are intentionally distinct.
 	mux.HandleFunc("GET /api/v1/ops/resources", h.endpoint(h.resourceHandler.listResourceCatalogue))
@@ -137,7 +132,7 @@ type meResponse struct {
 
 func (h Handler) getUserProfile(w http.ResponseWriter, r *http.Request) {
 	identity := endpointIdentity(r)
-	currentUser, err := h.userService.GetUser(r.Context(), identity)
+	currentUser, err := h.store.GetUser(r.Context(), identity.SubjectID)
 	if err != nil {
 		writeError(w, err)
 		return

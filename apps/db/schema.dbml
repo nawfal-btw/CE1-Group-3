@@ -96,7 +96,6 @@ Table incidents {
   latitude             "double precision"
   longitude            "double precision"
   address              text
-  proximate_landmarks  jsonb
   location_description text
   description          text
   created_by           uuid       [note: '[PROPOSED] The user (call taker or dispatcher) who created the incident']

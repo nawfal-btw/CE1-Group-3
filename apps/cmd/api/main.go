@@ -131,8 +131,6 @@ func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, config 
 	resourceService := application.NewResourceService(store, logger, tracer)
 	resourceHandler := transport.NewResourceHandler(resourceService)
 
-	userService := application.NewUserService(store, logger, tracer)
-
 	operatorProvisioner, err := support.NewKeycloakOperatorProvisioner(support.KeycloakAdminConfig{IssuerURL: config.keycloak.issuerURL, BaseURL: config.keycloak.adminURL, ClientID: config.keycloak.adminClientID, ClientSecret: config.keycloak.adminClientSecret})
 	if err != nil {
 		return nil, err
@@ -146,7 +144,7 @@ func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, config 
 		operatorHandler,
 		resourceHandler,
 		siteAdminHandler,
-		userService,
+		store,
 		authenticator,
 		logger,
 		tracer,

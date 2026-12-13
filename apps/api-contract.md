@@ -214,8 +214,14 @@ Response `200`: `Incident`.
 
 ### Incident transitions
 
-`POST /ops/incidents/{incidentID}/resolve`, `POST /ops/incidents/{incidentID}/cancel`, and
-`POST /ops/incidents/{incidentID}/close` accept no JSON body. `incidentID` must be a UUID.
+`POST /ops/incidents/{incidentId}/transition` accepts an action body. `incidentId` must be a UUID.
+
+```json
+{ "action": "resolve" }
+```
+
+Allowed public actions are `resolve`, `cancel`, and `close`. `start` is internal to assignment
+acceptance and is rejected if supplied by a client.
 
 Response `200`: `Incident`.
 
@@ -252,16 +258,15 @@ Response `201`: `Assignment`.
 
 Response `200`: `Assignment`.
 
-### `POST /ops/assignments/{assignmentId}/accept`
-
-Request body: none.
-
-Response `200`: `Assignment`.
-
 ### Assignment transitions
 
-`POST /ops/assignments/{assignmentId}/reject`, `POST /ops/assignments/{assignmentId}/cancel`, and
-`POST /ops/assignments/{assignmentId}/complete` accept no JSON body. `assignmentId` must be a UUID.
+`POST /ops/assignments/{assignmentId}/transition` accepts an action body. `assignmentId` must be a UUID.
+
+```json
+{ "action": "accept" }
+```
+
+Allowed actions are `accept`, `reject`, `cancel`, and `complete`.
 
 Response `200`: `Assignment`.
 

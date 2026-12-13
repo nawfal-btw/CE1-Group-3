@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
+	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 )
 
 type AssignmentHandler struct {
@@ -16,6 +17,9 @@ type AssignmentHandler struct {
 type requestAssignmentRequest struct {
 	ResourceID  uuid.UUID      `json:"resourceId"`
 	RequestNote Option[string] `json:"requestNote"`
+}
+type assignmentTransitionRequest struct {
+	Action string `json:"action"`
 }
 
 func NewAssignmentHandler(assignmentService *application.AssignmentService) *AssignmentHandler {
@@ -59,59 +63,21 @@ func (h AssignmentHandler) getAssignment(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, assignment)
 }
 
-func (h AssignmentHandler) acceptAssignment(w http.ResponseWriter, r *http.Request) {
+func (h AssignmentHandler) transitionAssignment(w http.ResponseWriter, r *http.Request) {
 	identity := endpointIdentity(r)
 	id, err := pathUUID(r, "assignmentId")
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	assignment, err := h.assignmentService.AcceptAssignment(r.Context(), identity, id)
+	request, err := decodeAssignmentJSON[assignmentTransitionRequest](r)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, assignment)
-}
-
-func (h AssignmentHandler) rejectAssignment(w http.ResponseWriter, r *http.Request) {
-	identity := endpointIdentity(r)
-	id, err := pathUUID(r, "assignmentId")
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	assignment, err := h.assignmentService.RejectAssignment(r.Context(), identity, id)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, assignment)
-}
-
-func (h AssignmentHandler) cancelAssignment(w http.ResponseWriter, r *http.Request) {
-	identity := endpointIdentity(r)
-	id, err := pathUUID(r, "assignmentId")
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	assignment, err := h.assignmentService.CancelAssignment(r.Context(), identity, id)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, assignment)
-}
-
-func (h AssignmentHandler) completeAssignment(w http.ResponseWriter, r *http.Request) {
-	identity := endpointIdentity(r)
-	id, err := pathUUID(r, "assignmentId")
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	assignment, err := h.assignmentService.CompleteAssignment(r.Context(), identity, id)
+	assignment, err := h.assignmentService.TransitionAssignment(r.Context(), identity, application.TransitionAssignmentCommand{
+		ID: id, Action: domain.AssignmentAction(request.Action),
+	})
 	if err != nil {
 		writeError(w, err)
 		return

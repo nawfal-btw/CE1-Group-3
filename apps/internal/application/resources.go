@@ -31,7 +31,7 @@ func (s ResourceService) ManResource(ctx context.Context, identity support.Ident
 	if err = support.Authorize(support.Role(user.Role), support.ActionManResource); err != nil {
 		return nil, err
 	}
-	resource, err := s.store.GetResource(ctx, domain.ResourceID(id), domain.ResourceVisibilityScope{AgencyID: user.AgencyID})
+	resource, err := s.store.GetResource(ctx, domain.ResourceID(id), user.AgencyID)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +53,7 @@ func (s ResourceService) UnmanResource(ctx context.Context, identity support.Ide
 	if err = support.Authorize(support.Role(user.Role), support.ActionManResource); err != nil {
 		return nil, err
 	}
-	resource, err := s.store.GetResource(ctx, domain.ResourceID(id), domain.ResourceVisibilityScope{AgencyID: user.AgencyID})
+	resource, err := s.store.GetResource(ctx, domain.ResourceID(id), user.AgencyID)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +79,7 @@ func (s ResourceService) GetResourceCatalogue(ctx context.Context, identity supp
 	if err = support.Authorize(support.Role(user.Role), support.ActionReadResourceCatalogue); err != nil {
 		return nil, support.ErrUnauthorized
 	}
-	return s.store.GetResourceCatalogue(ctx, domain.ResourceID(id), domain.ResourceCataloguePolicy{})
+	return s.store.GetResourceCatalogue(ctx, domain.ResourceID(id))
 }
 
 func (s ResourceService) ListResourceCatalogue(ctx context.Context, identity support.Identity) (_ *ResourceCatalogueResult, err error) {
@@ -90,13 +90,9 @@ func (s ResourceService) ListResourceCatalogue(ctx context.Context, identity sup
 	if err = support.Authorize(support.Role(user.Role), support.ActionReadResourceCatalogue); err != nil {
 		return nil, support.ErrUnauthorized
 	}
-	resources, err := s.store.ListResourceCatalogue(ctx, domain.ResourceCataloguePolicy{})
+	resources, err := s.store.ListResourceCatalogue(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return &ResourceCatalogueResult{Resources: resources}, nil
-}
-
-func resourceVisibilityScope(user *domain.User) domain.ResourceVisibilityScope {
-	return domain.ResourceVisibilityScope{AgencyID: user.AgencyID}
 }

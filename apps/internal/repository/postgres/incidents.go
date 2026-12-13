@@ -3,23 +3,15 @@ package postgres
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
-	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
-
-type IncidentRepository struct {
-	orm    *gorm.DB
-	logger *slog.Logger
-	tracer trace.Tracer
-}
 
 type incidentRow struct {
 	ID                  uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
@@ -47,41 +39,34 @@ type incidentOptionRow struct {
 	Priority     *string `gorm:"column:priority"`
 }
 
-func NewIncidentRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Tracer) *IncidentRepository {
-	return &IncidentRepository{
-		orm:    orm,
-		logger: logger.With("layer", "repository", "component", "postgres"),
-		tracer: tracer}
-}
-
-func (r *IncidentRepository) CreateIncident(ctx context.Context, createIncidentDom *domain.CreateIncidentDom, options domain.IncidentOptions) (_ *domain.Incident, err error) {
-	ctx, span := r.tracer.Start(ctx, "repository.post_incident")
+func (s *Store) CreateIncident(ctx context.Context, createIncidentDom *domain.CreateIncidentDom, options domain.IncidentOptions) (_ *domain.Incident, err error) {
+	ctx, span := s.tracer.Start(ctx, "repository.post_incident")
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
 	incidentDom, domainErr := domain.CreateIncident(createIncidentDom, options)
 	if domainErr != nil {
-		support.Logger(ctx, r.logger).With("layer", "domain").WarnContext(ctx, "incident validation failed", "error", domainErr)
+		support.Logger(ctx, s.logger).With("layer", "domain").WarnContext(ctx, "incident validation failed", "error", domainErr)
 		return nil, domainErr
 	}
 
 	row := incidentToRow(incidentDom)
-	if err = r.orm.WithContext(ctx).Create(&row).Error; err != nil {
-		support.Logger(ctx, r.logger).ErrorContext(ctx, "incident insert failed", "error", err)
+	if err = s.orm.WithContext(ctx).Create(&row).Error; err != nil {
+		support.Logger(ctx, s.logger).ErrorContext(ctx, "incident insert failed", "error", err)
 	}
 	incidentDom = rowToIncident(row)
 	return incidentDom, err
 }
 
-func (r *IncidentRepository) PatchIncident(ctx context.Context, patchIncidentDom *domain.PatchIncidentDom, options domain.IncidentOptions) (_ *domain.Incident, err error) {
-	ctx, span := r.tracer.Start(ctx, "repository.patch_incident")
+func (s *Store) PatchIncident(ctx context.Context, patchIncidentDom *domain.PatchIncidentDom, options domain.IncidentOptions) (_ *domain.Incident, err error) {
+	ctx, span := s.tracer.Start(ctx, "repository.patch_incident")
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
 	// using generic domain trace wrapper: bit verbose but should standardize domain tracing
 	var patchedIncidentDom *domain.Incident
-	err = dbFromContext(ctx, r.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = dbFromContext(ctx, s.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var currentRow incidentRow
 		// FOR UPDATE locks the row until the transaction ends: a second PATCH of the same
-		// incident waits here, so the two changes cannot overwrite each other.
+		// incident waits here, so the two changes cannot overwrite each othes.
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&currentRow, "id = ?", patchIncidentDom.ID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return domain.ErrIncidentNotFound
@@ -91,13 +76,13 @@ func (r *IncidentRepository) PatchIncident(ctx context.Context, patchIncidentDom
 
 		currentIncidentDom := rowToIncident(currentRow)
 		if domainErr := domain.ValidateIncident(currentIncidentDom, options); domainErr != nil {
-			support.Logger(ctx, r.logger).With("layer", "domain").ErrorContext(ctx, "existing incident invalid", "incident_id", patchIncidentDom.ID, "error", domainErr)
+			support.Logger(ctx, s.logger).With("layer", "domain").ErrorContext(ctx, "existing incident invalid", "incident_id", patchIncidentDom.ID, "error", domainErr)
 		}
 		var domainErr error
 		patchedIncidentDom, domainErr = domain.PatchIncident(patchIncidentDom, currentIncidentDom, options)
 
 		if domainErr != nil {
-			support.Logger(ctx, r.logger).With("layer", "domain").ErrorContext(ctx, "incident not valid", "incident_id", patchIncidentDom.ID, "error", domainErr)
+			support.Logger(ctx, s.logger).With("layer", "domain").ErrorContext(ctx, "incident not valid", "incident_id", patchIncidentDom.ID, "error", domainErr)
 			return domainErr
 		}
 		patchedIncidentDom.UpdatedAtUTC = time.Now().UTC()
@@ -136,11 +121,11 @@ func (r *IncidentRepository) PatchIncident(ctx context.Context, patchIncidentDom
 	return patchedIncidentDom, err
 }
 
-func (r *IncidentRepository) GetIncident(ctx context.Context, id domain.IncidentID, scope domain.IncidentVisibilityScope) (incident *domain.Incident, err error) {
-	ctx, span := r.tracer.Start(ctx, "repository.get_incident")
+func (s *Store) GetIncident(ctx context.Context, id domain.IncidentID, scope domain.IncidentVisibilityScope) (incident *domain.Incident, err error) {
+	ctx, span := s.tracer.Start(ctx, "repository.get_incident")
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
-	query, visible := r.incidentVisibilityQuery(ctx, scope)
+	query, visible := s.incidentVisibilityQuery(ctx, scope)
 	if !visible {
 		return nil, domain.ErrIncidentNotFound
 	}
@@ -149,22 +134,22 @@ func (r *IncidentRepository) GetIncident(ctx context.Context, id domain.Incident
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		// Return the domain's error, not GORM's: the layers above must not depend on GORM,
 		// and the transport layer maps ErrNotFound to HTTP 404.
-		support.Logger(ctx, r.logger).WarnContext(ctx, "incident not found", "incident_id", id)
+		support.Logger(ctx, s.logger).WarnContext(ctx, "incident not found", "incident_id", id)
 		return nil, domain.ErrIncidentNotFound
 	}
 	if err != nil {
-		support.Logger(ctx, r.logger).ErrorContext(ctx, "incident lookup failed", "incident_id", id, "error", err)
+		support.Logger(ctx, s.logger).ErrorContext(ctx, "incident lookup failed", "incident_id", id, "error", err)
 		return nil, err
 	}
 	return rowToIncident(row), nil
 }
 
-func (r *IncidentRepository) TransitionIncident(ctx context.Context, id domain.IncidentID, action domain.IncidentAction, actorUserID uuid.UUID) (_ *domain.Incident, err error) {
-	ctx, span := r.tracer.Start(ctx, "repository.transition_incident")
+func (s *Store) TransitionIncident(ctx context.Context, id domain.IncidentID, action domain.IncidentAction, actorUserID uuid.UUID) (_ *domain.Incident, err error) {
+	ctx, span := s.tracer.Start(ctx, "repository.transition_incident")
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
 	var transitioned *domain.Incident
-	err = dbFromContext(ctx, r.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = dbFromContext(ctx, s.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var currentRow incidentRow
 		if txErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&currentRow, "id = ?", uuid.UUID(id)).Error; txErr != nil {
 			if errors.Is(txErr, gorm.ErrRecordNotFound) {
@@ -207,16 +192,16 @@ func releaseActiveAssignments(tx *gorm.DB, incidentID domain.IncidentID, actorUs
 	return tx.Table("resources").Where("id IN ?", resourceIDs).Update("is_available", true).Error
 }
 
-func (r *IncidentRepository) GetIncidentOptions(ctx context.Context) (options domain.IncidentOptions, err error) {
-	ctx, span := r.tracer.Start(ctx, "repository.get_incident_options")
+func (s *Store) GetIncidentOptions(ctx context.Context) (options domain.IncidentOptions, err error) {
+	ctx, span := s.tracer.Start(ctx, "repository.get_incident_options")
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
 	var rows []incidentOptionRow
-	if err = r.orm.WithContext(ctx).
+	if err = s.orm.WithContext(ctx).
 		Order("incident_type ASC NULLS LAST").
 		Order("priority ASC NULLS LAST").
 		Find(&rows).Error; err != nil {
-		support.Logger(ctx, r.logger).ErrorContext(ctx, "incident options lookup failed", "error", err)
+		support.Logger(ctx, s.logger).ErrorContext(ctx, "incident options lookup failed", "error", err)
 		return domain.IncidentOptions{}, err
 	}
 	for _, row := range rows {
@@ -230,11 +215,11 @@ func (r *IncidentRepository) GetIncidentOptions(ctx context.Context) (options do
 	return options, nil
 }
 
-func (r *IncidentRepository) ListIncidents(ctx context.Context, filter domain.ListIncidentsDom) (incidents []*domain.Incident, err error) {
-	ctx, span := r.tracer.Start(ctx, "repository.list_incidents")
+func (s *Store) ListIncidents(ctx context.Context, filter domain.ListIncidentsDom) (incidents []*domain.Incident, err error) {
+	ctx, span := s.tracer.Start(ctx, "repository.list_incidents")
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
-	query, visible := r.incidentVisibilityQuery(ctx, filter.Scope)
+	query, visible := s.incidentVisibilityQuery(ctx, filter.Scope)
 	if !visible {
 		return []*domain.Incident{}, nil
 	}
@@ -262,8 +247,8 @@ func (r *IncidentRepository) ListIncidents(ctx context.Context, filter domain.Li
 	return incidents, nil
 }
 
-func (r *IncidentRepository) incidentVisibilityQuery(ctx context.Context, scope domain.IncidentVisibilityScope) (*gorm.DB, bool) {
-	query := dbFromContext(ctx, r.orm).WithContext(ctx).Table("incidents AS i")
+func (s *Store) incidentVisibilityQuery(ctx context.Context, scope domain.IncidentVisibilityScope) (*gorm.DB, bool) {
+	query := dbFromContext(ctx, s.orm).WithContext(ctx).Table("incidents AS i")
 	var visibility []string
 	var visibilityArgs []any
 	if scope.AgencyID != uuid.Nil {

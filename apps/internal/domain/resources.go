@@ -26,14 +26,6 @@ type Resource struct {
 	UpdatedAtUTC   time.Time
 }
 
-type ResourceVisibilityScope struct {
-	AgencyID uuid.UUID
-}
-
-// ResourceCataloguePolicy explicitly permits the dispatcher's restricted
-// all-agency resource catalogue. It is never used for full resource records.
-type ResourceCataloguePolicy struct{}
-
 type ResourceCatalogueEntry struct {
 	ID            ResourceID
 	AgencyID      uuid.UUID

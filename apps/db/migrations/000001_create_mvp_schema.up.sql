@@ -63,7 +63,6 @@ CREATE TABLE incidents (
     latitude double precision,
     longitude double precision,
     address text,
-    proximate_landmarks text[],
     location_description text,
     created_at_utc timestamptz NOT NULL DEFAULT now(),
     updated_at_utc timestamptz NOT NULL DEFAULT now(),

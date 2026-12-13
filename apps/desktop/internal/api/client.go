@@ -61,7 +61,7 @@ func (c *Client) PatchIncident(x context.Context, id string, v any) (domain.Inci
 }
 func (c *Client) TransitionIncident(x context.Context, id, action string) (domain.Incident, error) {
 	var r domain.Incident
-	return r, c.do(x, "POST", "/ops/incidents/"+url.PathEscape(id)+"/"+action, nil, nil, &r)
+	return r, c.do(x, "POST", "/ops/incidents/"+url.PathEscape(id)+"/transition", nil, map[string]string{"action": action}, &r)
 }
 func (c *Client) Assignments(x context.Context, q url.Values) (domain.AssignmentPage, error) {
 	var v domain.AssignmentPage
@@ -76,8 +76,11 @@ func (c *Client) RequestAssignment(x context.Context, incident, resource, note s
 	return v, c.do(x, "POST", "/ops/incidents/"+url.PathEscape(incident)+"/assignments", nil, map[string]any{"resourceId": resource, "requestNote": nullable(note)}, &v)
 }
 func (c *Client) AcceptAssignment(x context.Context, id string) (domain.Assignment, error) {
+	return c.TransitionAssignment(x, id, "accept")
+}
+func (c *Client) TransitionAssignment(x context.Context, id, action string) (domain.Assignment, error) {
 	var v domain.Assignment
-	return v, c.do(x, "POST", "/ops/assignments/"+url.PathEscape(id)+"/accept", nil, nil, &v)
+	return v, c.do(x, "POST", "/ops/assignments/"+url.PathEscape(id)+"/transition", nil, map[string]string{"action": action}, &v)
 }
 func (c *Client) ResourceCatalogue(x context.Context) (domain.ResourceCataloguePage, error) {
 	var v domain.ResourceCataloguePage

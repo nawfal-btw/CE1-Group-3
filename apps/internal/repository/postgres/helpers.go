@@ -2,12 +2,9 @@ package postgres
 
 import (
 	"context"
-	"errors"
 
 	"gorm.io/gorm"
 )
-
-var ErrEntryNotFound = errors.New("entry not found")
 
 type transactionContextKey struct{}
 
