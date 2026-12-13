@@ -8,6 +8,83 @@ the separate browser client uses the Go code/PKCE BFF and PostgreSQL sessions be
 Browser logout revokes locally before navigating to Keycloak for SSO termination.
 Device binding remains later work.
 
+## Browser-first application integration
+
+The current project targets a browser-based Svelte application for all four roles,
+including vehicle responders. `desktop/frontend` reuses Rasmus's Svelte screens with
+one same-origin `/api/v1` request helper. The API image builds the frontend from its
+lockfile and serves the landing page and compiled assets at the application HTTPS
+origin. The authored Wails Go source is retained for possible
+future use, but its native authentication is not enabled in the secured backend.
+The older React and Fyne sources are retained as inactive references.
+
+Upstream source was selectively imported from Rasmus commit
+`c79ee537dc8a3530f5f521742e4c815648523233`, excluding `node_modules`, generated
+bindings and build artifacts. Install frontend dependencies with `npm ci` in
+`desktop/frontend`, then run `npm run build`; generated files remain ignored.
+No root Go workspace is introduced: the native module stays separate from API builds.
+
+The API serves `/` and `/assets/{asset}` from `/app/frontend` in the distroless image.
+Local API execution requires the same `frontend` directory relative to its working
+directory. Static routes are public only at the configured secure origin; they do not
+replace protected API routes or authentication errors. No SPA fallback is installed.
+The landing page bootstraps `GET /api/v1/me`; login and complete logout submit top-level
+same-origin POST forms. The OIDC callback returns to the fixed application root.
+Access, refresh and ID tokens are never exposed to JavaScript or stored in browser storage.
+
+Trusted keyboard, pointer and touch interactions signal `/auth/activity` at most once
+per minute while authenticated and visible. There is no periodic activity timer.
+A separate one-minute read-only profile check detects server-side locking without
+extending activity. Hidden tabs conceal operational content and recheck when visible.
+Lock detection on an unattended visible tab can lag by up to one check interval;
+the backend still denies expired/locked requests immediately.
+
+Locking clears protected view data and aborts outstanding requests. A request generation
+guard prevents delayed responses from restoring an old session. Locked sessions offer
+top-level passkey unlock and complete logout. All identity, timestamp, rotation and
+absolute-expiry checks remain server-side. Temporary provider/network failures retain
+the session, with protected content concealed when a session check cannot complete.
+No frontend tokens, renewal mechanism, local inactivity policy or mutation retry exists.
+Responder vehicle/crew mutations are unavailable pending R.7; read views remain.
+
+Site administrators use the existing Employees view for own-agency dispatcher/responder
+provisioning. Required fields are first name, last name, username, email and role; the
+backend supplies agency and strong password. Creation and explicit password reset show
+the authorized response in a transient disclosure, never employee caches, storage,
+URLs or logs. Dismissal, navigation, page hiding, locking and logout clear it. This is
+application-level clearing, not a claim to erase browser memory or DevTools history.
+Administrators must verify identity and communicate credentials securely. A lost
+disclosure cannot be retrieved by ordinary reads; use an explicit authorized reset.
+
+Employees use the common application root and **Set up your passkey**, a top-level POST
+to `/auth/enroll`. Use a separate employee browser profile, not the administrator's
+session. The restricted enrollment client requires username/password and administrator
+authorization; Keycloak handles passkey registration. Return to EMS is not proof of
+registration and does not create an operational session. Normal passkey login follows.
+
+Employee details expose passkey metadata, pending registration, authorize/cancel,
+selective revocation, full recovery, explicit password reset, archive and restore.
+Security-sensitive changes require confirmation and revoke browser sessions as documented.
+Recovery retains the password; selective revocation preserves other passkeys. Restore
+does not recreate revoked credentials or sessions. The existing DTO does not expose
+username or archival status on reads: reset disclosure uses the employee's existing
+username, and lifecycle actions remain backend-validated rather than inventing UI state.
+Management mutations are never retried automatically. On an uncertain failure, refresh
+records before deciding to retry; failed recovery can leave admission blocked until an
+authorized retry completes it. The native bearer-development limitation remains.
+
+The active realm seed is `keycloak/config/emergency-realm.json`. Its content preserves
+our verified security configuration rather than adopting the upstream native-client
+settings. The previous `keycloak/emergency-realm.json` is retained unchanged as a
+compatibility reference; do not edit or import both copies. Seed files do not update
+an existing realm automatically. No Keycloak restart or reimport is needed here.
+
+`proximateLandmarks` is removed from incident requests, responses and application
+models. The nullable legacy database column remains unused to preserve migration
+history and existing data; no new migration is needed. R.7 will address Tailscale
+device authentication and browser vehicle-session binding. Browser vehicle mutations
+remain denied until that work is approved and implemented.
+
 ## Private HTTPS Compose deployment
 
 Use a new explicit Compose project and a protected, locally ignored environment file
@@ -333,7 +410,7 @@ Create these resources privately in that namespace (no secret values belong in G
 | Secret `browser-sessions` | BROWSER_TOKEN_ENCRYPTION_KEY: stable base64-encoded32randombytes, API only |
 | Secret `keycloak-fixtures` | Four DEV_*_PASSWORD values matching `.env.example`, synthetic seed accounts only |
 | ConfigMap `ce1-auth-config` | KC_HOSTNAME and KEYCLOAK_ADMIN_URL = full external Keycloak HTTPS origin; KEYCLOAK_WEBAUTHN_RP_ID = Keycloak DNS hostname without port; APP_PUBLIC_ORIGIN; KEYCLOAK_BROWSER_CLIENT_ID=emergency-browser; BROWSER_TRUSTED_PROXIES=verified final ingress-hop CIDRs; KEYCLOAK_ISSUER_URL = origin/realms/emergency; KEYCLOAK_JWKS_URL = issuer/protocol/openid-connect/certs; KEYCLOAK_AUDIENCE and KEYCLOAK_CLIENT_ID = emergency-api; KEYCLOAK_ADMIN_CLIENT_ID = emergency-api-admin |
-| ConfigMap `keycloak-realm` | Existing apps/keycloak/emergency-realm.json, preserving its filename |
+| ConfigMap `keycloak-realm` | apps/keycloak/config/emergency-realm.json, preserving its filename |
 | ConfigMap `app-migrations` | Existing apps/db/migrations files, preserving filenames |
 
 Use the existing files to create ConfigMaps, rather than duplicating realm/migration
@@ -460,3 +537,75 @@ References: [Keycloak hostname](https://www.keycloak.org/server/hostname),
 [realm imports](https://www.keycloak.org/server/importExport),
 [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve),
 [operator ingress](https://tailscale.com/docs/kubernetes-operator/ingress).
+
+## Browser vehicle console deployment candidate (R.7)
+
+The browser MVP uses session cookies exclusively for operational API access. Shared
+JWT/JWKS and inactive native source are retained, but API middleware no longer accepts
+operational bearer tokens. The canonical seed disables `emergency-api` direct grants;
+existing live clients require a separately approved Admin REST update. Re-import does
+not update persisted clients. Enrollment passwords and the admin service are unchanged.
+
+The deployment candidate uses ONE API replica behind Operator HTTPS, a ClusterIP
+Service, enforced NetworkPolicy and an independent lookup-only Tailscale sidecar.
+The API reads WhoIs through `TAILSCALE_LOCALAPI_SOCKET`; it has no daemon state or
+management credentials. UID65532 read permission and denied management permission must
+be verified; a read-only socket mount does not establish authorization by itself.
+Device lookups occur only for terminal discovery and console mutations. Do not make
+global API readiness depend on lookup availability. Whole-Pod availability/HA is not
+claimed. Lookup state is ephemeral: after Pod replacement manually register the lookup
+node, apply its approved tag and verify peer visibility before using vehicle controls.
+
+Rollout is MANUAL and has not occurred:
+
+1. Confirm `ce1-ems` is unused in both Machines and Services. Approve a protected
+   `ce1-ems-system` Operator namespace and application namespace `ce1-ems`, ingress
+   tag `tag:ce1-ems-ingress` and lookup tag `tag:ce1-ems-lookup`. Use the previously
+   verified pinned Operator1.106.4 installation with a privately supplied scoped Secret;
+   keep API-server proxy, Funnel and SSH disabled. Do not reuse proof credentials.
+2. Use an enforcing CNI. Restrict namespace/Pod/NetworkPolicy mutation to trusted
+   administrators and the Operator. Audit additive ingress policies. Apply the API
+   policy's exact namespace AND parent ingress/name/namespace selectors; verify actual
+   generated labels. Configure only observed immediate proxy source CIDRs in
+   `BROWSER_TRUSTED_PROXIES`; never substitute a broad private/cluster range.
+3. Use the existing application PostgreSQL manifests with a NEW dedicated PVC and
+   private ClusterIP in the application namespace for the shortest secure deployment.
+   This is a proposed rollout, not permission to create it. Current Compose PostgreSQL
+   has no host publication and is not directly reachable from kind. Keep it unchanged.
+   If its dataset is required, obtain approval for a protected logical copy into the
+   new application database; do not silently restore, relocate or expose the original.
+   Keep the existing external Keycloak and its independent database unchanged.
+4. Build `docker build -t <approved-api-image> -f apps/Dockerfile apps`, load/publish
+   that image through the approved cluster workflow, and set it in the API Deployment.
+   Create the documented ConfigMaps/Secrets privately. Apply migrations1-6 with the
+   existing migration Job against ONLY the approved target; verify version6/dirty=false.
+5. Apply `k8s/api-service.yaml`, `k8s/api-deployment.yaml` and the API ingress policy
+   in `ce1-ems`. Apply ONLY the first document of `k8s/ingress.yaml.example`; its
+   separate Keycloak example must NOT replace the existing dedicated Keycloak node.
+   The initial Deployment uses Recreate to avoid overlapping manually registered pods.
+6. Manually register `ce1-ems-lookup-0` with only its lookup tag. Grant the minimal
+   approved outbound visibility to intended terminal peers; visibility grants are real
+   network permissions, not metadata-only permissions. Verify socket permissions and
+   exact originating node resolution. Do not grant the API Tailscale management access.
+7. Record current Keycloak client settings. Set browser callback exactly to
+   `https://ce1-ems.tail0d586b.ts.net/auth/callback`, browser post-logout return to
+   `https://ce1-ems.tail0d586b.ts.net/`, and enrollment return to
+   `https://ce1-ems.tail0d586b.ts.net/auth/enrollment-return`. Keep Web Origins empty,
+   existing secrets, PAR/PKCE, passkey flows and Keycloak hostname/RP/issuer unchanged.
+   Set `APP_PUBLIC_ORIGIN=https://ce1-ems.tail0d586b.ts.net`; verify trusted discovery
+   from the API Pod. Separately disable ONLY live `emergency-api` direct grants.
+8. Use fresh browser login at the new origin. An own-agency administrator associates
+   a resource with the exact stable node ID; a responder explicitly claims it from
+   that terminal. Node identity is a Tailscale credential identity, not hardware
+   attestation. Copied cookies on the same authorized terminal remain an accepted limit.
+
+Rollback restores the prior application build/origin and recorded client redirect
+settings; preserve both databases, volumes and the dedicated Keycloak node. If rolling
+back migration6, first use a build denying browser vehicle mutations, then run its down
+migration ONLY on the approved target. No automatic database restoration or legacy
+password-grant reactivation. Existing Compose, proof nodes and fixtures remain intact.
+
+Verified infrastructure evidence is single-ingress/single-replica only. Independent
+unauthorized physical-device HTTPS denial remains a deployment acceptance requirement;
+shared-host fallback was not evidence of Operator identity forgery. Multi-replica,
+ProxyGroup, failover and automated registration are deferred until after publication.

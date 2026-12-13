@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -30,7 +31,7 @@ type assignmentRow struct {
 	ResourceID        uuid.UUID  `gorm:"column:resource_id;type:uuid"`
 	RequestedByUserID uuid.UUID  `gorm:"column:requested_by_user_id;type:uuid"`
 	Status            string     `gorm:"column:status"`
-	RequestedAtUTC    time.Time  `gorm:"column:requested_at_utc"`
+	RequestedAtUTC    time.Time  `gorm:"column:requested_at_utc;default:CURRENT_TIMESTAMP"`
 	AcceptedByUserID  *uuid.UUID `gorm:"column:accepted_by_user_id;type:uuid"`
 	AcceptedAtUTC     *time.Time `gorm:"column:accepted_at_utc"`
 	RejectedByUserID  *uuid.UUID `gorm:"column:rejected_by_user_id;type:uuid"`
@@ -70,6 +71,12 @@ func NewTransactionManager(orm *gorm.DB) *TransactionManager {
 
 func (m *TransactionManager) WithinTransaction(ctx context.Context, operation func(context.Context) error) error {
 	return m.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if scope, ok := support.ConsoleOperationFromContext(ctx); ok {
+			if err := lockConsoleOperation(ctx, tx, scope); err != nil {
+				return err
+			}
+			ctx = context.WithValue(ctx, consoleAuthorizedKey{}, true)
+		}
 		return operation(withTransaction(ctx, tx))
 	})
 }

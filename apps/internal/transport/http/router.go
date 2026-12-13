@@ -3,9 +3,11 @@
 package http
 
 import (
+	"crypto/sha256"
 	"errors"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"strings"
 
 	"github.com/google/uuid"
@@ -68,12 +70,34 @@ func (h Handler) Routes() http.Handler {
 
 	root := http.NewServeMux()
 	root.Handle("/", h.middleware(mux))
+	root.HandleFunc("GET /{$}", h.frontend)
+	root.HandleFunc("GET /assets/{asset}", h.frontend)
 	if h.authHandler != nil {
 		authRoutes := h.authHandler.Routes()
 		root.Handle("/auth", authRoutes)
 		root.Handle("/auth/", authRoutes)
 	}
 	return root
+}
+
+// Only the landing page and built assets are public; API/auth paths never fall back to HTML.
+func (h Handler) frontend(w http.ResponseWriter, r *http.Request) {
+	if h.authHandler == nil || !h.authHandler.secureRequest(r) {
+		authError(w, http.StatusForbidden)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "same-origin")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	file := "frontend/index.html"
+	if asset := r.PathValue("asset"); asset != "" {
+		if filepath.Base(asset) != asset || strings.ContainsAny(asset, "/\\") || asset == "." || asset == ".." {
+			http.NotFound(w, r)
+			return
+		}
+		file = filepath.Join("frontend", "assets", asset)
+	}
+	http.ServeFile(w, r, file)
 }
 
 func operationRoutes(mux *http.ServeMux, h Handler) {
@@ -111,6 +135,7 @@ func operationRoutes(mux *http.ServeMux, h Handler) {
 
 	// Operational resource views
 	mux.HandleFunc("GET /api/v1/ops/resources", h.resourceHandler.listVisibleResources)
+	mux.HandleFunc("GET /api/v1/ops/resources/terminal", h.resourceHandler.terminalResource)
 	mux.HandleFunc("GET /api/v1/ops/resources/{resourceId}", h.resourceHandler.getOperationalResource)
 	mux.HandleFunc("PUT /api/v1/ops/resources/{resourceId}/manning", h.resourceHandler.manResource)
 	mux.HandleFunc("DELETE /api/v1/ops/resources/{resourceId}/manning", h.resourceHandler.unmanResource)
@@ -228,7 +253,10 @@ func (h Handler) authMiddleware(next http.Handler) http.Handler {
 			}
 			identity, err = h.authHandler.service.Session(r.Context(), identifier)
 		} else {
-			identity, err = h.authenticator.Authenticate(r.Context(), r.Header.Get("Authorization"))
+			// Native/JWKS foundations remain available in source, but the browser MVP
+			// never selects operational bearer authentication.
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+			return
 		}
 		if err != nil {
 			if errors.Is(err, application.ErrSessionLocked) {
@@ -252,10 +280,43 @@ func (h Handler) authMiddleware(next http.Handler) http.Handler {
 			}
 		}
 
+		hash := sha256.Sum256([]byte(identifier))
+		evidence := support.DeviceEvidence{SessionHash: hash[:]}
+		if requiresTerminal(r, identity.Role) {
+			evidence.NodeID, err = h.authHandler.terminalNode(r)
+			if err != nil {
+				writeError(w, err)
+				return
+			}
+		}
+		r = r.WithContext(support.WithDeviceEvidence(r.Context(), evidence))
 		r = r.WithContext(support.WithIdentity(r.Context(), identity))
 		ctx := support.WithUserID(r.Context(), identity.SubjectID.String())
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+func requiresTerminal(r *http.Request, role support.Role) bool {
+	if role != support.RoleResponder {
+		return false
+	}
+	if r.Method == "GET" {
+		return r.URL.Path == "/api/v1/ops/resources/terminal"
+	}
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if len(parts) < 6 || parts[0] != "api" || parts[1] != "v1" || parts[2] != "ops" {
+		return false
+	}
+	if parts[3] == "resources" {
+		return len(parts) == 6 && parts[5] == "manning" && (r.Method == "PUT" || r.Method == "DELETE")
+	}
+	if parts[3] != "assignments" {
+		return false
+	}
+	if r.Method == "DELETE" {
+		return len(parts) == 7 && parts[5] == "crew"
+	}
+	return r.Method == "POST" && len(parts) == 6 && (parts[5] == "accept" || parts[5] == "reject" || parts[5] == "cancel" || parts[5] == "complete" || parts[5] == "crew")
 }
 
 // Adds request headers to context - specifically tracing?

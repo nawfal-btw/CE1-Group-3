@@ -31,6 +31,7 @@ type resourceResponse struct {
 	Availability      string          `json:"availability"`
 	OperationalStatus string          `json:"operationalStatus"`
 	MannedByUserID    *uuid.UUID      `json:"mannedByUserId"`
+	TailscaleNodeID   *string         `json:"tailscaleNodeId,omitempty"`
 	Attributes        json.RawMessage `json:"attributes"`
 	CreatedAtUTC      time.Time       `json:"createdAtUtc"`
 	UpdatedAtUTC      time.Time       `json:"updatedAtUtc"`
@@ -107,6 +108,25 @@ func (h ResourceHandler) unmanResource(w http.ResponseWriter, r *http.Request) {
 	h.setResourceManning(w, r, "transport.UnmanResource", h.resourceService.UnmanResource)
 }
 
+func (h ResourceHandler) terminalResource(w http.ResponseWriter, r *http.Request) {
+	identity, ok := support.IdentityFromContext(r.Context())
+	if !ok {
+		authError(w, http.StatusUnauthorized)
+		return
+	}
+	resource, claimed, err := h.resourceService.Terminal(r.Context(), identity)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	// This narrow view does not expand responder resource-list permissions.
+	writeJSON(w, http.StatusOK, struct {
+		Resource resourceResponse `json:"resource"`
+		Claimed  bool             `json:"claimed"`
+	}{toResourceResponse(resource), claimed})
+}
+
 type resourceManningOperation func(context.Context, support.Identity, uuid.UUID) (*application.ResourceResult, error)
 
 func (h ResourceHandler) setResourceManning(w http.ResponseWriter, r *http.Request, spanName string, operation resourceManningOperation) {
@@ -166,5 +186,5 @@ func toListResourcesCommand(r *http.Request) (application.ListResourcesCommand, 
 }
 
 func toResourceResponse(resource *application.ResourceResult) resourceResponse {
-	return resourceResponse{ID: resource.ID, AgencyID: resource.AgencyID, DisplayName: resource.DisplayName, CanonicalType: resource.CanonicalType, Availability: resource.Availability, OperationalStatus: resource.OperationalStatus, MannedByUserID: resource.MannedByUserID, Attributes: resource.Attributes, CreatedAtUTC: resource.CreatedAtUTC, UpdatedAtUTC: resource.UpdatedAtUTC}
+	return resourceResponse{ID: resource.ID, AgencyID: resource.AgencyID, DisplayName: resource.DisplayName, CanonicalType: resource.CanonicalType, Availability: resource.Availability, OperationalStatus: resource.OperationalStatus, MannedByUserID: resource.MannedByUserID, TailscaleNodeID: resource.TailscaleNodeID, Attributes: resource.Attributes, CreatedAtUTC: resource.CreatedAtUTC, UpdatedAtUTC: resource.UpdatedAtUTC}
 }

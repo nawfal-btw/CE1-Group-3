@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -21,6 +23,68 @@ import (
 )
 
 var ErrUnauthorized = errors.New("unauthorized")
+
+var ErrDeviceUnavailable = errors.New("terminal verification unavailable")
+var ErrConsoleConflict = errors.New("vehicle console unavailable")
+
+// DeviceEvidence is populated only after cookie authentication and trusted ingress
+// validation. No request header or body can supply a node ID or session hash.
+type DeviceEvidence struct {
+	NodeID      string
+	SessionHash []byte
+}
+type deviceEvidenceKey struct{}
+
+func WithDeviceEvidence(ctx context.Context, evidence DeviceEvidence) context.Context {
+	return context.WithValue(ctx, deviceEvidenceKey{}, evidence)
+}
+func DeviceEvidenceFromContext(ctx context.Context) DeviceEvidence {
+	evidence, _ := ctx.Value(deviceEvidenceKey{}).(DeviceEvidence)
+	return evidence
+}
+
+// ConsoleOperation describes the existing business mutation's lock scope.
+type ConsoleOperation struct {
+	Identity                                         Identity
+	ResourceID, AssignmentID, IncidentID, CrewUserID uuid.UUID
+	Mode                                             string // claim, release, mutate, or dispatch
+}
+type consoleOperationKey struct{}
+
+func WithConsoleOperation(ctx context.Context, operation ConsoleOperation) context.Context {
+	return context.WithValue(ctx, consoleOperationKey{}, operation)
+}
+func ConsoleOperationFromContext(ctx context.Context) (ConsoleOperation, bool) {
+	operation, ok := ctx.Value(consoleOperationKey{}).(ConsoleOperation)
+	return operation, ok
+}
+
+// TerminalResolver uses the independent daemon's Unix LocalAPI. Its unprivileged
+// socket permissions, not a read-only mount, restrict daemon management access.
+type TerminalResolver struct{ client *http.Client }
+
+func NewTerminalResolver(socket string) *TerminalResolver {
+	return &TerminalResolver{client: &http.Client{Timeout: 3 * time.Second,
+		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		}}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+}
+func (r *TerminalResolver) Resolve(ctx context.Context, peer string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://local-tailscaled.sock/localapi/v0/whois?addr="+url.QueryEscape(peer), nil)
+	if err != nil {
+		return "", ErrDeviceUnavailable
+	}
+	response, err := r.client.Do(req)
+	if err != nil {
+		return "", ErrDeviceUnavailable
+	}
+	defer response.Body.Close()
+	var who struct{ Node struct{ StableID string } }
+	if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&who) != nil || strings.TrimSpace(who.Node.StableID) == "" {
+		return "", ErrDeviceUnavailable
+	}
+	return who.Node.StableID, nil
+}
 
 type Role string
 
@@ -62,16 +126,8 @@ const (
 
 func Authorize(identity Identity, action Action) error {
 	role := identity.Role
-	if identity.Browser {
-		switch action {
-		case ActionManResource, ActionRespondToAssignment, ActionCompleteAssignment, ActionManageAssignmentCrew:
-			return ErrUnauthorized
-		case ActionCancelAssignment:
-			if role == RoleResponder {
-				return ErrUnauthorized
-			}
-		}
-	}
+	// Vehicle authority is checked against locked PostgreSQL state in the same
+	// transaction as the mutation, in addition to this functional-role check.
 	switch action {
 	case ActionCreateIncident:
 		if role == RoleCallTaker {

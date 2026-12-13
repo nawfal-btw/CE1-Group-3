@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 )
 
 // Option records whether a JSON property was present. A JSON null value is
@@ -76,6 +77,14 @@ func pathUUID(r *http.Request, name string) (uuid.UUID, error) {
 // Errors that are not recognised are our fault (500): their details are logged, not sent.
 func writeError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, application.ErrSessionLocked):
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "session_locked"})
+	case errors.Is(err, application.ErrUnauthenticated):
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+	case errors.Is(err, support.ErrDeviceUnavailable):
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "terminal verification unavailable"})
+	case errors.Is(err, support.ErrConsoleConflict):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "vehicle console unavailable"})
 	case errors.Is(err, application.ErrAuthUnavailable):
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "authentication unavailable"})
 	case errors.Is(err, application.ErrAuthBusy):

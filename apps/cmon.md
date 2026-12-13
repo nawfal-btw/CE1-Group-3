@@ -6,6 +6,14 @@ The MVP includes operational incident coordination, assignments, resource/operat
 
 ## Architecture
 
+The current application is browser-first for dispatchers, call-takers, site
+administrators and vehicle responders. Reuse the Svelte screens and existing BFF;
+native Wails source is retained only for potential future support. R.7 covers
+Tailscale device authentication and browser vehicle-session binding. It must not
+weaken the current browser vehicle-mutation restrictions before binding exists.
+Incident APIs no longer expose `proximateLandmarks`; the nullable legacy database
+column is retained unused, without rewriting migrations or deleting stored data.
+
 ```text
 HTTP -> handler -> application service -> domain -> repository -> PostgreSQL
 ```
@@ -279,3 +287,11 @@ for authorized retry. These browser guards do not revoke native bearer tokens (R
 Local application/Keycloak ingress now uses
 distinct trusted HTTPS hostnames; the containerized Keycloak node is opt-in development
 infrastructure, separate from the intended Kubernetes Operator ingress topology.
+
+R.7 browser console authority additionally requires the trusted originating Tailscale
+node to match the resource's manually assigned stable node ID and an explicit current
+session claim. PostgreSQL remains the authorization authority. Lock/unlock never
+silently grants console control; only the original accepter may reclaim accepted work.
+Authentication termination preserves assignments and crew. Dispatcher cancellation and
+allocation retain existing rules. Operational bearer selection is disabled; native
+source, retained enrollment passwords, JWKS and service authentication are preserved.

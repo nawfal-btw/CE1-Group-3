@@ -13,17 +13,18 @@ var ErrResourceNotFound = fmt.Errorf("resource %w", ErrNotFound)
 type ResourceID uuid.UUID
 
 type Resource struct {
-	ID             ResourceID
-	AgencyID       uuid.UUID
-	DisplayName    string
-	CanonicalType  string
-	IsAvailable    bool
-	IsOperational  bool
-	MannedByUserID *uuid.UUID
-	Attributes     json.RawMessage
-	ArchivedAtUTC  *time.Time
-	CreatedAtUTC   time.Time
-	UpdatedAtUTC   time.Time
+	ID              ResourceID
+	AgencyID        uuid.UUID
+	DisplayName     string
+	CanonicalType   string
+	IsAvailable     bool
+	IsOperational   bool
+	MannedByUserID  *uuid.UUID
+	TailscaleNodeID *string
+	Attributes      json.RawMessage
+	ArchivedAtUTC   *time.Time
+	CreatedAtUTC    time.Time
+	UpdatedAtUTC    time.Time
 }
 
 type ResourceVisibilityScope struct {

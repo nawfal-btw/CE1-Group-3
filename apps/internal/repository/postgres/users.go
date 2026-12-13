@@ -39,7 +39,7 @@ func NewUserRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Tracer) *
 
 func (r *UserRepository) GetIdentity(ctx context.Context, id uuid.UUID) (support.Identity, error) {
 	var identity support.Identity
-	err := r.orm.WithContext(ctx).Table("users").
+	err := dbFromContext(ctx, r.orm).WithContext(ctx).Table("users").
 		Select("id AS subject_id, role, agency_id").
 		Where("id = ? AND archived_at_utc IS NULL", id).Take(&identity).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -56,7 +56,7 @@ func (r *UserRepository) GetUser(ctx context.Context, id uuid.UUID) (_ *domain.U
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
 	var row userRow
-	err = r.orm.WithContext(ctx).Table("users AS u").
+	err = dbFromContext(ctx, r.orm).WithContext(ctx).Table("users AS u").
 		Select("u.id, u.name, u.role, u.archived_at_utc, a.id AS agency_id, a.name AS agency_name").
 		Joins("JOIN agencies AS a ON a.id = u.agency_id").
 		Take(&row, "u.id = ?", id).Error
@@ -68,7 +68,7 @@ func (r *UserRepository) GetUser(ctx context.Context, id uuid.UUID) (_ *domain.U
 	}
 
 	var coalitions []coalitionRow
-	if err = r.orm.WithContext(ctx).Table("coalitions AS c").
+	if err = dbFromContext(ctx, r.orm).WithContext(ctx).Table("coalitions AS c").
 		Select("c.id, c.name").
 		Joins("JOIN agencies AS a ON c.id = ANY(a.coalition_ids)").
 		Where("a.id = ?", row.AgencyID).

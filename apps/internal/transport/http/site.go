@@ -20,16 +20,18 @@ type SiteAdminHandler struct {
 	tracer      trace.Tracer
 }
 type createResourceRequest struct {
-	Name          string          `json:"displayName"`
-	Type          string          `json:"canonicalType"`
-	IsOperational bool            `json:"isOperational"`
-	Attributes    json.RawMessage `json:"attributes"`
+	TailscaleNodeID *string         `json:"tailscaleNodeId"`
+	Name            string          `json:"displayName"`
+	Type            string          `json:"canonicalType"`
+	IsOperational   bool            `json:"isOperational"`
+	Attributes      json.RawMessage `json:"attributes"`
 }
 type patchResourceRequest struct {
-	Name          Option[string]          `json:"displayName"`
-	Type          Option[string]          `json:"canonicalType"`
-	IsOperational Option[bool]            `json:"isOperational"`
-	Attributes    Option[json.RawMessage] `json:"attributes"`
+	TailscaleNodeID Option[string]          `json:"tailscaleNodeId"`
+	Name            Option[string]          `json:"displayName"`
+	Type            Option[string]          `json:"canonicalType"`
+	IsOperational   Option[bool]            `json:"isOperational"`
+	Attributes      Option[json.RawMessage] `json:"attributes"`
 }
 type setResourceOperationalStatusRequest struct {
 	IsOperational bool `json:"isOperational"`
@@ -115,7 +117,7 @@ func (h SiteAdminHandler) createResource(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	resource, err := h.siteService.CreateResource(r.Context(), identity, application.CreateResourceCommand{DisplayName: request.Name, CanonicalType: request.Type, IsOperational: request.IsOperational, Attributes: request.Attributes})
+	resource, err := h.siteService.CreateResource(r.Context(), identity, application.CreateResourceCommand{DisplayName: request.Name, CanonicalType: request.Type, IsOperational: request.IsOperational, Attributes: request.Attributes, TailscaleNodeID: request.TailscaleNodeID})
 	if err != nil {
 		writeError(w, err)
 		return
@@ -154,7 +156,7 @@ func (h SiteAdminHandler) patchResource(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	resource, err := h.siteService.PatchResource(r.Context(), identity, application.PatchResourceCommand{ID: id, DisplayName: toAppOpt(request.Name), CanonicalType: toAppOpt(request.Type), IsOperational: toAppOpt(request.IsOperational), Attributes: toAppOpt(request.Attributes)})
+	resource, err := h.siteService.PatchResource(r.Context(), identity, application.PatchResourceCommand{ID: id, DisplayName: toAppOpt(request.Name), CanonicalType: toAppOpt(request.Type), IsOperational: toAppOpt(request.IsOperational), Attributes: toAppOpt(request.Attributes), TailscaleNodeID: toAppOpt(request.TailscaleNodeID)})
 	if err != nil {
 		writeError(w, err)
 		return

@@ -18,16 +18,18 @@ import (
 )
 
 type CreateResourceCommand struct {
+	TailscaleNodeID            *string
 	DisplayName, CanonicalType string
 	IsOperational              bool
 	Attributes                 json.RawMessage
 }
 type PatchResourceCommand struct {
-	ID            uuid.UUID
-	DisplayName   Option[string]
-	CanonicalType Option[string]
-	IsOperational Option[bool]
-	Attributes    Option[json.RawMessage]
+	TailscaleNodeID Option[string]
+	ID              uuid.UUID
+	DisplayName     Option[string]
+	CanonicalType   Option[string]
+	IsOperational   Option[bool]
+	Attributes      Option[json.RawMessage]
 }
 type SetResourceOperationalStatusCommand struct {
 	ID            uuid.UUID
@@ -182,7 +184,8 @@ func (s SiteService) CreateResource(ctx context.Context, identity support.Identi
 	if err != nil {
 		return nil, err
 	}
-	resource, err := s.siteRepository.CreateResource(ctx, &domain.CreateResourceDom{ID: domain.ResourceID(uuid.New()), AgencyID: user.AgencyID, DisplayName: command.DisplayName, CanonicalType: command.CanonicalType, IsOperational: command.IsOperational, Attributes: command.Attributes})
+	ctx = support.WithIdentity(ctx, user)
+	resource, err := s.siteRepository.CreateResource(ctx, &domain.CreateResourceDom{ID: domain.ResourceID(uuid.New()), AgencyID: user.AgencyID, DisplayName: command.DisplayName, CanonicalType: command.CanonicalType, IsOperational: command.IsOperational, Attributes: command.Attributes, TailscaleNodeID: command.TailscaleNodeID})
 	if err != nil {
 		return nil, err
 	}
@@ -193,11 +196,12 @@ func (s SiteService) PatchResource(ctx context.Context, identity support.Identit
 	if err != nil {
 		return nil, err
 	}
+	ctx = support.WithIdentity(ctx, user)
 	current, err := s.siteRepository.GetResource(ctx, domain.ResourceID(command.ID), user.AgencyID, true)
 	if err != nil {
 		return nil, err
 	}
-	patch := &domain.PatchResourceDom{ID: domain.ResourceID(command.ID), DisplayName: toDomainOption(command.DisplayName, func(v string) string { return v }), CanonicalType: toDomainOption(command.CanonicalType, func(v string) string { return v }), IsOperational: toDomainOption(command.IsOperational, func(v bool) bool { return v }), Attributes: toDomainOption(command.Attributes, func(v json.RawMessage) json.RawMessage { return v })}
+	patch := &domain.PatchResourceDom{ID: domain.ResourceID(command.ID), DisplayName: toDomainOption(command.DisplayName, func(v string) string { return v }), CanonicalType: toDomainOption(command.CanonicalType, func(v string) string { return v }), IsOperational: toDomainOption(command.IsOperational, func(v bool) bool { return v }), Attributes: toDomainOption(command.Attributes, func(v json.RawMessage) json.RawMessage { return v }), TailscaleNodeID: toDomainOption(command.TailscaleNodeID, func(v string) string { return v })}
 	if _, err = domain.PatchResource(patch, current); err != nil {
 		return nil, err
 	}
@@ -215,7 +219,7 @@ func (s SiteService) ArchiveResource(ctx context.Context, identity support.Ident
 	if err != nil {
 		return nil, err
 	}
-	resource, err := s.siteRepository.ArchiveResource(ctx, domain.ResourceID(id), user.AgencyID)
+	resource, err := s.siteRepository.ArchiveResource(support.WithIdentity(ctx, user), domain.ResourceID(id), user.AgencyID)
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +230,7 @@ func (s SiteService) RestoreResource(ctx context.Context, identity support.Ident
 	if err != nil {
 		return nil, err
 	}
-	resource, err := s.siteRepository.RestoreResource(ctx, domain.ResourceID(id), user.AgencyID)
+	resource, err := s.siteRepository.RestoreResource(support.WithIdentity(ctx, user), domain.ResourceID(id), user.AgencyID)
 	if err != nil {
 		return nil, err
 	}

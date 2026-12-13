@@ -11,3 +11,8 @@ compose.yaml
 *.key
 web/node_modules
 web/dist
+desktop/frontend/node_modules
+desktop/frontend/dist
+desktop/frontend/wailsjs
+desktop/frontend/package.json.md5
+desktop/build

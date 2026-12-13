@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"slices"
 )
 
 // Incident errors wrap the generic ones in helpers.go, so errors.Is(err, ErrInvalidEntry) and
@@ -38,22 +39,21 @@ const (
 )
 
 type Incident struct {
-	ID                 IncidentID
-	OwnerUserID        uuid.UUID
-	OwnerAgencyID      uuid.UUID
-	CreatedByUserID    uuid.UUID
-	Status             IncidentStatus
-	Type               IncidentType
-	Priority           IncidentPriority
-	Description        Option[string]
-	Location           Location
-	ProximateLandmarks Option[[]string]
-	CreatedAtUTC       time.Time
-	UpdatedAtUTC       time.Time
-	ResolvedAtUTC      *time.Time
-	CancelledAtUTC     *time.Time
-	ClosedAtUTC        *time.Time
-	Version            int64
+	ID              IncidentID
+	OwnerUserID     uuid.UUID
+	OwnerAgencyID   uuid.UUID
+	CreatedByUserID uuid.UUID
+	Status          IncidentStatus
+	Type            IncidentType
+	Priority        IncidentPriority
+	Description     Option[string]
+	Location        Location
+	CreatedAtUTC    time.Time
+	UpdatedAtUTC    time.Time
+	ResolvedAtUTC   *time.Time
+	CancelledAtUTC  *time.Time
+	ClosedAtUTC     *time.Time
+	Version         int64
 }
 
 // IncidentOptions contains the current database-configured values permitted for
@@ -86,22 +86,20 @@ type ListIncidentsDom struct {
 }
 
 type PatchIncidentDom struct {
-	ID                 uuid.UUID
-	Type               Option[IncidentType]
-	Priority           Option[IncidentPriority]
-	Location           Location
-	Description        Option[string]
-	ProximateLandmarks Option[[]string]
+	ID          uuid.UUID
+	Type        Option[IncidentType]
+	Priority    Option[IncidentPriority]
+	Location    Location
+	Description Option[string]
 }
 type CreateIncidentDom struct {
-	OwnerUserID        uuid.UUID
-	OwnerAgencyID      uuid.UUID
-	CreatedByUserID    uuid.UUID
-	Type               IncidentType
-	Priority           IncidentPriority
-	Location           Location
-	Description        Option[string]
-	ProximateLandmarks Option[[]string]
+	OwnerUserID     uuid.UUID
+	OwnerAgencyID   uuid.UUID
+	CreatedByUserID uuid.UUID
+	Type            IncidentType
+	Priority        IncidentPriority
+	Location        Location
+	Description     Option[string]
 }
 
 type Location struct {
@@ -160,17 +158,16 @@ func CreateIncident(patch *CreateIncidentDom, options IncidentOptions) (*Inciden
 		return nil, errors.Join(ErrInvalidIncident, ErrNilEntry)
 	}
 	incident := &Incident{
-		ID:                 IncidentID(uuid.New()),
-		OwnerUserID:        patch.OwnerUserID,
-		OwnerAgencyID:      patch.OwnerAgencyID,
-		CreatedByUserID:    patch.CreatedByUserID,
-		Status:             IncidentStatusOpen,
-		Type:               patch.Type,
-		Priority:           patch.Priority,
-		Location:           patch.Location,
-		Description:        patch.Description,
-		ProximateLandmarks: patch.ProximateLandmarks,
-		Version:            1,
+		ID:              IncidentID(uuid.New()),
+		OwnerUserID:     patch.OwnerUserID,
+		OwnerAgencyID:   patch.OwnerAgencyID,
+		CreatedByUserID: patch.CreatedByUserID,
+		Status:          IncidentStatusOpen,
+		Type:            patch.Type,
+		Priority:        patch.Priority,
+		Location:        patch.Location,
+		Description:     patch.Description,
+		Version:         1,
 	}
 	if err := ValidateIncident(incident, options); err != nil {
 		return nil, err
@@ -219,9 +216,6 @@ func PatchIncident(patch *PatchIncidentDom, incident *Incident, options Incident
 	}
 	if patch.Description.Set {
 		patched.Description = patch.Description
-	}
-	if patch.ProximateLandmarks.Set {
-		patched.ProximateLandmarks = patch.ProximateLandmarks
 	}
 
 	if err := ValidateIncident(&patched, options); err != nil {
@@ -282,10 +276,8 @@ func validateIncidentType(t IncidentType, eligibleTypes []IncidentType) error {
 	if t == "" {
 		return errors.New("incident type is required")
 	}
-	for _, eligibleType := range eligibleTypes {
-		if eligibleType == t {
-			return nil
-		}
+	if slices.Contains(eligibleTypes, t) {
+		return nil
 	}
 	return fmt.Errorf("incident type %q is not eligible", t)
 }
@@ -303,10 +295,8 @@ func validateIncidentPriority(p IncidentPriority, eligiblePriorities []IncidentP
 	if p == "" {
 		return errors.New("incident priority is required")
 	}
-	for _, eligiblePriority := range eligiblePriorities {
-		if eligiblePriority == p {
-			return nil
-		}
+	if slices.Contains(eligiblePriorities, p) {
+		return nil
 	}
 	return fmt.Errorf("incident priority %q is not eligible", p)
 }

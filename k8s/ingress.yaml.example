@@ -1,13 +1,15 @@
-# TEMPLATE ONLY: requires approved operator installation and two available node names.
-# Replace both REPLACE values; do not reuse the existing Windows node name chub.
+# TEMPLATE ONLY: confirm ce1-ems is unused in Machines AND Services before applying.
+# Install into the application namespace; keep the existing external Keycloak node.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: api
+  annotations:
+    tailscale.com/tags: tag:ce1-ems-ingress
 spec:
   ingressClassName: tailscale
   tls:
-    - hosts: [REPLACE-APP-NODE]
+    - hosts: [ce1-ems]
   rules:
     - http:
         paths:
@@ -17,6 +19,7 @@ spec:
               service:
                 name: api-service
                 port: {number: 4000}
+# The separate Keycloak example below is NOT part of the application rollout.
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress

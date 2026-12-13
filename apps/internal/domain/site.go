@@ -10,20 +10,22 @@ import (
 )
 
 type CreateResourceDom struct {
-	ID            ResourceID
-	AgencyID      uuid.UUID
-	DisplayName   string
-	CanonicalType string
-	IsOperational bool
-	Attributes    json.RawMessage
+	TailscaleNodeID *string
+	ID              ResourceID
+	AgencyID        uuid.UUID
+	DisplayName     string
+	CanonicalType   string
+	IsOperational   bool
+	Attributes      json.RawMessage
 }
 
 type PatchResourceDom struct {
-	ID            ResourceID
-	DisplayName   Option[string]
-	CanonicalType Option[string]
-	IsOperational Option[bool]
-	Attributes    Option[json.RawMessage]
+	TailscaleNodeID Option[string]
+	ID              ResourceID
+	DisplayName     Option[string]
+	CanonicalType   Option[string]
+	IsOperational   Option[bool]
+	Attributes      Option[json.RawMessage]
 }
 
 type SiteResourceFilter struct {
@@ -63,7 +65,7 @@ func CreateResource(input *CreateResourceDom) (*Resource, error) {
 	if input == nil || uuid.UUID(input.ID) == uuid.Nil || input.AgencyID == uuid.Nil {
 		return nil, fmt.Errorf("%w: resource ID and agency ID are required", ErrInvalidEntry)
 	}
-	resource := &Resource{ID: input.ID, AgencyID: input.AgencyID, DisplayName: input.DisplayName, CanonicalType: input.CanonicalType, IsAvailable: true, IsOperational: input.IsOperational, Attributes: input.Attributes}
+	resource := &Resource{ID: input.ID, AgencyID: input.AgencyID, DisplayName: input.DisplayName, CanonicalType: input.CanonicalType, IsAvailable: true, IsOperational: input.IsOperational, Attributes: input.Attributes, TailscaleNodeID: input.TailscaleNodeID}
 	if err := validateResource(resource); err != nil {
 		return nil, err
 	}
@@ -75,6 +77,9 @@ func PatchResource(input *PatchResourceDom, resource *Resource) (*Resource, erro
 		return nil, fmt.Errorf("%w: invalid resource patch", ErrInvalidEntry)
 	}
 	updated := *resource
+	if input.TailscaleNodeID.Set {
+		updated.TailscaleNodeID = input.TailscaleNodeID.Value
+	}
 	if input.DisplayName.Set {
 		if input.DisplayName.Value == nil {
 			return nil, fmt.Errorf("%w: display name cannot be null", ErrInvalidEntry)
@@ -173,6 +178,9 @@ func PatchAgency(input *PatchAgencyDom, agency *Agency) (*Agency, error) {
 }
 
 func validateResource(resource *Resource) error {
+	if resource.TailscaleNodeID != nil && strings.TrimSpace(*resource.TailscaleNodeID) == "" {
+		return fmt.Errorf("%w: terminal node ID must be nonblank or null", ErrInvalidEntry)
+	}
 	if strings.TrimSpace(resource.DisplayName) == "" || strings.TrimSpace(resource.CanonicalType) == "" {
 		return fmt.Errorf("%w: resource display name and canonical type are required", ErrInvalidEntry)
 	}

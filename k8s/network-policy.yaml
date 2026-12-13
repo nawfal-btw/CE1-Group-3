@@ -33,8 +33,9 @@ spec:
         - {protocol: TCP, port: 5432}
   egress: []
 ---
-# Label the approved operator proxy namespace ce1-ingress=tailscale first.
-# Confirm actual proxy labels against the installed operator before applying.
+# Exact intended namespaces: ce1-ems application, ce1-ems-system protected Operator.
+# Confirm actual generated parent labels. No untrusted namespace/Pod label mutation.
+# These templates require an enforcing CNI; CIDR checks alone do not authenticate ingress.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -46,9 +47,9 @@ spec:
   ingress:
     - from:
         - namespaceSelector:
-            matchLabels: {ce1-ingress: tailscale}
+            matchLabels: {kubernetes.io/metadata.name: ce1-ems-system}
           podSelector:
-            matchLabels: {tailscale.com/parent-resource-type: ingress}
+            matchLabels: {tailscale.com/parent-resource-type: ingress, tailscale.com/parent-resource: api, tailscale.com/parent-resource-ns: ce1-ems}
       ports:
         - {protocol: TCP, port: 4000}
 ---

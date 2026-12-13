@@ -211,18 +211,23 @@ func (s AssignmentService) RequestAssignment(ctx context.Context, identity suppo
 	if err != nil {
 		return nil, err
 	}
-	incident, err := s.incidentRepository.GetIncident(ctx, domain.IncidentID(command.IncidentID), incidentVisibilityScope(user))
-	if err != nil {
-		return nil, err
-	}
-	if incident.OwnerUserID != user.SubjectID {
-		return nil, support.ErrUnauthorized
-	}
-	assignment, err := s.assignmentRepository.RequestAssignment(ctx, &domain.RequestAssignmentDom{Scope: resourceVisibilityScope(user), IncidentID: command.IncidentID, ResourceID: command.ResourceID, RequestedByUserID: user.SubjectID, RequestNote: toDomainOption(command.RequestNote, func(value string) string { return value })})
-	if err != nil {
-		return nil, err
-	}
-	return fromDomainAssignment(assignment), nil
+	var result *AssignmentResult
+	err = s.transactionManager.WithinTransaction(support.WithConsoleOperation(ctx, support.ConsoleOperation{Identity: identity, ResourceID: command.ResourceID, IncidentID: command.IncidentID, Mode: "dispatch"}), func(tx context.Context) error {
+		incident, err := s.incidentRepository.GetIncident(tx, domain.IncidentID(command.IncidentID), incidentVisibilityScope(user))
+		if err != nil {
+			return err
+		}
+		if incident.OwnerUserID != user.SubjectID {
+			return support.ErrUnauthorized
+		}
+		assignment, err := s.assignmentRepository.RequestAssignment(tx, &domain.RequestAssignmentDom{Scope: resourceVisibilityScope(user), IncidentID: command.IncidentID, ResourceID: command.ResourceID, RequestedByUserID: user.SubjectID, RequestNote: toDomainOption(command.RequestNote, func(value string) string { return value })})
+		if err != nil {
+			return err
+		}
+		result = fromDomainAssignment(assignment)
+		return nil
+	})
+	return result, err
 }
 
 func (s AssignmentService) AcceptAssignment(ctx context.Context, identity support.Identity, command AcceptAssignmentCommand) (_ *AssignmentResult, err error) {
@@ -231,7 +236,7 @@ func (s AssignmentService) AcceptAssignment(ctx context.Context, identity suppor
 		return nil, err
 	}
 	var result *AssignmentResult
-	err = s.transactionManager.WithinTransaction(ctx, func(tx context.Context) error {
+	err = s.transactionManager.WithinTransaction(support.WithConsoleOperation(ctx, support.ConsoleOperation{Identity: identity, AssignmentID: command.AssignmentID, Mode: "mutate"}), func(tx context.Context) error {
 		assignment, err := s.assignmentRepository.GetAssignment(tx, domain.AssignmentID(command.AssignmentID), assignmentVisibilityScope(user))
 		if err != nil {
 			return err
@@ -260,17 +265,6 @@ func (s AssignmentService) RejectAssignment(ctx context.Context, identity suppor
 }
 
 func (s AssignmentService) CancelAssignment(ctx context.Context, identity support.Identity, command CancelAssignmentCommand) (*AssignmentResult, error) {
-	user := identity
-	if err := support.Authorize(user, support.ActionCancelAssignment); err != nil {
-		return nil, err
-	}
-	assignment, err := s.assignmentRepository.GetAssignment(ctx, domain.AssignmentID(command.AssignmentID), assignmentVisibilityScope(user))
-	if err != nil {
-		return nil, err
-	}
-	if user.Role == support.RoleResponder && (assignment.AcceptedByUserID == nil || *assignment.AcceptedByUserID != user.SubjectID) {
-		return nil, support.ErrUnauthorized
-	}
 	return s.transitionAssignment(ctx, identity, command.AssignmentID, support.ActionCancelAssignment, domain.AssignmentActionCancel, nil)
 }
 
@@ -370,32 +364,37 @@ func (s AssignmentService) AddAssignmentCrewMember(ctx context.Context, identity
 	if err != nil {
 		return nil, err
 	}
-	assignment, err := s.assignmentRepository.GetAssignment(ctx, domain.AssignmentID(command.AssignmentID), assignmentVisibilityScope(user))
-	if err != nil {
-		return nil, err
-	}
-	if assignment.AcceptedByUserID == nil || *assignment.AcceptedByUserID != user.SubjectID {
-		return nil, support.ErrUnauthorized
-	}
-	if assignment.Status != domain.AssignmentStatusAccepted {
-		return nil, domain.ErrInvalidAssignmentState
-	}
-	target, err := s.userRepository.GetUser(ctx, command.UserID)
-	if err != nil {
-		return nil, err
-	}
-	if target.ArchivedAtUTC != nil {
-		return nil, domain.ErrNotFound
-	}
-	if support.Role(target.Role) != support.RoleResponder || target.AgencyID != assignment.ResourceAgencyID {
-		return nil, domain.ErrInvalidAssignment
-	}
-	member, err := s.assignmentRepository.AddAssignmentCrewMember(ctx, &domain.AddAssignmentCrewMemberDom{AssignmentID: assignment.ID, UserID: command.UserID, AddedByUserID: user.SubjectID})
-	if err != nil {
-		return nil, err
-	}
-	result := fromDomainAssignmentCrewMember(member)
-	return &result, nil
+	var result *AssignmentCrewMemberResult
+	err = s.transactionManager.WithinTransaction(support.WithConsoleOperation(ctx, support.ConsoleOperation{Identity: identity, AssignmentID: command.AssignmentID, CrewUserID: command.UserID, Mode: "mutate"}), func(tx context.Context) error {
+		assignment, err := s.assignmentRepository.GetAssignment(tx, domain.AssignmentID(command.AssignmentID), assignmentVisibilityScope(user))
+		if err != nil {
+			return err
+		}
+		if assignment.AcceptedByUserID == nil || *assignment.AcceptedByUserID != user.SubjectID {
+			return support.ErrUnauthorized
+		}
+		if assignment.Status != domain.AssignmentStatusAccepted {
+			return domain.ErrInvalidAssignmentState
+		}
+		target, err := s.userRepository.GetUser(tx, command.UserID)
+		if err != nil {
+			return err
+		}
+		if target.ArchivedAtUTC != nil {
+			return domain.ErrNotFound
+		}
+		if support.Role(target.Role) != support.RoleResponder || target.AgencyID != assignment.ResourceAgencyID {
+			return domain.ErrInvalidAssignment
+		}
+		member, err := s.assignmentRepository.AddAssignmentCrewMember(tx, &domain.AddAssignmentCrewMemberDom{AssignmentID: assignment.ID, UserID: command.UserID, AddedByUserID: user.SubjectID})
+		if err != nil {
+			return err
+		}
+		value := fromDomainAssignmentCrewMember(member)
+		result = &value
+		return nil
+	})
+	return result, err
 }
 
 func (s AssignmentService) RemoveAssignmentCrewMember(ctx context.Context, identity support.Identity, command RemoveAssignmentCrewMemberCommand) (*AssignmentCrewMemberResult, error) {
@@ -403,22 +402,27 @@ func (s AssignmentService) RemoveAssignmentCrewMember(ctx context.Context, ident
 	if err != nil {
 		return nil, err
 	}
-	assignment, err := s.assignmentRepository.GetAssignment(ctx, domain.AssignmentID(command.AssignmentID), assignmentVisibilityScope(user))
-	if err != nil {
-		return nil, err
-	}
-	if assignment.AcceptedByUserID == nil || *assignment.AcceptedByUserID != user.SubjectID {
-		return nil, support.ErrUnauthorized
-	}
-	if assignment.Status != domain.AssignmentStatusAccepted {
-		return nil, domain.ErrInvalidAssignmentState
-	}
-	member, err := s.assignmentRepository.RemoveAssignmentCrewMember(ctx, &domain.RemoveAssignmentCrewMemberDom{AssignmentID: assignment.ID, UserID: command.UserID, RemovedByUserID: user.SubjectID})
-	if err != nil {
-		return nil, err
-	}
-	result := fromDomainAssignmentCrewMember(member)
-	return &result, nil
+	var result *AssignmentCrewMemberResult
+	err = s.transactionManager.WithinTransaction(support.WithConsoleOperation(ctx, support.ConsoleOperation{Identity: identity, AssignmentID: command.AssignmentID, CrewUserID: command.UserID, Mode: "mutate"}), func(tx context.Context) error {
+		assignment, err := s.assignmentRepository.GetAssignment(tx, domain.AssignmentID(command.AssignmentID), assignmentVisibilityScope(user))
+		if err != nil {
+			return err
+		}
+		if assignment.AcceptedByUserID == nil || *assignment.AcceptedByUserID != user.SubjectID {
+			return support.ErrUnauthorized
+		}
+		if assignment.Status != domain.AssignmentStatusAccepted {
+			return domain.ErrInvalidAssignmentState
+		}
+		member, err := s.assignmentRepository.RemoveAssignmentCrewMember(tx, &domain.RemoveAssignmentCrewMemberDom{AssignmentID: assignment.ID, UserID: command.UserID, RemovedByUserID: user.SubjectID})
+		if err != nil {
+			return err
+		}
+		value := fromDomainAssignmentCrewMember(member)
+		result = &value
+		return nil
+	})
+	return result, err
 }
 
 func (s AssignmentService) assignmentUser(identity support.Identity, action support.Action) (support.Identity, error) {
@@ -453,16 +457,25 @@ func (s AssignmentService) transitionAssignment(ctx context.Context, identity su
 	if err != nil {
 		return nil, err
 	}
-	assignment, err := s.assignmentRepository.GetAssignment(ctx, domain.AssignmentID(id), assignmentVisibilityScope(user))
-	if err != nil {
-		return nil, err
+	mode := "mutate"
+	if identity.Role == support.RoleDispatcher {
+		mode = "dispatch"
 	}
-	if (action == domain.AssignmentActionComplete || action == domain.AssignmentActionCancel && user.Role == support.RoleResponder) && (assignment.AcceptedByUserID == nil || *assignment.AcceptedByUserID != user.SubjectID) {
-		return nil, support.ErrUnauthorized
-	}
-	updated, err := s.assignmentRepository.TransitionAssignment(ctx, assignment.ID, action, user.SubjectID, eta)
-	if err != nil {
-		return nil, err
-	}
-	return fromDomainAssignment(updated), nil
+	var result *AssignmentResult
+	err = s.transactionManager.WithinTransaction(support.WithConsoleOperation(ctx, support.ConsoleOperation{Identity: identity, AssignmentID: id, Mode: mode}), func(tx context.Context) error {
+		assignment, err := s.assignmentRepository.GetAssignment(tx, domain.AssignmentID(id), assignmentVisibilityScope(user))
+		if err != nil {
+			return err
+		}
+		if (action == domain.AssignmentActionComplete || action == domain.AssignmentActionCancel && user.Role == support.RoleResponder) && (assignment.AcceptedByUserID == nil || *assignment.AcceptedByUserID != user.SubjectID) {
+			return support.ErrUnauthorized
+		}
+		updated, err := s.assignmentRepository.TransitionAssignment(tx, assignment.ID, action, user.SubjectID, eta)
+		if err != nil {
+			return err
+		}
+		result = fromDomainAssignment(updated)
+		return nil
+	})
+	return result, err
 }

@@ -33,7 +33,6 @@ type incidentRow struct {
 	Latitude            *float64   `gorm:"column:latitude"`
 	Longitude           *float64   `gorm:"column:longitude"`
 	Address             *string    `gorm:"column:address"`
-	ProximateLandmarks  *[]string  `gorm:"column:proximate_landmarks;type:text[]"`
 	LocationDescription *string    `gorm:"column:location_description"`
 	CreatedAtUTC        time.Time  `gorm:"column:created_at_utc;default:CURRENT_TIMESTAMP"`
 	UpdatedAtUTC        time.Time  `gorm:"column:updated_at_utc;default:CURRENT_TIMESTAMP"`
@@ -178,6 +177,17 @@ func releaseActiveAssignments(tx *gorm.DB, incidentID domain.IncidentID, actorUs
 	if err := tx.Table("assignments").Where("incident_id = ? AND status IN ?", uuid.UUID(incidentID), []string{"requested", "accepted"}).Pluck("resource_id", &resourceIDs).Error; err != nil {
 		return err
 	}
+	// Assignment acceptance/request also lock incident -> resource -> assignment.
+	if len(resourceIDs) != 0 {
+		var resources []resourceRow
+		if err := tx.Where("id IN ?", resourceIDs).Order("id").Clauses(clause.Locking{Strength: "UPDATE"}).Find(&resources).Error; err != nil {
+			return err
+		}
+		var assignments []assignmentRow
+		if err := tx.Where("incident_id = ? AND status IN ?", uuid.UUID(incidentID), []string{"requested", "accepted"}).Order("id").Clauses(clause.Locking{Strength: "UPDATE"}).Find(&assignments).Error; err != nil {
+			return err
+		}
+	}
 	if err := tx.Table("assignments").Where("incident_id = ? AND status IN ?", uuid.UUID(incidentID), []string{"requested", "accepted"}).Updates(map[string]any{"status": "freed", "freed_by_user_id": actorUserID, "freed_at_utc": now}).Error; err != nil {
 		return err
 	}
@@ -309,7 +319,6 @@ func incidentToRow(incident *domain.Incident) incidentRow {
 		Latitude:            domOptToColVal(incident.Location.Latitude, func(value float64) float64 { return value }),
 		Longitude:           domOptToColVal(incident.Location.Longitude, func(value float64) float64 { return value }),
 		Address:             domOptToColVal(incident.Location.Address, func(value string) string { return value }),
-		ProximateLandmarks:  domOptToColVal(incident.ProximateLandmarks, func(value []string) []string { return value }),
 		LocationDescription: domOptToColVal(incident.Location.LocationDescription, func(value string) string { return value }),
 		CreatedAtUTC:        incident.CreatedAtUTC,
 		UpdatedAtUTC:        incident.UpdatedAtUTC,
@@ -322,15 +331,14 @@ func incidentToRow(incident *domain.Incident) incidentRow {
 
 func rowToIncident(row incidentRow) *domain.Incident {
 	return &domain.Incident{
-		ID:                 domain.IncidentID(row.ID),
-		OwnerUserID:        row.OwnerUserID,
-		OwnerAgencyID:      row.OwnerAgencyID,
-		CreatedByUserID:    row.CreatedByUserID,
-		Status:             domain.IncidentStatus(row.Status),
-		Type:               domain.IncidentType(row.IncidentType),
-		Priority:           domain.IncidentPriority(row.Priority),
-		Description:        colValToDomOpt(row.Description, func(value string) string { return value }),
-		ProximateLandmarks: colValToDomOpt(row.ProximateLandmarks, func(value []string) []string { return value }),
+		ID:              domain.IncidentID(row.ID),
+		OwnerUserID:     row.OwnerUserID,
+		OwnerAgencyID:   row.OwnerAgencyID,
+		CreatedByUserID: row.CreatedByUserID,
+		Status:          domain.IncidentStatus(row.Status),
+		Type:            domain.IncidentType(row.IncidentType),
+		Priority:        domain.IncidentPriority(row.Priority),
+		Description:     colValToDomOpt(row.Description, func(value string) string { return value }),
 		Location: domain.Location{
 			Latitude:            colValToDomOpt(row.Latitude, func(value float64) float64 { return value }),
 			Longitude:           colValToDomOpt(row.Longitude, func(value float64) float64 { return value }),

@@ -28,9 +28,10 @@ type config struct {
 	db   struct {
 		dsn string
 	}
-	browser    struct{ origin, clientID, secret, trustedProxies, encryptionKey string }
-	enrollment struct{ clientID, secret string }
-	keycloak   struct {
+	browser        struct{ origin, clientID, secret, trustedProxies, encryptionKey string }
+	localAPISocket string
+	enrollment     struct{ clientID, secret string }
+	keycloak       struct {
 		issuerURL         string
 		jwksURL           string
 		audience          string
@@ -49,6 +50,7 @@ type app struct {
 
 func main() {
 	var config config
+	flag.StringVar(&config.localAPISocket, "tailscale-socket", os.Getenv("TAILSCALE_LOCALAPI_SOCKET"), "Independent lookup daemon Unix socket")
 	flag.IntVar(&config.port, "port", 4000, "API server port")
 	flag.StringVar(&config.env, "environment", "development", "Environment[dev, staging, prod]")
 	// Both flags fill the same field: -db-dsn for local use, -pgsock because the Kubernetes
@@ -145,7 +147,7 @@ func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, config 
 	operatorHandler := transport.NewOperatorHandler(operatorService, logger, tracer)
 
 	resourceRepository := repository.NewResourceRepository(db, logger, tracer)
-	resourceService := application.NewResourceService(resourceRepository, logger, tracer)
+	resourceService := application.NewResourceService(resourceRepository, logger, tracer, transactionManager)
 	resourceHandler := transport.NewResourceHandler(resourceService, logger, tracer)
 
 	agencyRepository := repository.NewAgencyRepository(db, logger, tracer)
@@ -184,6 +186,9 @@ func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, config 
 	authHandler, err := transport.NewAuthHandler(authService, config.browser.origin, config.keycloak.issuerURL, config.browser.trustedProxies)
 	if err != nil {
 		return nil, err
+	}
+	if config.localAPISocket != "" {
+		authHandler.SetTerminalResolver(support.NewTerminalResolver(config.localAPISocket))
 	}
 
 	handler := transport.NewHandler(

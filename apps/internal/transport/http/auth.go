@@ -11,16 +11,18 @@ import (
 	"time"
 
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 )
 
 const sessionCookie = "__Host-ce1-session"
 const loginCookie = "__Host-ce1-login"
 
 type AuthHandler struct {
-	service *application.AuthService
-	origin  *url.URL
-	issuer  string
-	proxies []netip.Prefix
+	service  *application.AuthService
+	origin   *url.URL
+	issuer   string
+	proxies  []netip.Prefix
+	terminal *support.TerminalResolver
 }
 
 func NewAuthHandler(service *application.AuthService, publicOrigin, issuer, trustedProxies string) (*AuthHandler, error) {
@@ -74,6 +76,37 @@ func (h *AuthHandler) sameOrigin(r *http.Request) bool {
 	origins := r.Header.Values("Origin")
 	return h.secureRequest(r) && len(origins) == 1 && origins[0] == h.origin.String()
 }
+
+// Device proof requires the Operator path even when another direct TLS path exists.
+// NetworkPolicy restricts the configured immediate proxy range to the exact ingress.
+func (h *AuthHandler) terminalNode(r *http.Request) (string, error) {
+	if h.terminal == nil {
+		return "", support.ErrDeviceUnavailable
+	}
+	if !h.secureRequest(r) {
+		return "", support.ErrUnauthorized
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	addr, parseErr := netip.ParseAddr(host)
+	if err != nil || parseErr != nil || addr.IsLoopback() {
+		return "", support.ErrUnauthorized
+	}
+	trusted := false
+	for _, prefix := range h.proxies {
+		trusted = trusted || prefix.Contains(addr.Unmap())
+	}
+	proto, forwarded := r.Header.Values("X-Forwarded-Proto"), r.Header.Values("X-Forwarded-For")
+	if !trusted || len(proto) != 1 || proto[0] != "https" || len(forwarded) != 1 {
+		return "", support.ErrUnauthorized
+	}
+	peer, err := netip.ParseAddr(forwarded[0])
+	if err != nil || peer.IsUnspecified() || peer.IsLoopback() {
+		return "", support.ErrUnauthorized
+	}
+	return h.terminal.Resolve(r.Context(), peer.Unmap().String())
+}
+
+func (h *AuthHandler) SetTerminalResolver(resolver *support.TerminalResolver) { h.terminal = resolver }
 
 func (h *AuthHandler) Routes() http.Handler {
 	mux := http.NewServeMux()
@@ -214,7 +247,7 @@ func (h *AuthHandler) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	setSecretCookie(w, loginCookie, "", time.Unix(1, 0))
 	setSecretCookie(w, sessionCookie, identifier, expires)
-	http.Redirect(w, r, h.origin.String()+"/api/v1/me", http.StatusSeeOther)
+	http.Redirect(w, r, h.origin.String()+"/", http.StatusSeeOther)
 }
 
 func (h *AuthHandler) logout(w http.ResponseWriter, r *http.Request) {

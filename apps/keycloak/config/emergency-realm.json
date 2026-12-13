@@ -1,0 +1,230 @@
+{
+  "realm": "emergency",
+  "enabled": true,
+  "registrationAllowed": false,
+  "clients": [
+    {
+      "clientId": "emergency-api",
+      "name": "Emergency Coordination API",
+      "enabled": true,
+      "publicClient": true,
+      "directAccessGrantsEnabled": false,
+      "standardFlowEnabled": false,
+      "redirectUris": ["${APP_PUBLIC_ORIGIN}/auth/callback"],
+      "webOrigins": [] ,
+      "protocol": "openid-connect",
+      "protocolMappers": [
+        {
+          "name": "emergency-api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "emergency-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "emergency-api-admin",
+      "name": "Emergency Coordination API Admin",
+      "enabled": true,
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${KEYCLOAK_ADMIN_CLIENT_SECRET}",
+      "protocol": "openid-connect"
+    },
+    {
+      "clientId": "emergency-browser",
+      "name": "Emergency Coordination Browser",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "bearerOnly": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${KEYCLOAK_BROWSER_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "authorizationServicesEnabled": false,
+      "consentRequired": false,
+      "fullScopeAllowed": false,
+      "redirectUris": [
+        "${APP_PUBLIC_ORIGIN}/auth/callback"
+      ],
+      "webOrigins": [],
+      "defaultClientScopes": [],
+      "optionalClientScopes": [],
+      "authenticationFlowBindingOverrides": {
+        "browser": "emergency-browser-passkey"
+      },
+      "attributes": {
+        "require.pushed.authorization.requests": "true",
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "${APP_PUBLIC_ORIGIN}/",
+        "access.token.lifespan": "300",
+        "client.session.idle.timeout": "1800",
+        "client.session.max.lifespan": "43200",
+        "use.refresh.tokens": "true",
+        "client_credentials.use_refresh_token": "false",
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false",
+        "standard.token.exchange.enabled": "false",
+        "id.token.signed.response.alg": "RS256",
+        "access.token.signed.response.alg": "RS256"
+      },
+      "protocolMappers": [
+        {
+          "name": "emergency-api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "emergency-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "application-subject",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-sub-mapper",
+          "config": {
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "emergency-enrollment",
+      "name": "Supervised employee enrollment",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${KEYCLOAK_ENROLLMENT_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "defaultClientScopes": [],
+      "optionalClientScopes": [],
+      "redirectUris": ["${APP_PUBLIC_ORIGIN}/auth/enrollment-return"],
+      "webOrigins": [],
+      "authenticationFlowBindingOverrides": {"browser":"emergency-enrollment-password"},
+      "attributes": {"require.pushed.authorization.requests":"true", "pkce.code.challenge.method":"S256"}
+    },
+    {"clientId":"account","enabled":false},
+    {"clientId":"account-console","enabled":false},
+    {"clientId":"security-admin-console","enabled":false},
+    {"clientId":"broker","standardFlowEnabled":false},
+    {"clientId":"realm-management","standardFlowEnabled":false}
+  ],
+  "users": [
+    {
+      "id": "d0000000-0000-0000-0000-000000000001",
+      "username": "dispatcher",
+      "firstName": "Dana",
+      "lastName": "Dispatcher",
+      "email": "dispatcher@localhost",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [{"type": "password", "value": "${DEV_DISPATCHER_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "e0000000-0000-0000-0000-000000000001",
+      "username": "responder",
+      "firstName": "Oliver",
+      "lastName": "Responder",
+      "email": "responder@localhost",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [{"type": "password", "value": "${DEV_RESPONDER_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "f0000000-0000-0000-0000-000000000001",
+      "username": "calltaker",
+      "firstName": "Casey",
+      "lastName": "Calltaker",
+      "email": "calltaker@localhost",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [{"type": "password", "value": "${DEV_CALLTAKER_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "c0000000-0000-0000-0000-000000000010",
+      "username": "siteadmin",
+      "firstName": "Sam",
+      "lastName": "Site Administrator",
+      "email": "siteadmin@localhost",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [{"type": "password", "value": "${DEV_SITEADMIN_PASSWORD}", "temporary": false}]
+    },
+    {
+      "username": "service-account-emergency-api-admin",
+      "enabled": true,
+      "serviceAccountClientId": "emergency-api-admin",
+      "clientRoles": {
+        "realm-management": ["manage-users", "view-users", "query-users"]
+      }
+    }
+  ],
+  "ssoSessionMaxLifespan": 43200,
+  "webAuthnPolicyPasswordlessRpEntityName": "CE1 Emergency Coordination",
+  "webAuthnPolicyPasswordlessRpId": "${KEYCLOAK_WEBAUTHN_RP_ID}",
+  "webAuthnPolicyPasswordlessSignatureAlgorithms": [
+    "ES256",
+    "RS256"
+  ],
+  "webAuthnPolicyPasswordlessAttestationConveyancePreference": "none",
+  "webAuthnPolicyPasswordlessAuthenticatorAttachment": "not specified",
+  "webAuthnPolicyPasswordlessRequireResidentKey": "not specified",
+  "webAuthnPolicyPasswordlessUserVerificationRequirement": "required",
+  "authenticationFlows": [
+    {
+      "id": "emergency-enrollment-password",
+      "alias": "emergency-enrollment-password",
+      "description": "Password authentication for administrator-authorized enrollment only; no operational application session.",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {"authenticator":"auth-username-password-form","authenticatorFlow":false,"requirement":"REQUIRED","priority":10,"userSetupAllowed":false}
+      ]
+    },
+    {
+      "id": "emergency-browser-passkey",
+      "alias": "emergency-browser-passkey",
+      "description": "Required username and passwordless WebAuthn; browser client only, no password or SSO-cookie bypass.",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "auth-username-form",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "webauthn-authenticator-passwordless",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false
+        }
+      ]
+    }
+  ]
+}

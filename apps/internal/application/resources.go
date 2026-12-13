@@ -24,6 +24,7 @@ type ResourceResult struct {
 	Availability      string
 	OperationalStatus string
 	MannedByUserID    *uuid.UUID
+	TailscaleNodeID   *string
 	Attributes        json.RawMessage
 	CreatedAtUTC      time.Time
 	UpdatedAtUTC      time.Time
@@ -44,12 +45,14 @@ type ListResourcesResult struct {
 }
 
 type ResourceService struct {
-	repository ResourceRepository
-	logger     *slog.Logger
-	tracer     trace.Tracer
+	repository   ResourceRepository
+	logger       *slog.Logger
+	tracer       trace.Tracer
+	transactions TransactionManager
 }
 
 type ResourceRepository interface {
+	TerminalResource(context.Context, support.Identity) (*domain.Resource, bool, error)
 	GetResource(context.Context, domain.ResourceID, domain.ResourceVisibilityScope) (*domain.Resource, error)
 	ListResources(context.Context, domain.ListResourcesDom) ([]*domain.Resource, *domain.ResourceCursor, error)
 	SetResourceManning(context.Context, domain.ResourceID, uuid.UUID) (*domain.Resource, error)
@@ -61,14 +64,12 @@ func (s ResourceService) ManResource(ctx context.Context, identity support.Ident
 	if err := support.Authorize(user, support.ActionManResource); err != nil {
 		return nil, err
 	}
-	resource, err := s.repository.GetResource(ctx, domain.ResourceID(id), domain.ResourceVisibilityScope{AgencyID: user.AgencyID})
-	if err != nil {
-		return nil, err
-	}
-	if resource.AgencyID != user.AgencyID {
-		return nil, support.ErrUnauthorized
-	}
-	resource, err = s.repository.SetResourceManning(ctx, domain.ResourceID(id), user.SubjectID)
+	var resource *domain.Resource
+	err = s.transactions.WithinTransaction(support.WithConsoleOperation(ctx, support.ConsoleOperation{Identity: identity, ResourceID: id, Mode: "claim"}), func(tx context.Context) error {
+		var e error
+		resource, e = s.repository.SetResourceManning(tx, domain.ResourceID(id), user.SubjectID)
+		return e
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -80,15 +81,73 @@ func (s ResourceService) UnmanResource(ctx context.Context, identity support.Ide
 	if err := support.Authorize(user, support.ActionManResource); err != nil {
 		return nil, err
 	}
-	resource, err := s.repository.ClearResourceManning(ctx, domain.ResourceID(id), user.SubjectID)
+	var resource *domain.Resource
+	err = s.transactions.WithinTransaction(support.WithConsoleOperation(ctx, support.ConsoleOperation{Identity: identity, ResourceID: id, Mode: "release"}), func(tx context.Context) error {
+		var e error
+		resource, e = s.repository.ClearResourceManning(tx, domain.ResourceID(id), user.SubjectID)
+		return e
+	})
 	if err != nil {
 		return nil, err
 	}
 	return fromDomainResource(resource), nil
 }
 
-func NewResourceService(repository ResourceRepository, logger *slog.Logger, tracer trace.Tracer) *ResourceService {
-	return &ResourceService{repository: repository, logger: logger.With("layer", "application"), tracer: tracer}
+func NewResourceService(repository ResourceRepository, logger *slog.Logger, tracer trace.Tracer, transactions TransactionManager) *ResourceService {
+	return &ResourceService{repository: repository, logger: logger.With("layer", "application"), tracer: tracer, transactions: transactions}
+}
+
+func (s ResourceService) Terminal(ctx context.Context, identity support.Identity) (*ResourceResult, bool, error) {
+	if !identity.Browser || identity.Role != support.RoleResponder {
+		return nil, false, support.ErrUnauthorized
+	}
+	resource, claimed, err := s.repository.TerminalResource(ctx, identity)
+	if err != nil {
+		return nil, false, err
+	}
+	return fromDomainResource(resource), claimed, nil
+}
+
+// ConsoleState is read under the business transaction's locks. Human/session
+// eligibility and vehicle authority remain separate from device identity.
+type ConsoleState struct {
+	Resource                                                       *domain.Resource
+	Identity                                                       support.Identity
+	ClaimedResourceID                                              *uuid.UUID
+	SessionValid, SessionLocked, PreviousControllerLive, Requested bool
+	AcceptedBy                                                     *uuid.UUID
+}
+
+func ValidateConsole(operation support.ConsoleOperation, evidence support.DeviceEvidence, state ConsoleState) error {
+	if !state.SessionValid {
+		return ErrUnauthenticated
+	}
+	if state.SessionLocked {
+		return ErrSessionLocked
+	}
+	if state.Identity.SubjectID != operation.Identity.SubjectID || state.Identity.Role != operation.Identity.Role || state.Identity.AgencyID != operation.Identity.AgencyID {
+		return support.ErrUnauthorized
+	}
+	if operation.Mode == "dispatch" {
+		return nil
+	}
+	r := state.Resource
+	if state.Identity.Role != support.RoleResponder || r == nil || r.ArchivedAtUTC != nil || !r.IsOperational || r.AgencyID != state.Identity.AgencyID || r.TailscaleNodeID == nil || evidence.NodeID == "" || *r.TailscaleNodeID != evidence.NodeID {
+		return support.ErrUnauthorized
+	}
+	if state.AcceptedBy != nil && *state.AcceptedBy != state.Identity.SubjectID {
+		return support.ErrUnauthorized
+	}
+	if operation.Mode == "claim" {
+		if r.MannedByUserID != nil && *r.MannedByUserID != state.Identity.SubjectID && (state.Requested || state.AcceptedBy != nil || state.PreviousControllerLive) {
+			return support.ErrConsoleConflict
+		}
+		return nil
+	}
+	if r.MannedByUserID == nil || *r.MannedByUserID != state.Identity.SubjectID || state.ClaimedResourceID == nil || *state.ClaimedResourceID != uuid.UUID(r.ID) {
+		return support.ErrUnauthorized
+	}
+	return nil
 }
 
 func (s ResourceService) GetOperationalResource(ctx context.Context, identity support.Identity, id uuid.UUID) (_ *ResourceResult, err error) {
@@ -203,5 +262,5 @@ func fromDomainResource(resource *domain.Resource) *ResourceResult {
 	if resource.IsOperational {
 		operationalStatus = "operational"
 	}
-	return &ResourceResult{ID: uuid.UUID(resource.ID), AgencyID: resource.AgencyID, DisplayName: resource.DisplayName, CanonicalType: resource.CanonicalType, Availability: availability, OperationalStatus: operationalStatus, MannedByUserID: resource.MannedByUserID, Attributes: attributes, CreatedAtUTC: resource.CreatedAtUTC, UpdatedAtUTC: resource.UpdatedAtUTC}
+	return &ResourceResult{ID: uuid.UUID(resource.ID), AgencyID: resource.AgencyID, DisplayName: resource.DisplayName, CanonicalType: resource.CanonicalType, Availability: availability, OperationalStatus: operationalStatus, MannedByUserID: resource.MannedByUserID, TailscaleNodeID: resource.TailscaleNodeID, Attributes: attributes, CreatedAtUTC: resource.CreatedAtUTC, UpdatedAtUTC: resource.UpdatedAtUTC}
 }

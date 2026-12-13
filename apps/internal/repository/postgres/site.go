@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"time"
@@ -9,8 +10,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type SiteRepository struct {
@@ -87,7 +90,7 @@ func (r *SiteRepository) ListResources(ctx context.Context, filter domain.SiteRe
 }
 
 func (r *SiteRepository) GetResource(ctx context.Context, id domain.ResourceID, agencyID uuid.UUID, includeArchived bool) (*domain.Resource, error) {
-	query := r.db.WithContext(ctx).Where("id = ? AND agency_id = ?", uuid.UUID(id), agencyID)
+	query := dbFromContext(ctx, r.db).WithContext(ctx).Where("id = ? AND agency_id = ?", uuid.UUID(id), agencyID)
 	if !includeArchived {
 		query = query.Where("archived_at_utc IS NULL")
 	}
@@ -106,8 +109,16 @@ func (r *SiteRepository) CreateResource(ctx context.Context, input *domain.Creat
 	if err != nil {
 		return nil, err
 	}
-	row := resourceRow{ID: uuid.UUID(resource.ID), AgencyID: resource.AgencyID, DisplayName: resource.DisplayName, CanonicalType: resource.CanonicalType, IsAvailable: resource.IsAvailable, IsOperational: resource.IsOperational, Attributes: resource.Attributes}
-	if err := r.db.WithContext(ctx).Create(&row).Error; err != nil {
+	row := resourceRow{ID: uuid.UUID(resource.ID), AgencyID: resource.AgencyID, DisplayName: resource.DisplayName, CanonicalType: resource.CanonicalType, IsAvailable: resource.IsAvailable, IsOperational: resource.IsOperational, Attributes: resource.Attributes, TailscaleNodeID: resource.TailscaleNodeID}
+	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockResourceAdmin(ctx, tx, resource.AgencyID); err != nil {
+			return err
+		}
+		return tx.Create(&row).Error
+	}); err != nil {
+		if terminalAssociationConflict(err) {
+			return nil, support.ErrConsoleConflict
+		}
 		return nil, err
 	}
 	return r.GetResource(ctx, resource.ID, resource.AgencyID, true)
@@ -115,62 +126,115 @@ func (r *SiteRepository) CreateResource(ctx context.Context, input *domain.Creat
 
 func (r *SiteRepository) PatchResource(ctx context.Context, input *domain.PatchResourceDom) (*domain.Resource, error) {
 	var row resourceRow
-	if err := r.db.WithContext(ctx).Where("id = ?", uuid.UUID(input.ID)).Take(&row).Error; err != nil {
+	actor, _ := support.IdentityFromContext(ctx)
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockResourceAdmin(ctx, tx, actor.AgencyID); err != nil {
+			return err
+		}
+		if err := tx.Where("id = ? AND agency_id = ?", uuid.UUID(input.ID), actor.AgencyID).Clauses(clause.Locking{Strength: "UPDATE"}).Take(&row).Error; err != nil {
+			return err
+		}
+		updated, err := domain.PatchResource(input, rowToResource(row))
+		if err != nil {
+			return err
+		}
+		updates := map[string]any{"updated_at_utc": gorm.Expr("clock_timestamp()")}
+		if input.DisplayName.Set {
+			updates["display_name"] = updated.DisplayName
+		}
+		if input.CanonicalType.Set {
+			updates["canonical_type"] = updated.CanonicalType
+		}
+		if input.IsOperational.Set {
+			updates["is_operational"] = updated.IsOperational
+		}
+		if input.Attributes.Set {
+			updates["attributes"] = updated.Attributes
+		}
+		if input.TailscaleNodeID.Set {
+			updates["tailscale_node_id"] = updated.TailscaleNodeID
+		}
+		changed := (row.TailscaleNodeID == nil) != (updated.TailscaleNodeID == nil) || row.TailscaleNodeID != nil && updated.TailscaleNodeID != nil && *row.TailscaleNodeID != *updated.TailscaleNodeID
+		if changed || !updated.IsOperational {
+			if err := clearConsoleClaims(tx, row.ID); err != nil {
+				return err
+			}
+		}
+		return tx.Model(&resourceRow{}).Where("id = ?", row.ID).Updates(updates).Error
+	})
+	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, domain.ErrResourceNotFound
 		}
-		return nil, err
-	}
-	updated, err := domain.PatchResource(input, rowToResource(row))
-	if err != nil {
-		return nil, err
-	}
-	updates := map[string]any{"updated_at_utc": time.Now().UTC()}
-	if input.DisplayName.Set {
-		updates["display_name"] = updated.DisplayName
-	}
-	if input.CanonicalType.Set {
-		updates["canonical_type"] = updated.CanonicalType
-	}
-	if input.IsOperational.Set {
-		updates["is_operational"] = updated.IsOperational
-	}
-	if input.Attributes.Set {
-		updates["attributes"] = updated.Attributes
-	}
-	if err := r.db.WithContext(ctx).Table("resources").Where("id = ?", uuid.UUID(input.ID)).Updates(updates).Error; err != nil {
+		if terminalAssociationConflict(err) {
+			return nil, support.ErrConsoleConflict
+		}
 		return nil, err
 	}
 	return r.GetResource(ctx, input.ID, row.AgencyID, true)
 }
 
 func (r *SiteRepository) ArchiveResource(ctx context.Context, id domain.ResourceID, agencyID uuid.UUID) (*domain.Resource, error) {
-	resource, err := r.GetResource(ctx, id, agencyID, true)
-	if err != nil {
-		return nil, err
+	return r.setResourceArchived(ctx, id, agencyID, true)
+}
+func (r *SiteRepository) RestoreResource(ctx context.Context, id domain.ResourceID, agencyID uuid.UUID) (*domain.Resource, error) {
+	return r.setResourceArchived(ctx, id, agencyID, false)
+}
+
+func (r *SiteRepository) setResourceArchived(ctx context.Context, id domain.ResourceID, agencyID uuid.UUID, archive bool) (*domain.Resource, error) {
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockResourceAdmin(ctx, tx, agencyID); err != nil {
+			return err
+		}
+		var row resourceRow
+		if err := tx.Where("id = ? AND agency_id = ?", uuid.UUID(id), agencyID).Clauses(clause.Locking{Strength: "UPDATE"}).Take(&row).Error; err != nil {
+			return err
+		}
+		if err := clearConsoleClaims(tx, row.ID); err != nil {
+			return err
+		}
+		updates := map[string]any{"archived_at_utc": nil, "updated_at_utc": gorm.Expr("clock_timestamp()")}
+		if archive {
+			updates["archived_at_utc"] = gorm.Expr("clock_timestamp()")
+			updates["is_operational"] = false
+		}
+		return tx.Model(&resourceRow{}).Where("id = ?", row.ID).Updates(updates).Error
+	})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, domain.ErrResourceNotFound
 	}
-	updated, err := domain.ArchiveResource(resource, time.Now().UTC())
 	if err != nil {
-		return nil, err
-	}
-	if err = r.db.WithContext(ctx).Table("resources").Where("id = ? AND agency_id = ?", uuid.UUID(id), agencyID).Updates(map[string]any{"archived_at_utc": updated.ArchivedAtUTC, "is_operational": false, "updated_at_utc": time.Now().UTC()}).Error; err != nil {
 		return nil, err
 	}
 	return r.GetResource(ctx, id, agencyID, true)
 }
-func (r *SiteRepository) RestoreResource(ctx context.Context, id domain.ResourceID, agencyID uuid.UUID) (*domain.Resource, error) {
-	resource, err := r.GetResource(ctx, id, agencyID, true)
-	if err != nil {
-		return nil, err
+
+func lockResourceAdmin(ctx context.Context, tx *gorm.DB, agency uuid.UUID) error {
+	actor, ok := support.IdentityFromContext(ctx)
+	if !ok || actor.AgencyID != agency || actor.Role != support.RoleSiteAdministrator {
+		return support.ErrUnauthorized
 	}
-	updated, err := domain.RestoreResource(resource)
-	if err != nil {
-		return nil, err
+	var id uuid.UUID
+	err := tx.Raw("SELECT id FROM users WHERE id=? AND agency_id=? AND role='site_administrator' AND archived_at_utc IS NULL AND NOT browser_login_blocked FOR SHARE", actor.SubjectID, agency).Row().Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return support.ErrUnauthorized
 	}
-	if err = r.db.WithContext(ctx).Table("resources").Where("id = ? AND agency_id = ?", uuid.UUID(id), agencyID).Updates(map[string]any{"archived_at_utc": updated.ArchivedAtUTC, "updated_at_utc": time.Now().UTC()}).Error; err != nil {
-		return nil, err
+	return err
+}
+
+// Every caller holds the resource lock first. Order session locks identically to
+// console mutations; restoration and association round trips never restore grants.
+func clearConsoleClaims(tx *gorm.DB, id uuid.UUID) error {
+	var hashes []struct{ TokenHash []byte }
+	if err := tx.Table("auth.sessions").Select("token_hash").Where("claimed_resource_id = ?", id).Order("token_hash").Clauses(clause.Locking{Strength: "UPDATE"}).Find(&hashes).Error; err != nil {
+		return err
 	}
-	return r.GetResource(ctx, id, agencyID, true)
+	return tx.Table("auth.sessions").Where("claimed_resource_id = ?", id).Update("claimed_resource_id", nil).Error
+}
+
+func terminalAssociationConflict(err error) bool {
+	var state interface{ SQLState() string }
+	return errors.As(err, &state) && state.SQLState() == "23505"
 }
 
 func (r *SiteRepository) ListOperators(ctx context.Context, filter domain.SiteOperatorFilter) ([]*domain.Operator, *domain.OperatorCursor, error) {

@@ -107,7 +107,7 @@ services:
       DEV_RESPONDER_PASSWORD: ${DEV_RESPONDER_PASSWORD:?Set a synthetic responder password}
       DEV_CALLTAKER_PASSWORD: ${DEV_CALLTAKER_PASSWORD:?Set a synthetic call-taker password}
       DEV_SITEADMIN_PASSWORD: ${DEV_SITEADMIN_PASSWORD:?Set a synthetic site administrator password}
-    volumes: [./keycloak/emergency-realm.json:/opt/keycloak/data/import/emergency-realm.json:ro]
+    volumes: [./keycloak/config/emergency-realm.json:/opt/keycloak/data/import/emergency-realm.json:ro]
     networks: [keycloak-db, services]
     depends_on:
       keycloak-postgres: {condition: service_healthy}
