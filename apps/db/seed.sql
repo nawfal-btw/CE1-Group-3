@@ -179,3 +179,79 @@ ON CONFLICT (id) DO UPDATE SET
     joined_at_utc = EXCLUDED.joined_at_utc,
     left_at_utc = EXCLUDED.left_at_utc,
     removed_by_user_id = EXCLUDED.removed_by_user_id;
+
+-- Fifteen extra resources so the dispatcher's resource table has realistic data to sort and
+-- filter. Dana's dispatch centre sees Fire Aalborg and Region Nord EMS (coalition 1); the two police
+-- units are visible only to EMS and police users. Ten are operational and manned (requestable), three
+-- unmanned and two out of service. Each manned resource needs its own responder, because one user
+-- can staff only one terminal (resources_one_manned_terminal_per_user_idx). These responders have no
+-- Keycloak login: they only crew the vehicles.
+INSERT INTO users (id, agency_id, name, role, archived_at_utc, created_at_utc, updated_at_utc) VALUES
+    ('e0000000-0000-0000-0000-000000000010', 'a0000000-0000-0000-0000-000000000001', 'Mads Firefighter', 'responder', NULL, '2026-01-04 08:00:00+00', '2026-01-04 08:00:00+00'),
+    ('e0000000-0000-0000-0000-000000000011', 'a0000000-0000-0000-0000-000000000001', 'Ida Firefighter', 'responder', NULL, '2026-01-04 08:01:00+00', '2026-01-04 08:01:00+00'),
+    ('e0000000-0000-0000-0000-000000000012', 'a0000000-0000-0000-0000-000000000001', 'Jonas Firefighter', 'responder', NULL, '2026-01-04 08:02:00+00', '2026-01-04 08:02:00+00'),
+    ('e0000000-0000-0000-0000-000000000013', 'a0000000-0000-0000-0000-000000000001', 'Clara Hazmat Technician', 'responder', NULL, '2026-01-04 08:03:00+00', '2026-01-04 08:03:00+00'),
+    ('e0000000-0000-0000-0000-000000000014', 'a0000000-0000-0000-0000-000000000001', 'Victor Station Officer', 'responder', NULL, '2026-01-04 08:04:00+00', '2026-01-04 08:04:00+00'),
+    ('e0000000-0000-0000-0000-000000000015', 'a0000000-0000-0000-0000-000000000002', 'Astrid Paramedic', 'responder', NULL, '2026-01-04 08:05:00+00', '2026-01-04 08:05:00+00'),
+    ('e0000000-0000-0000-0000-000000000016', 'a0000000-0000-0000-0000-000000000002', 'William Paramedic', 'responder', NULL, '2026-01-04 08:06:00+00', '2026-01-04 08:06:00+00'),
+    ('e0000000-0000-0000-0000-000000000017', 'a0000000-0000-0000-0000-000000000002', 'Karla Emergency Doctor', 'responder', NULL, '2026-01-04 08:07:00+00', '2026-01-04 08:07:00+00'),
+    ('e0000000-0000-0000-0000-000000000018', 'a0000000-0000-0000-0000-000000000002', 'Oscar EMT', 'responder', NULL, '2026-01-04 08:08:00+00', '2026-01-04 08:08:00+00'),
+    ('e0000000-0000-0000-0000-000000000019', 'a0000000-0000-0000-0000-000000000003', 'Sara Police Officer', 'responder', NULL, '2026-01-04 08:09:00+00', '2026-01-04 08:09:00+00')
+ON CONFLICT (id) DO UPDATE SET
+    agency_id = EXCLUDED.agency_id,
+    name = EXCLUDED.name,
+    role = EXCLUDED.role,
+    archived_at_utc = EXCLUDED.archived_at_utc,
+    updated_at_utc = EXCLUDED.updated_at_utc;
+
+INSERT INTO resources (id, agency_id, display_name, canonical_type, is_available, is_operational, manned_by_user_id, attributes, archived_at_utc, created_at_utc, updated_at_utc) VALUES
+    -- Fire Aalborg
+    ('b0000000-0000-0000-0000-000000000101', 'a0000000-0000-0000-0000-000000000001', 'Engine A3', 'fire_engine', true, true, 'e0000000-0000-0000-0000-000000000010', '{"radioCallsign":"ENGINE-A3","waterLitres":3000,"crewSeats":6}', NULL, '2026-01-05 08:00:00+00', '2026-01-05 08:00:00+00'),
+    ('b0000000-0000-0000-0000-000000000102', 'a0000000-0000-0000-0000-000000000001', 'Engine B1', 'fire_engine', true, true, 'e0000000-0000-0000-0000-000000000011', '{"radioCallsign":"ENGINE-B1","waterLitres":2500,"crewSeats":6}', NULL, '2026-01-05 08:01:00+00', '2026-01-05 08:01:00+00'),
+    ('b0000000-0000-0000-0000-000000000103', 'a0000000-0000-0000-0000-000000000001', 'Ladder B2', 'ladder_truck', true, true, 'e0000000-0000-0000-0000-000000000012', '{"radioCallsign":"LADDER-B2","ladderMetres":42}', NULL, '2026-01-05 08:02:00+00', '2026-01-05 08:02:00+00'),
+    ('b0000000-0000-0000-0000-000000000104', 'a0000000-0000-0000-0000-000000000001', 'Hazmat Unit 1', 'hazmat_unit', true, true, 'e0000000-0000-0000-0000-000000000013', '{"radioCallsign":"HAZMAT-1","decontaminationTent":true,"gasDetectors":4}', NULL, '2026-01-05 08:03:00+00', '2026-01-05 08:03:00+00'),
+    ('b0000000-0000-0000-0000-000000000105', 'a0000000-0000-0000-0000-000000000001', 'Command Car F1', 'command_vehicle', true, true, 'e0000000-0000-0000-0000-000000000014', '{"radioCallsign":"COMMAND-F1","droneOnBoard":true}', NULL, '2026-01-05 08:04:00+00', '2026-01-05 08:04:00+00'),
+    ('b0000000-0000-0000-0000-000000000106', 'a0000000-0000-0000-0000-000000000001', 'Water Tanker 5', 'water_tanker', true, true, NULL, '{"radioCallsign":"TANKER-5","waterLitres":12000}', NULL, '2026-01-05 08:05:00+00', '2026-01-05 08:05:00+00'),
+    ('b0000000-0000-0000-0000-000000000107', 'a0000000-0000-0000-0000-000000000001', 'Rescue Unit R1', 'rescue_unit', true, false, NULL, '{"radioCallsign":"RESCUE-R1","hydraulicCutters":true,"maintenanceReason":"cutter pump replacement"}', NULL, '2026-01-05 08:06:00+00', '2026-01-05 08:06:00+00'),
+    -- Region Nord EMS
+    ('b0000000-0000-0000-0000-000000000108', 'a0000000-0000-0000-0000-000000000002', 'Ambulance 21', 'ambulance', true, true, 'e0000000-0000-0000-0000-000000000015', '{"radioCallsign":"AMB-21","advancedLifeSupport":true}', NULL, '2026-01-05 08:07:00+00', '2026-01-05 08:07:00+00'),
+    ('b0000000-0000-0000-0000-000000000109', 'a0000000-0000-0000-0000-000000000002', 'Ambulance 22', 'ambulance', true, true, 'e0000000-0000-0000-0000-000000000016', '{"radioCallsign":"AMB-22","advancedLifeSupport":false}', NULL, '2026-01-05 08:08:00+00', '2026-01-05 08:08:00+00'),
+    ('b0000000-0000-0000-0000-000000000110', 'a0000000-0000-0000-0000-000000000002', 'Mobile ICU 1', 'mobile_icu', true, true, 'e0000000-0000-0000-0000-000000000017', '{"radioCallsign":"ICU-1","doctorOnBoard":true,"ventilator":true}', NULL, '2026-01-05 08:09:00+00', '2026-01-05 08:09:00+00'),
+    ('b0000000-0000-0000-0000-000000000111', 'a0000000-0000-0000-0000-000000000002', 'Rapid Response 3', 'rapid_response', true, true, 'e0000000-0000-0000-0000-000000000018', '{"radioCallsign":"RR-3","doctorOnBoard":false}', NULL, '2026-01-05 08:10:00+00', '2026-01-05 08:10:00+00'),
+    ('b0000000-0000-0000-0000-000000000112', 'a0000000-0000-0000-0000-000000000002', 'Patient Transport 4', 'patient_transport', true, true, NULL, '{"radioCallsign":"PT-4","wheelchairAccessible":true}', NULL, '2026-01-05 08:11:00+00', '2026-01-05 08:11:00+00'),
+    ('b0000000-0000-0000-0000-000000000113', 'a0000000-0000-0000-0000-000000000002', 'Ambulance 23', 'ambulance', true, false, NULL, '{"radioCallsign":"AMB-23","maintenanceReason":"brake service"}', NULL, '2026-01-05 08:12:00+00', '2026-01-05 08:12:00+00'),
+    -- North Jutland Police (not visible to the dispatch centre)
+    ('b0000000-0000-0000-0000-000000000114', 'a0000000-0000-0000-0000-000000000003', 'Patrol Car 9', 'police_car', true, true, 'e0000000-0000-0000-0000-000000000019', '{"radioCallsign":"PATROL-9"}', NULL, '2026-01-05 08:13:00+00', '2026-01-05 08:13:00+00'),
+    ('b0000000-0000-0000-0000-000000000115', 'a0000000-0000-0000-0000-000000000003', 'K9 Unit 2', 'k9_unit', true, true, NULL, '{"radioCallsign":"K9-2","dogs":1}', NULL, '2026-01-05 08:14:00+00', '2026-01-05 08:14:00+00')
+ON CONFLICT (id) DO UPDATE SET
+    agency_id = EXCLUDED.agency_id,
+    display_name = EXCLUDED.display_name,
+    canonical_type = EXCLUDED.canonical_type,
+    is_available = EXCLUDED.is_available,
+    is_operational = EXCLUDED.is_operational,
+    manned_by_user_id = EXCLUDED.manned_by_user_id,
+    attributes = EXCLUDED.attributes,
+    archived_at_utc = EXCLUDED.archived_at_utc,
+    updated_at_utc = EXCLUDED.updated_at_utc;
+
+-- Positions around Aalborg (and one police car further out), reported this morning.
+INSERT INTO resource_locations (resource_id, latitude, longitude, recorded_at_utc) VALUES
+    ('b0000000-0000-0000-0000-000000000101', 57.0565, 9.9380, '2026-12-13 07:40:00+00'),
+    ('b0000000-0000-0000-0000-000000000102', 57.0230, 9.8800, '2026-12-13 07:42:00+00'),
+    ('b0000000-0000-0000-0000-000000000103', 57.0610, 9.9050, '2026-12-13 07:45:00+00'),
+    ('b0000000-0000-0000-0000-000000000104', 57.0350, 9.9700, '2026-12-13 07:30:00+00'),
+    ('b0000000-0000-0000-0000-000000000105', 57.0475, 9.9190, '2026-12-13 07:50:00+00'),
+    ('b0000000-0000-0000-0000-000000000106', 57.0700, 9.8600, '2026-12-13 06:55:00+00'),
+    ('b0000000-0000-0000-0000-000000000107', 57.0400, 9.9000, '2026-12-12 16:00:00+00'),
+    ('b0000000-0000-0000-0000-000000000108', 57.0505, 9.9260, '2026-12-13 07:55:00+00'),
+    ('b0000000-0000-0000-0000-000000000109', 57.0180, 9.9600, '2026-12-13 07:35:00+00'),
+    ('b0000000-0000-0000-0000-000000000110', 57.0420, 9.9450, '2026-12-13 07:20:00+00'),
+    ('b0000000-0000-0000-0000-000000000111', 57.0600, 9.9700, '2026-12-13 07:48:00+00'),
+    ('b0000000-0000-0000-0000-000000000112', 57.0330, 9.9150, '2026-12-13 07:10:00+00'),
+    ('b0000000-0000-0000-0000-000000000113', 57.0465, 9.9290, '2026-12-11 12:00:00+00'),
+    ('b0000000-0000-0000-0000-000000000114', 57.0900, 9.9500, '2026-12-13 07:58:00+00'),
+    ('b0000000-0000-0000-0000-000000000115', 57.0380, 9.9550, '2026-12-13 07:25:00+00')
+ON CONFLICT (resource_id) DO UPDATE SET
+    latitude = EXCLUDED.latitude,
+    longitude = EXCLUDED.longitude,
+    recorded_at_utc = EXCLUDED.recorded_at_utc;
