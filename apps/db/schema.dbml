@@ -116,7 +116,7 @@ Table assignments {
   id               uuid        [pk, default: `gen_random_uuid()`]
   incident_id      uuid        [not null]
   resource_id      uuid        [not null]
-  operator_id      uuid        [note: 'The user crewing the resource on this assignment, if known']
+  operator_id      uuid        [note: 'The responder assigned to this resource request, if known']
   status           text        [not null, default: 'requested', note: "'requested' | 'accepted' | 'rejected' | 'cancelled' | 'completed'"]
   requested_by     uuid        [not null, note: 'The dispatcher who asked for the resource']
   requested_at_utc timestamptz [not null, default: `now()`]

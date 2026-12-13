@@ -69,14 +69,14 @@ func operationRoutes(mux *http.ServeMux, h Handler) {
 	mux.HandleFunc("GET /api/v1/ops/incidents", h.incidentHandler.listIncidents)
 	mux.HandleFunc("POST /api/v1/ops/incidents", h.incidentHandler.createIncident)
 
-	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentID}", h.incidentHandler.getIncident)
-	mux.HandleFunc("PATCH /api/v1/ops/incidents/{incidentID}", h.incidentHandler.patchIncident)
+	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentId}", h.incidentHandler.getIncident)
+	mux.HandleFunc("PATCH /api/v1/ops/incidents/{incidentId}", h.incidentHandler.patchIncident)
 
-	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentID}/resolve", h.incidentHandler.resolveIncident)
-	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentID}/cancel", h.incidentHandler.cancelIncident)
-	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentID}/close", h.incidentHandler.closeIncident)
-	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentID}/assignments", h.assignmentHandler.listIncidentAssignments)
-	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentID}/assignments", h.assignmentHandler.requestAssignment)
+	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/resolve", h.incidentHandler.resolveIncident)
+	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/cancel", h.incidentHandler.cancelIncident)
+	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/close", h.incidentHandler.closeIncident)
+	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentId}/assignments", h.assignmentHandler.listIncidentAssignments)
+	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/assignments", h.assignmentHandler.requestAssignment)
 
 	// Assignments
 	mux.HandleFunc("GET /api/v1/ops/assignments", h.assignmentHandler.listAssignments)
@@ -86,9 +86,6 @@ func operationRoutes(mux *http.ServeMux, h Handler) {
 	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/reject", h.assignmentHandler.rejectAssignment)
 	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/cancel", h.assignmentHandler.cancelAssignment)
 	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/complete", h.assignmentHandler.completeAssignment)
-	mux.HandleFunc("GET /api/v1/ops/assignments/{assignmentId}/crew", h.assignmentHandler.listAssignmentCrew)
-	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/crew", h.assignmentHandler.addAssignmentCrewMember)
-	mux.HandleFunc("DELETE /api/v1/ops/assignments/{assignmentId}/crew/{userId}", h.assignmentHandler.removeAssignmentCrewMember)
 
 	// Operational agency views
 	mux.HandleFunc("GET /api/v1/ops/agencies", h.agencyHandler.listVisibleAgencies)
@@ -165,13 +162,13 @@ func (h Handler) getUserProfile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	coalitions := make([]coalitionResponse, len(currentUser.AgencyCoalitions))
-	for i, coalition := range currentUser.AgencyCoalitions {
-		coalitions[i] = coalitionResponse{CoalitionID: coalition.CoalitionID, CoalitionName: coalition.CoalitionName}
+	coalitions := make([]coalitionResponse, len(currentUser.Coalitions))
+	for i, coalition := range currentUser.Coalitions {
+		coalitions[i] = coalitionResponse{CoalitionID: coalition.ID, CoalitionName: coalition.Name}
 	}
 	writeJSON(w, http.StatusOK, meResponse{
-		UserName:         currentUser.UserName,
-		UserID:           currentUser.UserID,
+		UserName:         currentUser.Name,
+		UserID:           currentUser.ID,
 		Role:             currentUser.Role,
 		AgencyName:       currentUser.AgencyName,
 		AgencyID:         currentUser.AgencyID,

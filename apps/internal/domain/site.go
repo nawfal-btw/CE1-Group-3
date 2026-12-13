@@ -29,8 +29,6 @@ type PatchResourceDom struct {
 type SiteResourceFilter struct {
 	AgencyID        uuid.UUID
 	IncludeArchived bool
-	Limit           int
-	Cursor          *ResourceCursor
 }
 
 type CreateOperatorDom struct {
@@ -48,8 +46,6 @@ type PatchOperatorDom struct {
 type SiteOperatorFilter struct {
 	AgencyID        uuid.UUID
 	IncludeArchived bool
-	Limit           int
-	Cursor          *OperatorCursor
 }
 
 type PatchAgencyDom struct {

@@ -209,13 +209,13 @@ func (r *IncidentRepository) GetIncidentOptions(ctx context.Context) (options do
 	return options, nil
 }
 
-func (r *IncidentRepository) ListIncidents(ctx context.Context, filter domain.ListIncidentsDom) (incidents []*domain.Incident, nextCursor *domain.IncidentCursor, err error) {
+func (r *IncidentRepository) ListIncidents(ctx context.Context, filter domain.ListIncidentsDom) (incidents []*domain.Incident, err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.ListIncidents")
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
 	query, visible := r.incidentVisibilityQuery(ctx, filter.Scope)
 	if !visible {
-		return []*domain.Incident{}, nil, nil
+		return []*domain.Incident{}, nil
 	}
 
 	if len(filter.Statuses) > 0 {
@@ -230,24 +230,15 @@ func (r *IncidentRepository) ListIncidents(ctx context.Context, filter domain.Li
 	if len(filter.Types) > 0 {
 		query = query.Where("i.incident_type IN ?", filter.Types)
 	}
-	if filter.Cursor != nil {
-		query = query.Where("(i.created_at_utc, i.id) < (?, ?)", filter.Cursor.CreatedAtUTC, uuid.UUID(filter.Cursor.ID))
-	}
-
 	var rows []incidentRow
-	if err = query.Order("i.created_at_utc DESC, i.id DESC").Limit(filter.Limit + 1).Find(&rows).Error; err != nil {
-		return nil, nil, err
-	}
-	if len(rows) > filter.Limit {
-		rows = rows[:filter.Limit]
-		last := rows[len(rows)-1]
-		nextCursor = &domain.IncidentCursor{CreatedAtUTC: last.CreatedAtUTC.UTC(), ID: domain.IncidentID(last.ID)}
+	if err = query.Order("i.created_at_utc DESC, i.id DESC").Find(&rows).Error; err != nil {
+		return nil, err
 	}
 	incidents = make([]*domain.Incident, len(rows))
 	for i, row := range rows {
 		incidents[i] = rowToIncident(row)
 	}
-	return incidents, nextCursor, nil
+	return incidents, nil
 }
 
 func (r *IncidentRepository) incidentVisibilityQuery(ctx context.Context, scope domain.IncidentVisibilityScope) (*gorm.DB, bool) {
@@ -266,13 +257,8 @@ func (r *IncidentRepository) incidentVisibilityQuery(ctx context.Context, scope 
 		visibility = append(visibility, `EXISTS (
 			SELECT 1 FROM assignments a
 			WHERE a.incident_id = i.id AND a.status = 'accepted' AND a.accepted_by_user_id = ?
-		) OR EXISTS (
-			SELECT 1 FROM assignment_crew_members cm
-			JOIN assignments a ON a.id = cm.assignment_id
-			WHERE a.incident_id = i.id AND a.status = 'accepted'
-			AND cm.user_id = ? AND cm.left_at_utc IS NULL
 		)`)
-		visibilityArgs = append(visibilityArgs, scope.UserID, scope.UserID)
+		visibilityArgs = append(visibilityArgs, scope.UserID)
 	}
 	if len(visibility) == 0 {
 		return query, false

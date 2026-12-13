@@ -20,13 +20,6 @@ type Option[T any] struct {
 	Set   bool
 }
 
-// paginationRequest contains the collection controls shared by every list endpoint.
-// The handler is responsible for decoding the query string and enforcing its bounds.
-type paginationRequest struct {
-	Limit  *int    `json:"limit"`
-	Cursor *string `json:"cursor"`
-}
-
 func (field *Option[T]) UnmarshalJSON(data []byte) error {
 	field.Set = true
 	if string(data) == "null" {
@@ -68,7 +61,7 @@ func toAppOpt[T any](field Option[T]) application.Option[T] {
 func pathUUID(r *http.Request, name string) (uuid.UUID, error) {
 	id, err := uuid.Parse(r.PathValue(name))
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("invalid %s: must be a UUID", name)
+		return uuid.Nil, fmt.Errorf("%w: invalid %s: must be a UUID", errBadRequest, name)
 	}
 	return id, nil
 }

@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
+	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
 	"log/slog"
@@ -26,8 +27,7 @@ type operatorResponse struct {
 }
 
 type operatorListResponse struct {
-	Operators  []operatorResponse `json:"operators"`
-	NextCursor *string            `json:"nextCursor"`
+	Operators []operatorResponse `json:"operators"`
 }
 
 func NewOperatorHandler(operatorService *application.OperatorService, logger *slog.Logger, tracer trace.Tracer) *OperatorHandler {
@@ -49,7 +49,7 @@ func (h OperatorHandler) listVisibleOperators(w http.ResponseWriter, r *http.Req
 		writeError(w, err)
 		return
 	}
-	response := operatorListResponse{Operators: make([]operatorResponse, len(result.Operators)), NextCursor: result.NextCursor}
+	response := operatorListResponse{Operators: make([]operatorResponse, len(result.Operators))}
 	for i, operator := range result.Operators {
 		response.Operators[i] = toOperatorResponse(operator)
 	}
@@ -71,7 +71,7 @@ func (h OperatorHandler) getOperationalOperator(w http.ResponseWriter, r *http.R
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toOperatorResponse(*operator))
+	writeJSON(w, http.StatusOK, toOperatorResponse(operator))
 }
 
 func (h OperatorHandler) getActiveAssignment(w http.ResponseWriter, r *http.Request) {
@@ -89,15 +89,11 @@ func (h OperatorHandler) getActiveAssignment(w http.ResponseWriter, r *http.Requ
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toAssignmentResponse(assignment))
+	writeJSON(w, http.StatusOK, assignment)
 }
 
 func operatorListCommand(r *http.Request) (application.ListOperatorsCommand, error) {
-	limit, cursor, err := agencyPagination(r)
-	if err != nil {
-		return application.ListOperatorsCommand{}, err
-	}
-	command := application.ListOperatorsCommand{Roles: queryValues(r.URL.Query()["role"]), Limit: limit, Cursor: cursor}
+	command := application.ListOperatorsCommand{Roles: queryValues(r.URL.Query()["role"])}
 	if value := r.URL.Query().Get("agencyId"); value != "" {
 		id, err := uuid.Parse(value)
 		if err != nil {
@@ -119,6 +115,10 @@ func operatorIdentity(w http.ResponseWriter, r *http.Request) (support.Identity,
 	return identity, ok
 }
 
-func toOperatorResponse(operator application.OperatorResult) operatorResponse {
-	return operatorResponse{ID: operator.ID, Name: operator.Name, Role: operator.Role, AgencyID: operator.AgencyID, Availability: operator.Availability}
+func toOperatorResponse(operator *domain.Operator) operatorResponse {
+	availability := "unavailable"
+	if operator.IsAvailable {
+		availability = "available"
+	}
+	return operatorResponse{ID: operator.ID, Name: operator.Name, Role: operator.Role, AgencyID: operator.AgencyID, Availability: availability}
 }

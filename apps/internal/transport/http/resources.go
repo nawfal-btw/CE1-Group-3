@@ -7,11 +7,11 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
+	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -36,8 +36,7 @@ type resourceResponse struct {
 }
 
 type resourceListResponse struct {
-	Resources  []resourceResponse `json:"resources"`
-	NextCursor *string            `json:"nextCursor"`
+	Resources []resourceResponse `json:"resources"`
 }
 
 func NewResourceHandler(resourceService *application.ResourceService, logger *slog.Logger, tracer trace.Tracer) *ResourceHandler {
@@ -93,9 +92,9 @@ func (h ResourceHandler) listVisibleResources(w http.ResponseWriter, r *http.Req
 	}
 	response := make([]resourceResponse, len(resources.Resources))
 	for i, resource := range resources.Resources {
-		response[i] = toResourceResponse(&resource)
+		response[i] = toResourceResponse(resource)
 	}
-	writeJSON(w, http.StatusOK, resourceListResponse{Resources: response, NextCursor: resources.NextCursor})
+	writeJSON(w, http.StatusOK, resourceListResponse{Resources: response})
 }
 
 func (h ResourceHandler) manResource(w http.ResponseWriter, r *http.Request) {
@@ -148,15 +147,7 @@ func (h ResourceHandler) unmanResource(w http.ResponseWriter, r *http.Request) {
 
 func toListResourcesCommand(r *http.Request) (application.ListResourcesCommand, error) {
 	query := r.URL.Query()
-	limit := 50
-	if rawLimit := query.Get("limit"); rawLimit != "" {
-		parsed, err := strconv.Atoi(rawLimit)
-		if err != nil {
-			return application.ListResourcesCommand{}, errors.New("limit must be an integer")
-		}
-		limit = parsed
-	}
-	command := application.ListResourcesCommand{Types: queryValues(query["type"]), Limit: limit}
+	command := application.ListResourcesCommand{Types: queryValues(query["type"])}
 	if agencyID := query.Get("agencyId"); agencyID != "" {
 		parsed, err := uuid.Parse(agencyID)
 		if err != nil {
@@ -174,22 +165,31 @@ func toListResourcesCommand(r *http.Request) (application.ListResourcesCommand, 
 	if availability := query.Get("availability"); availability != "" {
 		command.Availability = &availability
 	}
-	if cursor := query.Get("cursor"); cursor != "" {
-		command.Cursor = &cursor
-	}
 	return command, nil
 }
 
-func toResourceResponse(resource *application.ResourceResult) resourceResponse {
+func toResourceResponse(resource *domain.Resource) resourceResponse {
+	attributes := resource.Attributes
+	if len(attributes) == 0 {
+		attributes = json.RawMessage("{}")
+	}
+	availability := "unavailable"
+	if resource.IsAvailable {
+		availability = "available"
+	}
+	operationalStatus := "nonoperational"
+	if resource.IsOperational {
+		operationalStatus = "operational"
+	}
 	return resourceResponse{
-		ID:                resource.ID,
+		ID:                uuid.UUID(resource.ID),
 		AgencyID:          resource.AgencyID,
 		DisplayName:       resource.DisplayName,
 		CanonicalType:     resource.CanonicalType,
-		Availability:      resource.Availability,
-		OperationalStatus: resource.OperationalStatus,
+		Availability:      availability,
+		OperationalStatus: operationalStatus,
 		MannedByUserID:    resource.MannedByUserID,
-		Attributes:        resource.Attributes,
+		Attributes:        attributes,
 		CreatedAtUTC:      resource.CreatedAtUTC,
 		UpdatedAtUTC:      resource.UpdatedAtUTC,
 	}

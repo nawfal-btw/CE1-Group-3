@@ -31,19 +31,12 @@ type ResourceVisibilityScope struct {
 	IncludeCoalitions bool
 }
 
-type ResourceCursor struct {
-	CreatedAtUTC time.Time
-	ID           ResourceID
-}
-
 type ListResourcesDom struct {
 	Scope      ResourceVisibilityScope
 	AgencyID   *uuid.UUID
 	Types      []string
 	Available  *bool
 	IncidentID *uuid.UUID
-	Limit      int
-	Cursor     *ResourceCursor
 }
 
 func SetResourceManning(resource *Resource, userID uuid.UUID) (*Resource, error) {

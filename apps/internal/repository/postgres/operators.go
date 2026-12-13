@@ -58,12 +58,12 @@ func (r *OperatorRepository) GetOperator(ctx context.Context, id uuid.UUID, scop
 	return rowToOperator(row), nil
 }
 
-func (r *OperatorRepository) ListOperators(ctx context.Context, filter domain.ListOperatorsDom) (_ []*domain.Operator, next *domain.OperatorCursor, err error) {
+func (r *OperatorRepository) ListOperators(ctx context.Context, filter domain.ListOperatorsDom) (_ []*domain.Operator, err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.ListOperators")
 	defer func() { support.EndSpan(span, err) }()
 	query, visible := r.visibilityQuery(ctx, filter.Scope)
 	if !visible {
-		return []*domain.Operator{}, nil, nil
+		return []*domain.Operator{}, nil
 	}
 	if filter.AgencyID != nil {
 		query = query.Where("u.agency_id = ?", *filter.AgencyID)
@@ -74,23 +74,15 @@ func (r *OperatorRepository) ListOperators(ctx context.Context, filter domain.Li
 	if filter.Available != nil {
 		query = query.Where("COALESCE(r.is_available, false) = ?", *filter.Available)
 	}
-	if filter.Cursor != nil {
-		query = query.Where("(u.created_at_utc, u.id) < (?, ?)", filter.Cursor.CreatedAtUTC, filter.Cursor.ID)
-	}
 	var rows []operatorRow
-	if err = query.Order("u.created_at_utc DESC, u.id DESC").Limit(filter.Limit + 1).Find(&rows).Error; err != nil {
-		return nil, nil, err
-	}
-	if len(rows) > filter.Limit {
-		rows = rows[:filter.Limit]
-		last := rows[len(rows)-1]
-		next = &domain.OperatorCursor{CreatedAtUTC: last.CreatedAtUTC.UTC(), ID: last.ID}
+	if err = query.Order("u.created_at_utc DESC, u.id DESC").Find(&rows).Error; err != nil {
+		return nil, err
 	}
 	operators := make([]*domain.Operator, len(rows))
 	for i, row := range rows {
 		operators[i] = rowToOperator(row)
 	}
-	return operators, next, nil
+	return operators, nil
 }
 
 func (r *OperatorRepository) GetActiveAssignment(ctx context.Context, operatorID uuid.UUID) (_ *domain.Assignment, err error) {
@@ -99,9 +91,8 @@ func (r *OperatorRepository) GetActiveAssignment(ctx context.Context, operatorID
 	var row assignmentRow
 	err = r.orm.WithContext(ctx).Table("assignments AS a").
 		Joins("JOIN resources AS r ON r.id = a.resource_id").
-		Joins("LEFT JOIN assignment_crew_members AS cm ON cm.assignment_id = a.id AND cm.user_id = ? AND cm.left_at_utc IS NULL", operatorID).
 		Select("a.*, r.agency_id AS resource_agency_id").
-		Where("a.status = ? AND (a.accepted_by_user_id = ? OR cm.id IS NOT NULL)", domain.AssignmentStatusAccepted, operatorID).
+		Where("a.status = ? AND a.accepted_by_user_id = ?", domain.AssignmentStatusAccepted, operatorID).
 		Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, domain.ErrAssignmentNotFound

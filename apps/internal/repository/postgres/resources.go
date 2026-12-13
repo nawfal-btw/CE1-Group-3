@@ -62,12 +62,12 @@ func (r *ResourceRepository) GetResource(ctx context.Context, id domain.Resource
 	return rowToResource(row), nil
 }
 
-func (r *ResourceRepository) ListResources(ctx context.Context, filter domain.ListResourcesDom) (resources []*domain.Resource, nextCursor *domain.ResourceCursor, err error) {
+func (r *ResourceRepository) ListResources(ctx context.Context, filter domain.ListResourcesDom) (resources []*domain.Resource, err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.ListResources")
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 	query, visible := r.resourceVisibilityQuery(ctx, filter.Scope)
 	if !visible {
-		return []*domain.Resource{}, nil, nil
+		return []*domain.Resource{}, nil
 	}
 	if filter.AgencyID != nil {
 		query = query.Where("r.agency_id = ?", *filter.AgencyID)
@@ -84,23 +84,15 @@ func (r *ResourceRepository) ListResources(ctx context.Context, filter domain.Li
 			Where("incident_id = ?", *filter.IncidentID)
 		query = query.Where("r.id IN (?)", assignmentResources)
 	}
-	if filter.Cursor != nil {
-		query = query.Where("(r.created_at_utc, r.id) < (?, ?)", filter.Cursor.CreatedAtUTC, uuid.UUID(filter.Cursor.ID))
-	}
 	var rows []resourceRow
-	if err = query.Order("r.created_at_utc DESC, r.id DESC").Limit(filter.Limit + 1).Find(&rows).Error; err != nil {
-		return nil, nil, err
-	}
-	if len(rows) > filter.Limit {
-		rows = rows[:filter.Limit]
-		last := rows[len(rows)-1]
-		nextCursor = &domain.ResourceCursor{CreatedAtUTC: last.CreatedAtUTC.UTC(), ID: domain.ResourceID(last.ID)}
+	if err = query.Order("r.created_at_utc DESC, r.id DESC").Find(&rows).Error; err != nil {
+		return nil, err
 	}
 	resources = make([]*domain.Resource, len(rows))
 	for i, row := range rows {
 		resources[i] = rowToResource(row)
 	}
-	return resources, nextCursor, nil
+	return resources, nil
 }
 
 func (r *ResourceRepository) SetResourceManning(ctx context.Context, id domain.ResourceID, userID uuid.UUID) (*domain.Resource, error) {

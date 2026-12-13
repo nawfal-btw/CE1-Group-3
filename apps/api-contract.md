@@ -26,9 +26,8 @@ All error responses have this shape:
 | `409` | Invalid incident or assignment state transition |
 | `500` | Unexpected server error: `{ "error": "Internal Server Error" }` |
 
-Collection endpoints return at most `limit` items (default `50`; where validated, range is `1` to
-`100`) and a `nextCursor`. Supply that value as `cursor` to fetch the next page. Repeated query
-parameters and comma-separated values are both accepted for multi-value filters, such as
+Collection endpoints return all matching records. Repeated query parameters and comma-separated
+values are both accepted for multi-value filters, such as
 `status=open&status=in_progress` or `status=open,in_progress`.
 
 ## JSON schemas
@@ -129,18 +128,6 @@ parameters and comma-separated values are both accepted for multi-value filters,
 }
 ```
 
-### Assignment crew member
-
-```json
-{
-  "userId": "uuid",
-  "addedByUserId": "uuid",
-  "joinedAtUtc": "RFC3339 timestamp",
-  "leftAtUtc": "RFC3339 timestamp or null",
-  "removedByUserId": "uuid or null"
-}
-```
-
 ## Identity and options
 
 ### `GET /me`
@@ -171,13 +158,12 @@ Response `200`:
 ### `GET /ops/incidents`
 
 Query parameters: `status` (multi-value, defaults to `open`, `in_progress`, and `cancelled`),
-`agencyId` (UUID), `priority` (multi-value), `type` (multi-value), `limit` (integer, default
-`50`), and `cursor` (string).
+`agencyId` (UUID), `priority` (multi-value), and `type` (multi-value).
 
 Response `200`:
 
 ```json
-{ "incidents": ["Incident"], "nextCursor": "string or null" }
+{ "incidents": ["Incident"] }
 ```
 
 ### `POST /ops/incidents`
@@ -237,19 +223,19 @@ Response `200`: `Incident`.
 
 ### `GET /ops/assignments`
 
-Query parameters: `incidentId` (UUID), `resourceId` (UUID), `agencyId` (UUID), `status`
-(multi-value, defaults to `requested` and `accepted`), `limit` (integer, `1`-`100`, default `50`),
+Query parameters: `incidentId` (UUID), `resourceId` (UUID), `agencyId` (UUID), and `status`
+(multi-value, defaults to `requested` and `accepted`).
 
 Response `200`:
 
 ```json
-{ "assignments": ["Assignment"], "nextCursor": "string or null" }
+{ "assignments": ["Assignment"] }
 ```
 
 ### `GET /ops/incidents/{incidentID}/assignments`
 
 Query parameters: `resourceId` (UUID), `agencyId` (UUID), `status` (multi-value, defaults to
-`requested` and `accepted`), `limit`, and `cursor`, with the same rules as the assignment list.
+`requested` and `accepted`).
 The incident is fixed by the path. Response `200`: assignment list envelope.
 
 ### `POST /ops/incidents/{incidentID}/assignments`
@@ -282,43 +268,19 @@ Response `200`: `Assignment`.
 ### `GET /ops/resources/{resourceId}/assignments`
 
 Query parameters: `incidentId` (UUID), `agencyId` (UUID), `status` (multi-value, defaults to
-`requested` and `accepted`), `limit`, and `cursor`, with the same rules as the assignment list.
+`requested` and `accepted`).
 The resource is fixed by the path. Response `200`: assignment list envelope.
-
-### `GET /ops/assignments/{assignmentId}/crew`
-
-Query parameters: `limit` (integer, `1`-`100`, default `50`) and `cursor` (string).
-
-Response `200`:
-
-```json
-{ "crew": ["Assignment crew member"], "nextCursor": "string or null" }
-```
-
-### `POST /ops/assignments/{assignmentId}/crew`
-
-Request:
-
-```json
-{ "userId": "uuid" }
-```
-
-Response `201`: `Assignment crew member`.
-
-### `DELETE /ops/assignments/{assignmentId}/crew/{userId}`
-
-Both path values must be UUIDs. Response `200`: `Assignment crew member`.
 
 ## Operational agencies, resources, and operators
 
 ### `GET /ops/agencies`
 
-Query parameters: `coalitionId` (UUID), `agency_type` (string), `limit` (integer, `1`-`100`,
+Query parameters: `coalitionId` (UUID) and `agency_type` (string).
 
 Response `200`:
 
 ```json
-{ "agencies": ["Agency"], "nextCursor": "string or null" }
+{ "agencies": ["Agency"] }
 ```
 
 ### `GET /ops/agencies/{agencyId}`
@@ -327,27 +289,26 @@ Response `200`: `Agency`.
 
 ### `GET /ops/agencies/{agencyId}/resources`
 
-Query parameters: `type` (multi-value), `agencyId` (UUID), `incidentId` (UUID), `availability`
-(string), `limit` (integer, default `50`), and `cursor` (string). The path agency constrains the
+Query parameters: `type` (multi-value), `agencyId` (UUID), `incidentId` (UUID), and `availability`
+(string). The path agency constrains the
 result. Response `200`:
 
 ```json
-{ "resources": ["Resource"], "nextCursor": "string or null" }
+{ "resources": ["Resource"] }
 ```
 
 ### `GET /ops/agencies/{agencyId}/operators`
 
-Query parameters: `limit` (integer, `1`-`100`, default `50`) and `cursor` (string). Response
-`200`:
+Response `200`:
 
 ```json
-{ "operators": ["Operator"], "nextCursor": "string or null" }
+{ "operators": ["Operator"] }
 ```
 
 ### `GET /ops/resources`
 
-Query parameters: `type` (multi-value), `agencyId` (UUID), `incidentId` (UUID), `availability`
-(string), `limit` (integer, default `50`), and `cursor` (string). Response `200`: resource list
+Query parameters: `type` (multi-value), `agencyId` (UUID), `incidentId` (UUID), and `availability`
+(string). Response `200`: resource list
 
 ### `GET /ops/resources/{resourceId}`
 
@@ -360,8 +321,8 @@ accept no JSON body. Response `200`: `Resource`.
 
 ### `GET /ops/operators`
 
-Query parameters: `role` (multi-value), `agencyId` (UUID), `availability` (string), `limit`
-(integer, `1`-`100`, default `50`), and `cursor` (string). Response `200`: operator list envelope.
+Query parameters: `role` (multi-value), `agencyId` (UUID), and `availability` (string). Response
+`200`: operator list envelope.
 
 ### `GET /ops/operators/{operatorId}`
 
@@ -393,13 +354,12 @@ Response `200`: `Agency`.
 
 ### `GET /site-admin/agency/resources`
 
-Query parameters: `includeArchived` (boolean, default `false`), `limit` (integer, `1`-`100`,
-default `50`), and `cursor` (string).
+Query parameters: `includeArchived` (boolean, default `false`).
 
 Response `200`:
 
 ```json
-{ "resources": ["Resource"], "nextCursor": "string or null" }
+{ "resources": ["Resource"] }
 ```
 
 ### `POST /site-admin/agency/resources`
@@ -454,13 +414,12 @@ Response `200`: `Resource`.
 
 ### `GET /site-admin/agency/operators`
 
-Query parameters: `includeArchived` (boolean, default `false`), `limit` (integer, `1`-`100`,
-default `50`), and `cursor` (string).
+Query parameters: `includeArchived` (boolean, default `false`).
 
 Response `200`:
 
 ```json
-{ "operators": ["Operator"], "nextCursor": "string or null" }
+{ "operators": ["Operator"] }
 ```
 
 ### `POST /site-admin/agency/operators`

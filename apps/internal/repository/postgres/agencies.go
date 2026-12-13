@@ -64,12 +64,12 @@ func (r *AgencyRepository) GetAgency(ctx context.Context, id uuid.UUID, scope do
 	return agency, nil
 }
 
-func (r *AgencyRepository) ListAgencies(ctx context.Context, filter domain.ListAgenciesDom) (_ []*domain.Agency, next *domain.AgencyCursor, err error) {
+func (r *AgencyRepository) ListAgencies(ctx context.Context, filter domain.ListAgenciesDom) (_ []*domain.Agency, err error) {
 	ctx, span := r.tracer.Start(ctx, "repository.ListAgencies")
 	defer func() { support.EndSpan(span, err) }()
 	query, visible := r.visibilityQuery(ctx, filter.Scope)
 	if !visible {
-		return []*domain.Agency{}, nil, nil
+		return []*domain.Agency{}, nil
 	}
 	if filter.CoalitionID != nil {
 		query = query.Where("? = ANY(a.coalition_ids)", *filter.CoalitionID)
@@ -77,17 +77,9 @@ func (r *AgencyRepository) ListAgencies(ctx context.Context, filter domain.ListA
 	if filter.AgencyType != nil {
 		query = query.Where("a.agency_type = ?", *filter.AgencyType)
 	}
-	if filter.Cursor != nil {
-		query = query.Where("(a.created_at_utc, a.id) < (?, ?)", filter.Cursor.CreatedAtUTC, filter.Cursor.ID)
-	}
 	var rows []agencyRow
-	if err = query.Order("a.created_at_utc DESC, a.id DESC").Limit(filter.Limit + 1).Find(&rows).Error; err != nil {
-		return nil, nil, err
-	}
-	if len(rows) > filter.Limit {
-		rows = rows[:filter.Limit]
-		last := rows[len(rows)-1]
-		next = &domain.AgencyCursor{CreatedAtUTC: last.CreatedAtUTC.UTC(), ID: last.ID}
+	if err = query.Order("a.created_at_utc DESC, a.id DESC").Find(&rows).Error; err != nil {
+		return nil, err
 	}
 	ids := make([]uuid.UUID, len(rows))
 	for i := range rows {
@@ -95,14 +87,14 @@ func (r *AgencyRepository) ListAgencies(ctx context.Context, filter domain.ListA
 	}
 	coalitions, err := r.coalitions(ctx, ids)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	result := make([]*domain.Agency, len(rows))
 	for i := range rows {
 		result[i] = agencyRowToDomain(rows[i])
 		result[i].Coalitions = coalitions[rows[i].ID]
 	}
-	return result, next, nil
+	return result, nil
 }
 
 func (r *AgencyRepository) visibilityQuery(ctx context.Context, scope domain.AgencyVisibilityScope) (*gorm.DB, bool) {

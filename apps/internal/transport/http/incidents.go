@@ -4,7 +4,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -40,8 +39,6 @@ type listIncidentsRequest struct {
 	AgencyID *uuid.UUID `json:"agencyId"`
 	Priority []string   `json:"priority"`
 	Type     []string   `json:"type"`
-	Limit    int        `json:"limit"`
-	Cursor   *string    `json:"cursor"`
 }
 
 type incidentResponse struct {
@@ -62,14 +59,8 @@ type incidentResponse struct {
 	Version         int64            `json:"version"`
 }
 
-type incidentOptionsResponse struct {
-	Types      []string `json:"types"`
-	Priorities []string `json:"priorities"`
-}
-
 type incidentListResponse struct {
-	Incidents  []incidentResponse `json:"incidents"`
-	NextCursor *string            `json:"nextCursor"`
+	Incidents []incidentResponse `json:"incidents"`
 }
 
 type locationRequest struct {
@@ -138,10 +129,7 @@ func (h IncidentHandler) getIncidentOptions(w http.ResponseWriter, r *http.Reque
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, incidentOptionsResponse{
-		Types:      options.Types,
-		Priorities: options.Priorities,
-	})
+	writeJSON(w, http.StatusOK, options)
 }
 
 func (h IncidentHandler) patchIncident(w http.ResponseWriter, r *http.Request) {
@@ -227,10 +215,10 @@ func (h IncidentHandler) listIncidents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	incidentsResponse := make([]incidentResponse, len(incidents.Incidents))
-	for i, n := range incidents.Incidents {
-		incidentsResponse[i] = toIncidentResponse(&n)
+	for i, incident := range incidents.Incidents {
+		incidentsResponse[i] = toIncidentResponse(incident)
 	}
-	writeJSON(w, http.StatusOK, incidentListResponse{Incidents: incidentsResponse, NextCursor: incidents.NextCursor})
+	writeJSON(w, http.StatusOK, incidentListResponse{Incidents: incidentsResponse})
 }
 
 func (h IncidentHandler) resolveIncident(w http.ResponseWriter, r *http.Request) {
@@ -265,7 +253,7 @@ func (h IncidentHandler) transitionIncident(
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	var incident *application.IncidentResult
+	var incident *domain.Incident
 	switch action {
 	case domain.IncidentActionResolve:
 		incident, err = h.incidentService.ResolveIncident(
@@ -332,19 +320,10 @@ func toPatchIncidentCommand(id uuid.UUID, request patchIncidentRequest) applicat
 
 func toListIncidentsRequest(r *http.Request) (listIncidentsRequest, error) {
 	query := r.URL.Query()
-	limit := 50
-	if rawLimit := query.Get("limit"); rawLimit != "" {
-		parsed, err := strconv.Atoi(rawLimit)
-		if err != nil {
-			return listIncidentsRequest{}, errors.New("limit must be an integer")
-		}
-		limit = parsed
-	}
 	request := listIncidentsRequest{
 		Status:   queryValues(query["status"]),
 		Priority: queryValues(query["priority"]),
 		Type:     queryValues(query["type"]),
-		Limit:    limit,
 	}
 	if len(request.Status) == 0 {
 		request.Status = []string{"open", "in_progress", "cancelled"}
@@ -356,9 +335,6 @@ func toListIncidentsRequest(r *http.Request) (listIncidentsRequest, error) {
 		}
 		request.AgencyID = &parsed
 	}
-	if cursor := query.Get("cursor"); cursor != "" {
-		request.Cursor = &cursor
-	}
 	return request, nil
 }
 
@@ -368,8 +344,6 @@ func toListIncidentsCommand(request listIncidentsRequest) application.ListIncide
 		OwnerAgencyID: request.AgencyID,
 		Priorities:    request.Priority,
 		Types:         request.Type,
-		Limit:         request.Limit,
-		Cursor:        request.Cursor,
 	}
 }
 
@@ -385,15 +359,15 @@ func queryValues(values []string) []string {
 	return result
 }
 
-func toIncidentResponse(incident *application.IncidentResult) incidentResponse {
+func toIncidentResponse(incident *domain.Incident) incidentResponse {
 	return incidentResponse{
-		ID:              incident.ID,
+		ID:              uuid.UUID(incident.ID),
 		OwnerUserID:     incident.OwnerUserID,
 		OwnerAgencyID:   incident.OwnerAgencyID,
 		CreatedByUserID: incident.CreatedByUserID,
-		Status:          incident.Status,
-		Type:            incident.Type,
-		Priority:        incident.Priority,
+		Status:          string(incident.Status),
+		Type:            string(incident.Type),
+		Priority:        string(incident.Priority),
 		Description:     incident.Description.Value,
 		CreatedAtUTC:    incident.CreatedAtUTC,
 		UpdatedAtUTC:    incident.UpdatedAtUTC,

@@ -83,16 +83,6 @@ func (c *Client) AcceptAssignment(x context.Context, id string) (domain.Assignme
 	var v domain.Assignment
 	return v, c.do(x, "POST", "/ops/assignments/"+url.PathEscape(id)+"/accept", nil, nil, &v)
 }
-func (c *Client) Crew(x context.Context, id string) (domain.CrewPage, error) {
-	var v domain.CrewPage
-	return v, c.do(x, "GET", "/ops/assignments/"+url.PathEscape(id)+"/crew", nil, nil, &v)
-}
-func (c *Client) AddCrew(x context.Context, id, user string) error {
-	return c.do(x, "POST", "/ops/assignments/"+url.PathEscape(id)+"/crew", nil, map[string]string{"userId": user}, nil)
-}
-func (c *Client) RemoveCrew(x context.Context, id, user string) error {
-	return c.do(x, "DELETE", "/ops/assignments/"+url.PathEscape(id)+"/crew/"+url.PathEscape(user), nil, nil, nil)
-}
 func (c *Client) Resources(x context.Context, q url.Values) (domain.ResourcePage, error) {
 	var v domain.ResourcePage
 	return v, c.do(x, "GET", "/ops/resources", q, nil, &v)

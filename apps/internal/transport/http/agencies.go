@@ -3,10 +3,10 @@ package http
 import (
 	"errors"
 	"net/http"
-	"strconv"
 
 	"github.com/google/uuid"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
+	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
 	"log/slog"
@@ -32,8 +32,7 @@ type agencyCoalitionResponse struct {
 }
 
 type agencyListResponse struct {
-	Agencies   []agencyResponse `json:"agencies"`
-	NextCursor *string          `json:"nextCursor"`
+	Agencies []agencyResponse `json:"agencies"`
 }
 
 func NewAgencyHandler(agencyService *application.AgencyService, logger *slog.Logger, tracer trace.Tracer) *AgencyHandler {
@@ -55,7 +54,7 @@ func (h AgencyHandler) listVisibleAgencies(w http.ResponseWriter, r *http.Reques
 		writeError(w, err)
 		return
 	}
-	response := agencyListResponse{Agencies: make([]agencyResponse, len(result.Agencies)), NextCursor: result.NextCursor}
+	response := agencyListResponse{Agencies: make([]agencyResponse, len(result.Agencies))}
 	for i, agency := range result.Agencies {
 		response.Agencies[i] = toAgencyResponse(agency)
 	}
@@ -77,7 +76,7 @@ func (h AgencyHandler) getOperationalAgency(w http.ResponseWriter, r *http.Reque
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toAgencyResponse(*result))
+	writeJSON(w, http.StatusOK, toAgencyResponse(result))
 }
 
 func (h AgencyHandler) listAgencyResources(w http.ResponseWriter, r *http.Request) {
@@ -102,9 +101,9 @@ func (h AgencyHandler) listAgencyResources(w http.ResponseWriter, r *http.Reques
 	}
 	resources := make([]resourceResponse, len(result.Resources))
 	for i, resource := range result.Resources {
-		resources[i] = toResourceResponse(&resource)
+		resources[i] = toResourceResponse(resource)
 	}
-	writeJSON(w, http.StatusOK, resourceListResponse{Resources: resources, NextCursor: result.NextCursor})
+	writeJSON(w, http.StatusOK, resourceListResponse{Resources: resources})
 }
 
 func (h AgencyHandler) listAgencyOperators(w http.ResponseWriter, r *http.Request) {
@@ -117,17 +116,12 @@ func (h AgencyHandler) listAgencyOperators(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	limit, cursor, err := agencyPagination(r)
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	result, err := h.agencyService.ListAgencyOperators(r.Context(), identity, id, limit, cursor)
+	result, err := h.agencyService.ListAgencyOperators(r.Context(), identity, id)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	response := operatorListResponse{Operators: make([]operatorResponse, len(result.Operators)), NextCursor: result.NextCursor}
+	response := operatorListResponse{Operators: make([]operatorResponse, len(result.Operators))}
 	for i, operator := range result.Operators {
 		response.Operators[i] = toOperatorResponse(operator)
 	}
@@ -143,11 +137,7 @@ func agencyIdentity(w http.ResponseWriter, r *http.Request) (support.Identity, b
 }
 
 func agencyListCommand(r *http.Request) (application.ListAgenciesCommand, error) {
-	limit, cursor, err := agencyPagination(r)
-	if err != nil {
-		return application.ListAgenciesCommand{}, err
-	}
-	command := application.ListAgenciesCommand{Limit: limit, Cursor: cursor}
+	command := application.ListAgenciesCommand{}
 	if value := r.URL.Query().Get("coalitionId"); value != "" {
 		id, err := uuid.Parse(value)
 		if err != nil {
@@ -161,28 +151,10 @@ func agencyListCommand(r *http.Request) (application.ListAgenciesCommand, error)
 	return command, nil
 }
 
-func agencyPagination(r *http.Request) (int, *string, error) {
-	limit := 50
-	if value := r.URL.Query().Get("limit"); value != "" {
-		parsed, err := strconv.Atoi(value)
-		if err != nil {
-			return 0, nil, errors.New("limit must be an integer")
-		}
-		limit = parsed
-	}
-	if limit < 1 || limit > 100 {
-		return 0, nil, errors.New("limit must be between 1 and 100")
-	}
-	if cursor := r.URL.Query().Get("cursor"); cursor != "" {
-		return limit, &cursor, nil
-	}
-	return limit, nil, nil
-}
-
-func toAgencyResponse(agency application.AgencyResult) agencyResponse {
+func toAgencyResponse(agency *domain.Agency) agencyResponse {
 	response := agencyResponse{ID: agency.ID, Name: agency.Name, Description: agency.Description, AgencyType: agency.AgencyType, Coalitions: make([]agencyCoalitionResponse, len(agency.Coalitions))}
 	for i, coalition := range agency.Coalitions {
-		response.Coalitions[i] = agencyCoalitionResponse{ID: coalition.CoalitionID, Name: coalition.CoalitionName}
+		response.Coalitions[i] = agencyCoalitionResponse{ID: coalition.ID, Name: coalition.Name}
 	}
 	return response
 }

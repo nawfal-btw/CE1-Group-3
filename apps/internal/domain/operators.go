@@ -22,18 +22,11 @@ type OperatorVisibilityScope struct {
 	IncludeCoalitions bool
 }
 
-type OperatorCursor struct {
-	CreatedAtUTC time.Time
-	ID           uuid.UUID
-}
-
 type ListOperatorsDom struct {
 	Scope     OperatorVisibilityScope
 	AgencyID  *uuid.UUID
 	Roles     []string
 	Available *bool
-	Limit     int
-	Cursor    *OperatorCursor
 }
 
 func ValidateOperatorRole(role string) error {

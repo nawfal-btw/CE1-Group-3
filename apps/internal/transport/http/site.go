@@ -68,7 +68,7 @@ func (h SiteAdminHandler) getAgencyProfile(w http.ResponseWriter, r *http.Reques
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toAgencyResponse(*agency))
+	writeJSON(w, http.StatusOK, toAgencyResponse(agency))
 }
 func (h SiteAdminHandler) patchAgencyProfile(w http.ResponseWriter, r *http.Request) {
 	identity, ok := siteIdentity(w, r)
@@ -90,7 +90,7 @@ func (h SiteAdminHandler) patchAgencyProfile(w http.ResponseWriter, r *http.Requ
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toAgencyResponse(*agency))
+	writeJSON(w, http.StatusOK, toAgencyResponse(agency))
 }
 
 func (h SiteAdminHandler) listResources(w http.ResponseWriter, r *http.Request) {
@@ -98,15 +98,13 @@ func (h SiteAdminHandler) listResources(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	limit, cursor, archived, err := siteListQuery(r)
+	archived, err := siteListQuery(r)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	command := application.ListSiteResourcesCommand{
 		IncludeArchived: archived,
-		Limit:           limit,
-		Cursor:          cursor,
 	}
 	result, err := h.siteService.ListResources(r.Context(), identity, command)
 	if err != nil {
@@ -115,9 +113,9 @@ func (h SiteAdminHandler) listResources(w http.ResponseWriter, r *http.Request) 
 	}
 	resources := make([]resourceResponse, len(result.Resources))
 	for i := range result.Resources {
-		resources[i] = toResourceResponse(&result.Resources[i])
+		resources[i] = toResourceResponse(result.Resources[i])
 	}
-	writeJSON(w, http.StatusOK, resourceListResponse{Resources: resources, NextCursor: result.NextCursor})
+	writeJSON(w, http.StatusOK, resourceListResponse{Resources: resources})
 }
 func (h SiteAdminHandler) createResource(w http.ResponseWriter, r *http.Request) {
 	identity, ok := siteIdentity(w, r)
@@ -254,15 +252,13 @@ func (h SiteAdminHandler) listOperators(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	limit, cursor, archived, err := siteListQuery(r)
+	archived, err := siteListQuery(r)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	command := application.ListSiteOperatorsCommand{
 		IncludeArchived: archived,
-		Limit:           limit,
-		Cursor:          cursor,
 	}
 	result, err := h.siteService.ListOperators(r.Context(), identity, command)
 	if err != nil {
@@ -273,7 +269,7 @@ func (h SiteAdminHandler) listOperators(w http.ResponseWriter, r *http.Request) 
 	for i := range result.Operators {
 		operators[i] = toOperatorResponse(result.Operators[i])
 	}
-	writeJSON(w, http.StatusOK, operatorListResponse{Operators: operators, NextCursor: result.NextCursor})
+	writeJSON(w, http.StatusOK, operatorListResponse{Operators: operators})
 }
 func (h SiteAdminHandler) createOperator(w http.ResponseWriter, r *http.Request) {
 	identity, ok := siteIdentity(w, r)
@@ -296,7 +292,7 @@ func (h SiteAdminHandler) createOperator(w http.ResponseWriter, r *http.Request)
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, toOperatorResponse(*operator))
+	writeJSON(w, http.StatusCreated, toOperatorResponse(operator))
 }
 func (h SiteAdminHandler) getOperator(w http.ResponseWriter, r *http.Request) {
 	identity, ok := siteIdentity(w, r)
@@ -313,7 +309,7 @@ func (h SiteAdminHandler) getOperator(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toOperatorResponse(*operator))
+	writeJSON(w, http.StatusOK, toOperatorResponse(operator))
 }
 func (h SiteAdminHandler) patchOperator(w http.ResponseWriter, r *http.Request) {
 	identity, ok := siteIdentity(w, r)
@@ -339,7 +335,7 @@ func (h SiteAdminHandler) patchOperator(w http.ResponseWriter, r *http.Request) 
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toOperatorResponse(*operator))
+	writeJSON(w, http.StatusOK, toOperatorResponse(operator))
 }
 func (h SiteAdminHandler) archiveOperator(w http.ResponseWriter, r *http.Request) {
 	identity, ok := siteIdentity(w, r)
@@ -356,7 +352,7 @@ func (h SiteAdminHandler) archiveOperator(w http.ResponseWriter, r *http.Request
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toOperatorResponse(*operator))
+	writeJSON(w, http.StatusOK, toOperatorResponse(operator))
 }
 func (h SiteAdminHandler) restoreOperator(w http.ResponseWriter, r *http.Request) {
 	identity, ok := siteIdentity(w, r)
@@ -373,7 +369,7 @@ func (h SiteAdminHandler) restoreOperator(w http.ResponseWriter, r *http.Request
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toOperatorResponse(*operator))
+	writeJSON(w, http.StatusOK, toOperatorResponse(operator))
 }
 func siteIdentity(w http.ResponseWriter, r *http.Request) (support.Identity, bool) {
 	identity, ok := support.IdentityFromContext(r.Context())
@@ -382,18 +378,14 @@ func siteIdentity(w http.ResponseWriter, r *http.Request) (support.Identity, boo
 	}
 	return identity, ok
 }
-func siteListQuery(r *http.Request) (int, *string, bool, error) {
-	limit, cursor, err := agencyPagination(r)
-	if err != nil {
-		return 0, nil, false, err
-	}
+func siteListQuery(r *http.Request) (bool, error) {
 	raw := r.URL.Query().Get("includeArchived")
 	if raw == "" {
-		return limit, cursor, false, nil
+		return false, nil
 	}
 	value, err := strconv.ParseBool(raw)
 	if err != nil {
-		return 0, nil, false, errors.New("includeArchived must be a boolean")
+		return false, errors.New("includeArchived must be a boolean")
 	}
-	return limit, cursor, value, nil
+	return value, nil
 }

@@ -51,16 +51,6 @@ type resourceAvailabilityRow struct {
 	ID uuid.UUID `gorm:"column:id;type:uuid;primaryKey"`
 }
 
-type assignmentCrewMemberRow struct {
-	ID              uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
-	AssignmentID    uuid.UUID  `gorm:"column:assignment_id;type:uuid"`
-	UserID          uuid.UUID  `gorm:"column:user_id;type:uuid"`
-	AddedByUserID   uuid.UUID  `gorm:"column:added_by_user_id;type:uuid"`
-	JoinedAtUTC     time.Time  `gorm:"column:joined_at_utc"`
-	LeftAtUTC       *time.Time `gorm:"column:left_at_utc"`
-	RemovedByUserID *uuid.UUID `gorm:"column:removed_by_user_id;type:uuid"`
-}
-
 func NewAssignmentRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Tracer) *AssignmentRepository {
 	return &AssignmentRepository{orm: orm, logger: logger.With("layer", "repository"), tracer: tracer}
 }
@@ -75,7 +65,7 @@ func (m *TransactionManager) WithinTransaction(ctx context.Context, operation fu
 	})
 }
 
-func (r *AssignmentRepository) GetAssignment(ctx context.Context, id domain.AssignmentID, scope domain.AssignmentVisibilityScope) (*domain.Assignment, error) {
+func (r *AssignmentRepository) GetAssignment(ctx context.Context, id uuid.UUID, scope domain.AssignmentVisibilityScope) (*domain.Assignment, error) {
 	query, visible := r.assignmentVisibilityQuery(ctx, scope)
 	if !visible {
 		return nil, domain.ErrAssignmentNotFound
@@ -91,10 +81,10 @@ func (r *AssignmentRepository) GetAssignment(ctx context.Context, id domain.Assi
 	return rowToAssignment(row), nil
 }
 
-func (r *AssignmentRepository) ListAssignments(ctx context.Context, filter domain.ListAssignmentsDom) ([]*domain.Assignment, *domain.AssignmentCursor, error) {
+func (r *AssignmentRepository) ListAssignments(ctx context.Context, filter domain.ListAssignmentsFilter) ([]*domain.Assignment, error) {
 	query, visible := r.assignmentVisibilityQuery(ctx, filter.Scope)
 	if !visible {
-		return []*domain.Assignment{}, nil, nil
+		return []*domain.Assignment{}, nil
 	}
 	if filter.IncidentID != nil {
 		query = query.Where("a.incident_id = ?", *filter.IncidentID)
@@ -108,28 +98,19 @@ func (r *AssignmentRepository) ListAssignments(ctx context.Context, filter domai
 	if len(filter.Statuses) > 0 {
 		query = query.Where("a.status IN ?", filter.Statuses)
 	}
-	if filter.Cursor != nil {
-		query = query.Where("(a.requested_at_utc, a.id) < (?, ?)", filter.Cursor.RequestedAtUTC, uuid.UUID(filter.Cursor.ID))
-	}
 	var rows []assignmentRow
-	if err := query.Select("a.*, r.agency_id AS resource_agency_id").Order("a.requested_at_utc DESC, a.id DESC").Limit(filter.Limit + 1).Find(&rows).Error; err != nil {
-		return nil, nil, err
-	}
-	var next *domain.AssignmentCursor
-	if len(rows) > filter.Limit {
-		rows = rows[:filter.Limit]
-		last := rows[len(rows)-1]
-		next = &domain.AssignmentCursor{RequestedAtUTC: last.RequestedAtUTC, ID: domain.AssignmentID(last.ID)}
+	if err := query.Select("a.*, r.agency_id AS resource_agency_id").Order("a.requested_at_utc DESC, a.id DESC").Find(&rows).Error; err != nil {
+		return nil, err
 	}
 	assignments := make([]*domain.Assignment, len(rows))
 	for i := range rows {
 		assignments[i] = rowToAssignment(rows[i])
 	}
-	return assignments, next, nil
+	return assignments, nil
 }
 
-func (r *AssignmentRepository) RequestAssignment(ctx context.Context, request *domain.RequestAssignmentDom) (*domain.Assignment, error) {
-	assignment, err := domain.RequestAssignment(request)
+func (r *AssignmentRepository) RequestAssignment(ctx context.Context, request *domain.RequestAssignment) (*domain.Assignment, error) {
+	assignment, err := domain.NewAssignment(request)
 	if err != nil {
 		return nil, err
 	}
@@ -150,7 +131,7 @@ func (r *AssignmentRepository) RequestAssignment(ctx context.Context, request *d
 	return r.getAssignmentUnscoped(ctx, assignment.ID)
 }
 
-func (r *AssignmentRepository) TransitionAssignment(ctx context.Context, id domain.AssignmentID, action domain.AssignmentAction, actorUserID uuid.UUID) (*domain.Assignment, error) {
+func (r *AssignmentRepository) TransitionAssignment(ctx context.Context, id uuid.UUID, action domain.AssignmentAction, actorUserID uuid.UUID) (*domain.Assignment, error) {
 	err := dbFromContext(ctx, r.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var row assignmentRow
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&row, "id = ?", uuid.UUID(id)).Error; err != nil {
@@ -167,15 +148,6 @@ func (r *AssignmentRepository) TransitionAssignment(ctx context.Context, id doma
 		if err := tx.Model(&assignmentRow{}).Where("id = ?", row.ID).Select("status", "accepted_by_user_id", "accepted_at_utc", "rejected_by_user_id", "rejected_at_utc", "cancelled_by_user_id", "cancelled_at_utc", "completed_by_user_id", "completed_at_utc", "freed_by_user_id", "freed_at_utc").Updates(updatedRow).Error; err != nil {
 			return err
 		}
-		if updated.Status == domain.AssignmentStatusAccepted {
-			crew, err := domain.NewAcceptingCrewMember(updated.ID, actorUserID, *updated.AcceptedAtUTC)
-			if err != nil {
-				return err
-			}
-			if err := tx.Create(&assignmentCrewMemberRow{ID: crew.ID, AssignmentID: uuid.UUID(crew.AssignmentID), UserID: crew.UserID, AddedByUserID: crew.AddedByUserID, JoinedAtUTC: crew.JoinedAtUTC}).Error; err != nil {
-				return err
-			}
-		}
 		if updated.Status != domain.AssignmentStatusRequested && updated.Status != domain.AssignmentStatusAccepted {
 			if err := tx.Model(&resourceAvailabilityRow{}).Where("id = ?", updated.ResourceID).Update("is_available", true).Error; err != nil {
 				return err
@@ -189,73 +161,12 @@ func (r *AssignmentRepository) TransitionAssignment(ctx context.Context, id doma
 	return r.getAssignmentUnscoped(ctx, id)
 }
 
-func (r *AssignmentRepository) ListAssignmentCrew(ctx context.Context, filter domain.ListAssignmentCrewDom) ([]*domain.AssignmentCrewMember, *domain.AssignmentCrewCursor, error) {
-	query := dbFromContext(ctx, r.orm).WithContext(ctx).Where("assignment_id = ?", uuid.UUID(filter.AssignmentID))
-	if filter.Cursor != nil {
-		query = query.Where("(joined_at_utc, id) < (?, ?)", filter.Cursor.JoinedAtUTC, filter.Cursor.ID)
-	}
-	var rows []assignmentCrewMemberRow
-	if err := query.Order("joined_at_utc DESC, id DESC").Limit(filter.Limit + 1).Find(&rows).Error; err != nil {
-		return nil, nil, err
-	}
-	var next *domain.AssignmentCrewCursor
-	if len(rows) > filter.Limit {
-		rows = rows[:filter.Limit]
-		last := rows[len(rows)-1]
-		next = &domain.AssignmentCrewCursor{JoinedAtUTC: last.JoinedAtUTC, ID: last.ID}
-	}
-	result := make([]*domain.AssignmentCrewMember, len(rows))
-	for i := range rows {
-		result[i] = rowToAssignmentCrewMember(rows[i])
-	}
-	return result, next, nil
-}
-
-func (r *AssignmentRepository) AddAssignmentCrewMember(ctx context.Context, input *domain.AddAssignmentCrewMemberDom) (*domain.AssignmentCrewMember, error) {
-	member, err := domain.AddAssignmentCrewMember(input, time.Now())
-	if err != nil {
-		return nil, err
-	}
-	row := assignmentCrewMemberRow{ID: member.ID, AssignmentID: uuid.UUID(member.AssignmentID), UserID: member.UserID, AddedByUserID: member.AddedByUserID, JoinedAtUTC: member.JoinedAtUTC}
-	if err := dbFromContext(ctx, r.orm).WithContext(ctx).Create(&row).Error; err != nil {
-		return nil, err
-	}
-	return member, nil
-}
-
-func (r *AssignmentRepository) RemoveAssignmentCrewMember(ctx context.Context, input *domain.RemoveAssignmentCrewMemberDom) (*domain.AssignmentCrewMember, error) {
-	var result *domain.AssignmentCrewMember
-	err := dbFromContext(ctx, r.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var row assignmentCrewMemberRow
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("assignment_id = ? AND user_id = ? AND left_at_utc IS NULL", uuid.UUID(input.AssignmentID), input.UserID).Take(&row).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return domain.ErrAssignmentNotFound
-			}
-			return err
-		}
-		removed, err := domain.RemoveAssignmentCrewMember(rowToAssignmentCrewMember(row), input, time.Now())
-		if err != nil {
-			return err
-		}
-		if err := tx.Model(&assignmentCrewMemberRow{}).Where("id = ?", row.ID).Updates(map[string]any{"left_at_utc": removed.LeftAtUTC, "removed_by_user_id": removed.RemovedByUserID}).Error; err != nil {
-			return err
-		}
-		result = removed
-		return nil
-	})
-	return result, err
-}
-
 func (assignmentRow) TableName() string {
 	return "assignments"
 }
 
 func (resourceAvailabilityRow) TableName() string {
 	return "resources"
-}
-
-func (assignmentCrewMemberRow) TableName() string {
-	return "assignment_crew_members"
 }
 
 func (r *AssignmentRepository) assignmentVisibilityQuery(ctx context.Context, scope domain.AssignmentVisibilityScope) (*gorm.DB, bool) {
@@ -273,17 +184,13 @@ func (r *AssignmentRepository) assignmentVisibilityQuery(ctx context.Context, sc
 	if scope.IncludeAcceptedResponder {
 		predicates, args = append(predicates, "a.accepted_by_user_id = ?"), append(args, scope.UserID)
 	}
-	if scope.IncludeActiveCrew {
-		predicates = append(predicates, "EXISTS (SELECT 1 FROM assignment_crew_members cm WHERE cm.assignment_id = a.id AND cm.user_id = ? AND cm.left_at_utc IS NULL)")
-		args = append(args, scope.UserID)
-	}
 	if len(predicates) == 0 {
 		return query, false
 	}
 	return query.Where("("+strings.Join(predicates, ") OR (")+")", args...), true
 }
 
-func (r *AssignmentRepository) getAssignmentUnscoped(ctx context.Context, id domain.AssignmentID) (*domain.Assignment, error) {
+func (r *AssignmentRepository) getAssignmentUnscoped(ctx context.Context, id uuid.UUID) (*domain.Assignment, error) {
 	var row assignmentRow
 	err := dbFromContext(ctx, r.orm).WithContext(ctx).Table("assignments AS a").
 		Joins("JOIN resources AS r ON r.id = a.resource_id").
@@ -306,24 +213,16 @@ func assignmentToRow(assignment *domain.Assignment) assignmentRow {
 		CancelledByUserID: assignment.CancelledByUserID, CancelledAtUTC: assignment.CancelledAtUTC,
 		CompletedByUserID: assignment.CompletedByUserID, CompletedAtUTC: assignment.CompletedAtUTC,
 		FreedByUserID: assignment.FreedByUserID, FreedAtUTC: assignment.FreedAtUTC,
-		RequestNote: assignment.RequestNote.Value,
+		RequestNote: assignment.RequestNote,
 	}
 }
 
 func rowToAssignment(row assignmentRow) *domain.Assignment {
-	requestNote := domain.Option[string]{}
-	if row.RequestNote != nil {
-		requestNote = domain.Option[string]{Value: row.RequestNote, Set: true}
-	}
 	return &domain.Assignment{
-		ID: domain.AssignmentID(row.ID), IncidentID: row.IncidentID, ResourceID: row.ResourceID, ResourceAgencyID: row.ResourceAgencyID,
+		ID: uuid.UUID(row.ID), IncidentID: row.IncidentID, ResourceID: row.ResourceID, ResourceAgencyID: row.ResourceAgencyID,
 		Status: domain.AssignmentStatus(row.Status), RequestedByUserID: row.RequestedByUserID, RequestedAtUTC: row.RequestedAtUTC,
 		AcceptedByUserID: row.AcceptedByUserID, AcceptedAtUTC: row.AcceptedAtUTC, RejectedByUserID: row.RejectedByUserID, RejectedAtUTC: row.RejectedAtUTC,
 		CancelledByUserID: row.CancelledByUserID, CancelledAtUTC: row.CancelledAtUTC, CompletedByUserID: row.CompletedByUserID, CompletedAtUTC: row.CompletedAtUTC,
-		FreedByUserID: row.FreedByUserID, FreedAtUTC: row.FreedAtUTC, RequestNote: requestNote,
+		FreedByUserID: row.FreedByUserID, FreedAtUTC: row.FreedAtUTC, RequestNote: row.RequestNote,
 	}
-}
-
-func rowToAssignmentCrewMember(row assignmentCrewMemberRow) *domain.AssignmentCrewMember {
-	return &domain.AssignmentCrewMember{ID: row.ID, AssignmentID: domain.AssignmentID(row.AssignmentID), UserID: row.UserID, AddedByUserID: row.AddedByUserID, JoinedAtUTC: row.JoinedAtUTC, LeftAtUTC: row.LeftAtUTC, RemovedByUserID: row.RemovedByUserID}
 }

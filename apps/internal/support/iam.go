@@ -32,22 +32,21 @@ type Identity struct {
 type Action string
 
 const (
-	ActionCreateIncident       Action = "create_incident"
-	ActionEditIncident         Action = "edit_incident"
-	ActionResolveIncident      Action = "resolve_incident"
-	ActionCancelIncident       Action = "cancel_incident"
-	ActionCloseIncident        Action = "close_incident"
-	ActionRequestAssignment    Action = "request_assignment"
-	ActionRespondToAssignment  Action = "respond_to_assignment"
-	ActionCancelAssignment     Action = "cancel_assignment"
-	ActionCompleteAssignment   Action = "complete_assignment"
-	ActionReadIncidents        Action = "read_incidents"
-	ActionReadAssignments      Action = "read_assignments"
-	ActionReadResources        Action = "read_resources"
-	ActionReadAgencies         Action = "read_agencies"
-	ActionReadOperators        Action = "read_operators"
-	ActionManageAssignmentCrew Action = "manage_assignment_crew"
-	ActionManResource          Action = "man_resource"
+	ActionCreateIncident      Action = "create_incident"
+	ActionEditIncident        Action = "edit_incident"
+	ActionResolveIncident     Action = "resolve_incident"
+	ActionCancelIncident      Action = "cancel_incident"
+	ActionCloseIncident       Action = "close_incident"
+	ActionRequestAssignment   Action = "request_assignment"
+	ActionRespondToAssignment Action = "respond_to_assignment"
+	ActionCancelAssignment    Action = "cancel_assignment"
+	ActionCompleteAssignment  Action = "complete_assignment"
+	ActionReadIncidents       Action = "read_incidents"
+	ActionReadAssignments     Action = "read_assignments"
+	ActionReadResources       Action = "read_resources"
+	ActionReadAgencies        Action = "read_agencies"
+	ActionReadOperators       Action = "read_operators"
+	ActionManResource         Action = "man_resource"
 )
 
 func Authorize(role Role, action Action) error {
@@ -86,10 +85,6 @@ func Authorize(role Role, action Action) error {
 		}
 	case ActionReadOperators:
 		if role == RoleDispatcher || role == RoleCallTaker {
-			return nil
-		}
-	case ActionManageAssignmentCrew:
-		if role == RoleResponder {
 			return nil
 		}
 	case ActionManResource:

@@ -59,8 +59,8 @@ type Incident struct {
 // IncidentOptions contains the current database-configured values permitted for
 // newly supplied incident types and priorities.
 type IncidentOptions struct {
-	Types      []IncidentType
-	Priorities []IncidentPriority
+	Types      []IncidentType     `json:"types"`
+	Priorities []IncidentPriority `json:"priorities"`
 }
 
 type IncidentVisibilityScope struct {
@@ -70,19 +70,12 @@ type IncidentVisibilityScope struct {
 	IncludeInvolvement bool
 }
 
-type IncidentCursor struct {
-	CreatedAtUTC time.Time
-	ID           IncidentID
-}
-
 type ListIncidentsDom struct {
 	Scope         IncidentVisibilityScope
 	Statuses      []IncidentStatus
 	OwnerAgencyID *uuid.UUID
 	Priorities    []IncidentPriority
 	Types         []IncidentType
-	Limit         int
-	Cursor        *IncidentCursor
 }
 
 type PatchIncidentDom struct {

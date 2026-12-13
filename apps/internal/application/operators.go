@@ -2,11 +2,8 @@ package application
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"log/slog"
-	"time"
 
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
@@ -18,26 +15,15 @@ type ListOperatorsCommand struct {
 	AgencyID     *uuid.UUID
 	Roles        []string
 	Availability *string
-	Limit        int
-	Cursor       *string
-}
-
-type OperatorResult struct {
-	ID           uuid.UUID
-	Name         string
-	Role         string
-	AgencyID     uuid.UUID
-	Availability string
 }
 
 type ListOperatorsResult struct {
-	Operators  []OperatorResult
-	NextCursor *string
+	Operators []*domain.Operator
 }
 
 type OperatorRepository interface {
 	GetOperator(context.Context, uuid.UUID, domain.OperatorVisibilityScope) (*domain.Operator, error)
-	ListOperators(context.Context, domain.ListOperatorsDom) ([]*domain.Operator, *domain.OperatorCursor, error)
+	ListOperators(context.Context, domain.ListOperatorsDom) ([]*domain.Operator, error)
 	GetActiveAssignment(context.Context, uuid.UUID) (*domain.Assignment, error)
 }
 
@@ -61,25 +47,14 @@ func (s OperatorService) ListOperators(ctx context.Context, identity support.Ide
 	if err != nil {
 		return nil, err
 	}
-	operators, next, err := s.operatorRepository.ListOperators(ctx, filter)
+	operators, err := s.operatorRepository.ListOperators(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
-	result := &ListOperatorsResult{Operators: make([]OperatorResult, len(operators))}
-	for i, operator := range operators {
-		result.Operators[i] = fromDomainOperator(operator)
-	}
-	if next != nil {
-		cursor, err := encodeOperatorCursor(*next)
-		if err != nil {
-			return nil, err
-		}
-		result.NextCursor = &cursor
-	}
-	return result, nil
+	return &ListOperatorsResult{Operators: operators}, nil
 }
 
-func (s OperatorService) GetOperator(ctx context.Context, identity support.Identity, id uuid.UUID) (_ *OperatorResult, err error) {
+func (s OperatorService) GetOperator(ctx context.Context, identity support.Identity, id uuid.UUID) (_ *domain.Operator, err error) {
 	user, err := s.readingUser(ctx, identity)
 	if err != nil {
 		return nil, err
@@ -88,11 +63,10 @@ func (s OperatorService) GetOperator(ctx context.Context, identity support.Ident
 	if err != nil {
 		return nil, err
 	}
-	result := fromDomainOperator(operator)
-	return &result, nil
+	return operator, nil
 }
 
-func (s OperatorService) GetActiveAssignment(ctx context.Context, identity support.Identity, operatorID uuid.UUID) (_ *AssignmentResult, err error) {
+func (s OperatorService) GetActiveAssignment(ctx context.Context, identity support.Identity, operatorID uuid.UUID) (_ *domain.Assignment, err error) {
 	user, err := s.readingUser(ctx, identity)
 	if err != nil {
 		return nil, err
@@ -104,7 +78,7 @@ func (s OperatorService) GetActiveAssignment(ctx context.Context, identity suppo
 	if err != nil {
 		return nil, err
 	}
-	return fromDomainAssignment(assignment), nil
+	return assignment, nil
 }
 
 func (s OperatorService) readingUser(ctx context.Context, identity support.Identity) (*domain.User, error) {
@@ -123,10 +97,7 @@ func operatorVisibilityScope(user *domain.User) domain.OperatorVisibilityScope {
 }
 
 func listOperatorsFilter(user *domain.User, command ListOperatorsCommand) (domain.ListOperatorsDom, error) {
-	if command.Limit < 1 || command.Limit > 100 {
-		return domain.ListOperatorsDom{}, fmt.Errorf("%w: limit must be between 1 and 100", ErrInvalidEntry)
-	}
-	filter := domain.ListOperatorsDom{Scope: operatorVisibilityScope(user), AgencyID: command.AgencyID, Limit: command.Limit}
+	filter := domain.ListOperatorsDom{Scope: operatorVisibilityScope(user), AgencyID: command.AgencyID}
 	for _, role := range command.Roles {
 		if err := domain.ValidateOperatorRole(role); err != nil {
 			return domain.ListOperatorsDom{}, err
@@ -145,45 +116,5 @@ func listOperatorsFilter(user *domain.User, command ListOperatorsCommand) (domai
 			return domain.ListOperatorsDom{}, fmt.Errorf("%w: invalid availability %q", ErrInvalidEntry, *command.Availability)
 		}
 	}
-	if command.Cursor != nil {
-		cursor, err := decodeOperatorCursor(*command.Cursor)
-		if err != nil {
-			return domain.ListOperatorsDom{}, err
-		}
-		filter.Cursor = &cursor
-	}
 	return filter, nil
-}
-
-func fromDomainOperator(operator *domain.Operator) OperatorResult {
-	availability := "unavailable"
-	if operator.IsAvailable {
-		availability = "available"
-	}
-	return OperatorResult{ID: operator.ID, Name: operator.Name, Role: operator.Role, AgencyID: operator.AgencyID, Availability: availability}
-}
-
-type operatorCursorPayload struct {
-	CreatedAtUTC time.Time `json:"createdAtUtc"`
-	ID           uuid.UUID `json:"id"`
-}
-
-func encodeOperatorCursor(cursor domain.OperatorCursor) (string, error) {
-	encoded, err := json.Marshal(operatorCursorPayload{CreatedAtUTC: cursor.CreatedAtUTC, ID: cursor.ID})
-	if err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(encoded), nil
-}
-
-func decodeOperatorCursor(value string) (domain.OperatorCursor, error) {
-	decoded, err := base64.RawURLEncoding.DecodeString(value)
-	if err != nil {
-		return domain.OperatorCursor{}, fmt.Errorf("%w: invalid cursor", ErrInvalidEntry)
-	}
-	var payload operatorCursorPayload
-	if err = json.Unmarshal(decoded, &payload); err != nil || payload.ID == uuid.Nil || payload.CreatedAtUTC.IsZero() {
-		return domain.OperatorCursor{}, fmt.Errorf("%w: invalid cursor", ErrInvalidEntry)
-	}
-	return domain.OperatorCursor{CreatedAtUTC: payload.CreatedAtUTC, ID: payload.ID}, nil
 }

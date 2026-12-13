@@ -60,29 +60,20 @@ func (r *SiteRepository) PatchAgency(ctx context.Context, input *domain.PatchAge
 	return r.GetAgency(ctx, input.ID)
 }
 
-func (r *SiteRepository) ListResources(ctx context.Context, filter domain.SiteResourceFilter) ([]*domain.Resource, *domain.ResourceCursor, error) {
+func (r *SiteRepository) ListResources(ctx context.Context, filter domain.SiteResourceFilter) ([]*domain.Resource, error) {
 	query := r.db.WithContext(ctx).Table("resources").Where("agency_id = ?", filter.AgencyID)
 	if !filter.IncludeArchived {
 		query = query.Where("archived_at_utc IS NULL")
 	}
-	if filter.Cursor != nil {
-		query = query.Where("(created_at_utc, id) < (?, ?)", filter.Cursor.CreatedAtUTC, uuid.UUID(filter.Cursor.ID))
-	}
 	var rows []resourceRow
-	if err := query.Order("created_at_utc DESC, id DESC").Limit(filter.Limit + 1).Find(&rows).Error; err != nil {
-		return nil, nil, err
-	}
-	var next *domain.ResourceCursor
-	if len(rows) > filter.Limit {
-		rows = rows[:filter.Limit]
-		last := rows[len(rows)-1]
-		next = &domain.ResourceCursor{CreatedAtUTC: last.CreatedAtUTC, ID: domain.ResourceID(last.ID)}
+	if err := query.Order("created_at_utc DESC, id DESC").Find(&rows).Error; err != nil {
+		return nil, err
 	}
 	resources := make([]*domain.Resource, len(rows))
 	for i := range rows {
 		resources[i] = rowToResource(rows[i])
 	}
-	return resources, next, nil
+	return resources, nil
 }
 
 func (r *SiteRepository) GetResource(ctx context.Context, id domain.ResourceID, agencyID uuid.UUID, includeArchived bool) (*domain.Resource, error) {
@@ -172,29 +163,20 @@ func (r *SiteRepository) RestoreResource(ctx context.Context, id domain.Resource
 	return r.GetResource(ctx, id, agencyID, true)
 }
 
-func (r *SiteRepository) ListOperators(ctx context.Context, filter domain.SiteOperatorFilter) ([]*domain.Operator, *domain.OperatorCursor, error) {
+func (r *SiteRepository) ListOperators(ctx context.Context, filter domain.SiteOperatorFilter) ([]*domain.Operator, error) {
 	query := r.db.WithContext(ctx).Table("users AS u").Select("u.id, u.name, u.role, u.agency_id, u.created_at_utc, u.archived_at_utc, COALESCE(r.is_available, false) AS is_available").Joins("LEFT JOIN resources AS r ON r.manned_by_user_id = u.id AND r.archived_at_utc IS NULL").Where("u.agency_id = ?", filter.AgencyID)
 	if !filter.IncludeArchived {
 		query = query.Where("u.archived_at_utc IS NULL")
 	}
-	if filter.Cursor != nil {
-		query = query.Where("(u.created_at_utc, u.id) < (?, ?)", filter.Cursor.CreatedAtUTC, filter.Cursor.ID)
-	}
 	var rows []operatorRow
-	if err := query.Order("u.created_at_utc DESC, u.id DESC").Limit(filter.Limit + 1).Find(&rows).Error; err != nil {
-		return nil, nil, err
-	}
-	var next *domain.OperatorCursor
-	if len(rows) > filter.Limit {
-		rows = rows[:filter.Limit]
-		last := rows[len(rows)-1]
-		next = &domain.OperatorCursor{CreatedAtUTC: last.CreatedAtUTC, ID: last.ID}
+	if err := query.Order("u.created_at_utc DESC, u.id DESC").Find(&rows).Error; err != nil {
+		return nil, err
 	}
 	result := make([]*domain.Operator, len(rows))
 	for i := range rows {
 		result[i] = rowToOperator(rows[i])
 	}
-	return result, next, nil
+	return result, nil
 }
 func (r *SiteRepository) GetOperator(ctx context.Context, id, agencyID uuid.UUID, includeArchived bool) (*domain.Operator, error) {
 	query := r.db.WithContext(ctx).Table("users AS u").Select("u.id, u.name, u.role, u.agency_id, u.created_at_utc, u.archived_at_utc, COALESCE(r.is_available, false) AS is_available").Joins("LEFT JOIN resources AS r ON r.manned_by_user_id = u.id AND r.archived_at_utc IS NULL").Where("u.id = ? AND u.agency_id = ?", id, agencyID)

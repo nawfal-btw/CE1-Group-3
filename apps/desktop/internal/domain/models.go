@@ -27,8 +27,7 @@ type Incident struct {
 	UpdatedAt   time.Time `json:"updatedAtUtc"`
 }
 type IncidentPage struct {
-	Incidents  []Incident `json:"incidents"`
-	NextCursor *string    `json:"nextCursor"`
+	Incidents []Incident `json:"incidents"`
 }
 type IncidentOptions struct {
 	Types      []string `json:"types"`
@@ -52,16 +51,6 @@ type Assignment struct {
 }
 type AssignmentPage struct {
 	Assignments []Assignment `json:"assignments"`
-	NextCursor  *string      `json:"nextCursor"`
-}
-type CrewMember struct {
-	UserID   string     `json:"userId"`
-	JoinedAt time.Time  `json:"joinedAtUtc"`
-	LeftAt   *time.Time `json:"leftAtUtc"`
-}
-type CrewPage struct {
-	Crew       []CrewMember `json:"crew"`
-	NextCursor *string      `json:"nextCursor"`
 }
 type Resource struct {
 	ID                string         `json:"id"`
@@ -74,8 +63,7 @@ type Resource struct {
 	Attributes        map[string]any `json:"attributes"`
 }
 type ResourcePage struct {
-	Resources  []Resource `json:"resources"`
-	NextCursor *string    `json:"nextCursor"`
+	Resources []Resource `json:"resources"`
 }
 type Operator struct {
 	ID           string `json:"id"`
@@ -85,8 +73,7 @@ type Operator struct {
 	Availability string `json:"availability"`
 }
 type OperatorPage struct {
-	Operators  []Operator `json:"operators"`
-	NextCursor *string    `json:"nextCursor"`
+	Operators []Operator `json:"operators"`
 }
 type Coalition struct {
 	ID   string `json:"id"`
@@ -100,6 +87,5 @@ type Agency struct {
 	Coalitions  []Coalition `json:"coalitions"`
 }
 type AgencyPage struct {
-	Agencies   []Agency `json:"agencies"`
-	NextCursor *string  `json:"nextCursor"`
+	Agencies []Agency `json:"agencies"`
 }

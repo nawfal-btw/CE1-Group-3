@@ -1,5 +1,5 @@
 -- Local development fixtures. IDs and timestamps are deterministic so requests can refer to
--- records directly and cursor pagination has a stable order. Every statement is rerunnable.
+-- records directly. Every statement is rerunnable.
 
 INSERT INTO coalitions (id, name, description, agency_member_ids, created_at_utc, updated_at_utc) VALUES
     ('c0000000-0000-0000-0000-000000000001', 'North Jutland Mutual Aid', 'Fire, EMS, and dispatch mutual aid network', ARRAY[
@@ -33,7 +33,7 @@ ON CONFLICT (id) DO UPDATE SET
     updated_at_utc = EXCLUDED.updated_at_utc;
 
 -- Four accounts have matching Keycloak users: dispatcher, responder, calltaker, and siteadmin.
--- The remaining users provide ownership, crew, archive, and visibility test cases.
+-- The remaining users provide ownership, archive, and visibility test cases.
 INSERT INTO users (id, agency_id, name, role, archived_at_utc, created_at_utc, updated_at_utc) VALUES
     ('d0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 'Dana Dispatcher', 'dispatcher', NULL, '2026-01-02 08:00:00+00', '2026-01-02 08:00:00+00'),
     ('e0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000002', 'Oliver Responder', 'responder', NULL, '2026-01-02 08:05:00+00', '2026-01-02 08:05:00+00'),
@@ -159,17 +159,3 @@ ON CONFLICT (id) DO UPDATE SET
     freed_by_user_id = EXCLUDED.freed_by_user_id,
     freed_at_utc = EXCLUDED.freed_at_utc,
     request_note = EXCLUDED.request_note;
-
--- The accepting responder and Freja are active crew. Lucas is retained as removal history.
-INSERT INTO assignment_crew_members (id, assignment_id, user_id, added_by_user_id, joined_at_utc, left_at_utc, removed_by_user_id) VALUES
-    ('30000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000002', 'e0000000-0000-0000-0000-000000000001', 'e0000000-0000-0000-0000-000000000001', '2026-03-01 09:20:00+00', NULL, NULL),
-    ('30000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000002', 'e0000000-0000-0000-0000-000000000002', 'e0000000-0000-0000-0000-000000000001', '2026-03-01 09:22:00+00', NULL, NULL),
-    ('30000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000002', 'e0000000-0000-0000-0000-000000000003', 'e0000000-0000-0000-0000-000000000001', '2026-03-01 09:21:00+00', '2026-03-01 09:24:00+00', 'e0000000-0000-0000-0000-000000000001'),
-    ('30000000-0000-0000-0000-000000000004', '20000000-0000-0000-0000-000000000005', 'e0000000-0000-0000-0000-000000000002', 'e0000000-0000-0000-0000-000000000002', '2026-02-27 11:10:00+00', '2026-02-27 12:25:00+00', 'e0000000-0000-0000-0000-000000000002')
-ON CONFLICT (id) DO UPDATE SET
-    assignment_id = EXCLUDED.assignment_id,
-    user_id = EXCLUDED.user_id,
-    added_by_user_id = EXCLUDED.added_by_user_id,
-    joined_at_utc = EXCLUDED.joined_at_utc,
-    left_at_utc = EXCLUDED.left_at_utc,
-    removed_by_user_id = EXCLUDED.removed_by_user_id;
