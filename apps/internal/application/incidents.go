@@ -2,14 +2,15 @@ package application
 
 import (
 	"context"
-	"errors"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
-	"go.opentelemetry.io/otel/metric"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -19,26 +20,67 @@ type Option[T any] struct {
 }
 
 type CreateIncidentCommand struct {
-	Type        Option[int16]
-	Priority    Option[int8]
+	OwnerUserID uuid.UUID
+	Type        string
+	Priority    string
 	Description Option[string]
 	Location    Location
 }
 type PatchIncidentCommand struct {
 	ID          uuid.UUID
-	Type        Option[int16]
-	Priority    Option[int8]
+	Type        Option[string]
+	Priority    Option[string]
 	Location    Location
 	Description Option[string]
 }
 
-type IncidentResponse struct {
-	ID          uuid.UUID
-	Type        Option[int16]
-	Status      Option[int8]
-	Priority    Option[int8]
-	Location    Location
-	Description Option[string]
+type ResolveIncidentCommand struct {
+	ID uuid.UUID
+}
+
+type CancelIncidentCommand struct {
+	ID uuid.UUID
+}
+
+type CloseIncidentCommand struct {
+	ID uuid.UUID
+}
+
+type IncidentResult struct {
+	ID              uuid.UUID
+	OwnerUserID     uuid.UUID
+	OwnerAgencyID   uuid.UUID
+	CreatedByUserID uuid.UUID
+	Status          string
+	Type            string
+	Priority        string
+	Description     Option[string]
+	Location        Location
+	CreatedAtUTC    time.Time
+	UpdatedAtUTC    time.Time
+	ResolvedAtUTC   *time.Time
+	CancelledAtUTC  *time.Time
+	ClosedAtUTC     *time.Time
+	Version         int64
+}
+
+type IncidentOptionsResult struct {
+	Types      []string
+	Priorities []string
+}
+
+type ListIncidentsCommand struct {
+	Statuses      []string
+	OwnerAgencyID *uuid.UUID
+	Priorities    []string
+	Types         []string
+	Limit         int
+	Cursor        *string
+}
+
+type ListIncidentsResult struct {
+	Incidents  []IncidentResult
+	NextCursor *string
 }
 
 type Location struct {
@@ -50,36 +92,95 @@ type Location struct {
 
 type IncidentService struct {
 	incidentRepository IncidentRepository
+	userRepository     UserRepository
 	logger             *slog.Logger
 	tracer             trace.Tracer
-	metric             metric.Meter
 }
 type IncidentRepository interface {
-	GetIncident(context.Context, domain.IncidentID) (*domain.Incident, error)
-	CreateIncident(context.Context, *domain.CreateIncidentDom) (*domain.Incident, error)
-	PatchIncident(context.Context, *domain.PatchIncidentDom) (*domain.Incident, error)
+	GetIncident(context.Context, domain.IncidentID, domain.IncidentVisibilityScope) (*domain.Incident, error)
+	ListIncidents(context.Context, domain.ListIncidentsDom) ([]*domain.Incident, *domain.IncidentCursor, error)
+	GetIncidentOptions(context.Context) (domain.IncidentOptions, error)
+	CreateIncident(context.Context, *domain.CreateIncidentDom, domain.IncidentOptions) (*domain.Incident, error)
+	PatchIncident(context.Context, *domain.PatchIncidentDom, domain.IncidentOptions) (*domain.Incident, error)
+	TransitionIncident(context.Context, domain.IncidentID, domain.IncidentAction, uuid.UUID) (*domain.Incident, error)
 }
 
-func NewIncidentService(incidentRepository IncidentRepository, logger *slog.Logger, tracer trace.Tracer, meter metric.Meter) *IncidentService {
+func (s IncidentService) GetIncidentOptions(ctx context.Context, identity support.Identity) (_ *IncidentOptionsResult, err error) {
+	ctx, span := s.tracer.Start(ctx, "application.GetIncidentOptions")
+	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
+	if identity.SubjectID == uuid.Nil {
+		return nil, support.ErrUnauthorized
+	}
+
+	options, err := s.incidentRepository.GetIncidentOptions(ctx)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "incident options lookup failed", "error", err)
+		return nil, err
+	}
+	result := &IncidentOptionsResult{
+		Types:      make([]string, len(options.Types)),
+		Priorities: make([]string, len(options.Priorities)),
+	}
+	for i, incidentType := range options.Types {
+		result.Types[i] = string(incidentType)
+	}
+	for i, priority := range options.Priorities {
+		result.Priorities[i] = string(priority)
+	}
+	return result, nil
+}
+
+func NewIncidentService(incidentRepository IncidentRepository, userRepository UserRepository, logger *slog.Logger, tracer trace.Tracer) *IncidentService {
 	return &IncidentService{
 		incidentRepository: incidentRepository,
+		userRepository:     userRepository,
 		logger:             logger.With("layer", "application"),
-		tracer:             tracer,
-		metric:             meter}
+		tracer:             tracer}
 }
 
-func (s IncidentService) CreateIncident(ctx context.Context, identity Identity, createIncidentCmd CreateIncidentCommand) (_ *IncidentResponse, err error) {
+func (s IncidentService) CreateIncident(ctx context.Context, identity support.Identity, createIncidentCmd CreateIncidentCommand) (_ *IncidentResult, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.CreateIncident")
-	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
+	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
-	if err = authorize(identity, ActionCreateIncident); err != nil {
+	user, err := loadUser(ctx, s.userRepository, identity)
+	if err != nil {
+		return nil, err
+	}
+	if err = support.Authorize(support.Role(user.Role), support.ActionCreateIncident); err != nil {
 		s.logger.WarnContext(ctx, "incident creation denied", "error", err)
 		return nil, err
 	}
+	options, err := s.incidentRepository.GetIncidentOptions(ctx)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "incident options lookup failed", "error", err)
+		return nil, err
+	}
+	if err = domain.ValidateIncidentValues(
+		domain.IncidentType(createIncidentCmd.Type),
+		domain.IncidentPriority(createIncidentCmd.Priority),
+		options,
+	); err != nil {
+		return nil, err
+	}
 
-	createIncidentDom := toCreateIncidentDom(createIncidentCmd)
+	owner, err := loadUser(ctx, s.userRepository, support.Identity{SubjectID: createIncidentCmd.OwnerUserID})
+	if err != nil {
+		s.logger.WarnContext(ctx, "incident owner not found", "owner_user_id", createIncidentCmd.OwnerUserID, "error", err)
+		return nil, err
+	}
+	if support.Role(owner.Role) != support.RoleDispatcher {
+		return nil, fmt.Errorf("%w: incident owner must be a dispatcher", ErrInvalidEntry)
+	}
+	sharedCoalition, err := s.userRepository.AgenciesShareCoalition(ctx, user.AgencyID, owner.AgencyID)
+	if err != nil {
+		return nil, err
+	}
+	if !sharedCoalition {
+		return nil, domain.ErrNotFound
+	}
+	createIncidentDom := toCreateIncidentDom(createIncidentCmd, identity.SubjectID, owner.AgencyID)
 
-	incidentDom, err := s.incidentRepository.CreateIncident(ctx, &createIncidentDom)
+	incidentDom, err := s.incidentRepository.CreateIncident(ctx, &createIncidentDom, options)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "incident storage failed", "error", err)
 		return nil, err
@@ -89,17 +190,49 @@ func (s IncidentService) CreateIncident(ctx context.Context, identity Identity, 
 
 }
 
-func (s IncidentService) PatchIncident(ctx context.Context, identity Identity, patchIncidentCmd PatchIncidentCommand) (_ *IncidentResponse, err error) {
+func (s IncidentService) PatchIncident(ctx context.Context, identity support.Identity, patchIncidentCmd PatchIncidentCommand) (_ *IncidentResult, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.PatchIncident")
-	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
+	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
-	if err = authorize(identity, patchAction(patchIncidentCmd)); err != nil {
+	user, err := loadUser(ctx, s.userRepository, identity)
+	if err != nil {
+		return nil, err
+	}
+	if err = support.Authorize(support.Role(user.Role), patchAction(patchIncidentCmd)); err != nil {
 		s.logger.WarnContext(ctx, "incident patch denied", "incident_id", patchIncidentCmd.ID, "error", err)
 		return nil, err
 	}
+	incident, err := s.incidentRepository.GetIncident(ctx, domain.IncidentID(patchIncidentCmd.ID), incidentVisibilityScope(user))
+	if err != nil {
+		return nil, err
+	}
+	if incident.OwnerUserID != user.ID {
+		return nil, support.ErrUnauthorized
+	}
+	options, err := s.incidentRepository.GetIncidentOptions(ctx)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "incident options lookup failed", "error", err)
+		return nil, err
+	}
+	if patchIncidentCmd.Type.Set {
+		if patchIncidentCmd.Type.Value == nil {
+			return nil, domain.ValidateIncidentTypeValue("", options.Types)
+		}
+		if err = domain.ValidateIncidentTypeValue(domain.IncidentType(*patchIncidentCmd.Type.Value), options.Types); err != nil {
+			return nil, err
+		}
+	}
+	if patchIncidentCmd.Priority.Set {
+		if patchIncidentCmd.Priority.Value == nil {
+			return nil, domain.ValidateIncidentPriorityValue("", options.Priorities)
+		}
+		if err = domain.ValidateIncidentPriorityValue(domain.IncidentPriority(*patchIncidentCmd.Priority.Value), options.Priorities); err != nil {
+			return nil, err
+		}
+	}
 
 	patchIncidentDom := toPatchIncidentDom(patchIncidentCmd)
-	incidentDom, err := s.incidentRepository.PatchIncident(ctx, &patchIncidentDom)
+	incidentDom, err := s.incidentRepository.PatchIncident(ctx, &patchIncidentDom, options)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "incident not found", "incident_id", patchIncidentCmd.ID, "error", err)
 		return nil, err
@@ -107,53 +240,190 @@ func (s IncidentService) PatchIncident(ctx context.Context, identity Identity, p
 	return fromDomainIncident(incidentDom), nil
 }
 
-func (s IncidentService) GetIncident(ctx context.Context, identity Identity, id uuid.UUID) (result *IncidentResponse, err error) {
+func (s IncidentService) GetIncident(ctx context.Context, identity support.Identity, id uuid.UUID) (result *IncidentResult, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.GetIncident")
-	defer func(start time.Time) { observability.EndSpan(span, err) }(time.Now())
+	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
-	incident, err := s.incidentRepository.GetIncident(ctx, domain.IncidentID(id))
+	user, err := loadUser(ctx, s.userRepository, identity)
+	if err != nil {
+		return nil, err
+	}
+	if err = support.Authorize(support.Role(user.Role), support.ActionReadIncidents); err != nil {
+		return nil, err
+	}
+	incident, err := s.incidentRepository.GetIncident(ctx, domain.IncidentID(id), incidentVisibilityScope(user))
 	if err != nil {
 		s.logger.WarnContext(ctx, "incident not found", "incident_id", id, "error", err)
 		return nil, err
 	}
-	// keep tracing out of domain
-	domainCtx, domainSpan := s.tracer.Start(ctx, "domain.GetIncident")
-	incident, domainErr := domain.GetIncident(incident)
-	observability.EndSpan(domainSpan, domainErr)
-
-	if domainErr != nil {
-		observability.AddPersistentAttributes(domainCtx, s.logger, "domain").ErrorContext(domainCtx, "stored incident failed validation", "incident_id", id, "error", domainErr)
-		return nil, domainErr
-	}
 	return fromDomainIncident(incident), nil
 }
 
-// patchAction says which permission a patch needs: changing only the description is allowed to
-// more roles (dispatcher and operator) than changing any other field (dispatcher only).
-func patchAction(input PatchIncidentCommand) Action {
+func (s IncidentService) ResolveIncident(ctx context.Context, identity support.Identity, command ResolveIncidentCommand) (*IncidentResult, error) {
+	return s.transitionIncident(ctx, identity, command.ID, support.ActionResolveIncident, domain.IncidentActionResolve)
+}
+
+func (s IncidentService) CancelIncident(ctx context.Context, identity support.Identity, command CancelIncidentCommand) (*IncidentResult, error) {
+	return s.transitionIncident(ctx, identity, command.ID, support.ActionCancelIncident, domain.IncidentActionCancel)
+}
+
+func (s IncidentService) CloseIncident(ctx context.Context, identity support.Identity, command CloseIncidentCommand) (*IncidentResult, error) {
+	return s.transitionIncident(ctx, identity, command.ID, support.ActionCloseIncident, domain.IncidentActionClose)
+}
+
+func (s IncidentService) transitionIncident(ctx context.Context, identity support.Identity, id uuid.UUID, authorizationAction support.Action, transitionAction domain.IncidentAction) (_ *IncidentResult, err error) {
+	ctx, span := s.tracer.Start(ctx, "application.TransitionIncident")
+	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
+
+	user, err := loadUser(ctx, s.userRepository, identity)
+	if err != nil {
+		return nil, err
+	}
+	if err = support.Authorize(support.Role(user.Role), authorizationAction); err != nil {
+		return nil, err
+	}
+	incident, err := s.incidentRepository.GetIncident(ctx, domain.IncidentID(id), incidentVisibilityScope(user))
+	if err != nil {
+		return nil, err
+	}
+	if incident.OwnerUserID != user.ID {
+		return nil, support.ErrUnauthorized
+	}
+	transitioned, err := s.incidentRepository.TransitionIncident(ctx, domain.IncidentID(id), transitionAction, identity.SubjectID)
+	if err != nil {
+		return nil, err
+	}
+	return fromDomainIncident(transitioned), nil
+}
+
+func (s IncidentService) ListIncidents(ctx context.Context, identity support.Identity, input ListIncidentsCommand) (_ *ListIncidentsResult, err error) {
+	ctx, span := s.tracer.Start(ctx, "application.ListIncidents")
+	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
+	user, err := loadUser(ctx, s.userRepository, identity)
+	if err != nil {
+		return nil, err
+	}
+	if err = support.Authorize(support.Role(user.Role), support.ActionReadIncidents); err != nil {
+		return nil, err
+	}
+	filter, err := s.toListIncidentsDom(ctx, user, input)
+	if err != nil {
+		return nil, err
+	}
+	incidents, nextCursor, err := s.incidentRepository.ListIncidents(ctx, filter)
+	if err != nil {
+		s.logger.WarnContext(ctx, "incident error", "user_id", identity.SubjectID, "error", err)
+		return nil, err
+	}
+	result := &ListIncidentsResult{Incidents: make([]IncidentResult, len(incidents))}
+	for i, n := range incidents {
+		result.Incidents[i] = *fromDomainIncident(n)
+	}
+	if nextCursor != nil {
+		cursor, err := encodeIncidentCursor(*nextCursor)
+		if err != nil {
+			return nil, err
+		}
+		result.NextCursor = &cursor
+	}
+	return result, nil
+}
+
+func (s IncidentService) toListIncidentsDom(ctx context.Context, user *domain.User, input ListIncidentsCommand) (domain.ListIncidentsDom, error) {
+	if input.Limit < 1 || input.Limit > 100 {
+		return domain.ListIncidentsDom{}, fmt.Errorf("%w: limit must be between 1 and 100", ErrInvalidEntry)
+	}
+	filter := domain.ListIncidentsDom{OwnerAgencyID: input.OwnerAgencyID, Limit: input.Limit}
+	filter.Scope = incidentVisibilityScope(user)
+	for _, status := range input.Statuses {
+		parsed := domain.IncidentStatus(status)
+		if parsed != domain.IncidentStatusOpen && parsed != domain.IncidentStatusInProgress && parsed != domain.IncidentStatusResolved && parsed != domain.IncidentStatusCancelled && parsed != domain.IncidentStatusClosed {
+			return domain.ListIncidentsDom{}, fmt.Errorf("%w: invalid incident status %q", ErrInvalidEntry, status)
+		}
+		filter.Statuses = append(filter.Statuses, parsed)
+	}
+	if len(input.Priorities) > 0 || len(input.Types) > 0 {
+		options, err := s.incidentRepository.GetIncidentOptions(ctx)
+		if err != nil {
+			return domain.ListIncidentsDom{}, err
+		}
+		for _, priority := range input.Priorities {
+			value := domain.IncidentPriority(priority)
+			if err := domain.ValidateIncidentPriorityValue(value, options.Priorities); err != nil {
+				return domain.ListIncidentsDom{}, err
+			}
+			filter.Priorities = append(filter.Priorities, value)
+		}
+		for _, incidentType := range input.Types {
+			value := domain.IncidentType(incidentType)
+			if err := domain.ValidateIncidentTypeValue(value, options.Types); err != nil {
+				return domain.ListIncidentsDom{}, err
+			}
+			filter.Types = append(filter.Types, value)
+		}
+	}
+	if input.Cursor != nil {
+		cursor, err := decodeIncidentCursor(*input.Cursor)
+		if err != nil {
+			return domain.ListIncidentsDom{}, err
+		}
+		filter.Cursor = &cursor
+	}
+	return filter, nil
+}
+
+func incidentVisibilityScope(user *domain.User) domain.IncidentVisibilityScope {
+	switch support.Role(user.Role) {
+	case support.RoleDispatcher, support.RoleCallTaker:
+		return domain.IncidentVisibilityScope{AgencyID: user.AgencyID, IncludeCoalitions: true}
+	case support.RoleResponder:
+		return domain.IncidentVisibilityScope{UserID: user.ID, IncludeInvolvement: true}
+	default:
+		return domain.IncidentVisibilityScope{}
+	}
+}
+
+type incidentCursorPayload struct {
+	CreatedAtUTC time.Time `json:"createdAtUtc"`
+	ID           uuid.UUID `json:"id"`
+}
+
+func encodeIncidentCursor(cursor domain.IncidentCursor) (string, error) {
+	encoded, err := json.Marshal(incidentCursorPayload{CreatedAtUTC: cursor.CreatedAtUTC, ID: uuid.UUID(cursor.ID)})
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(encoded), nil
+}
+
+func decodeIncidentCursor(value string) (domain.IncidentCursor, error) {
+	decoded, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil {
+		return domain.IncidentCursor{}, fmt.Errorf("%w: invalid cursor", ErrInvalidEntry)
+	}
+	var payload incidentCursorPayload
+	if err = json.Unmarshal(decoded, &payload); err != nil || payload.ID == uuid.Nil || payload.CreatedAtUTC.IsZero() {
+		return domain.IncidentCursor{}, fmt.Errorf("%w: invalid cursor", ErrInvalidEntry)
+	}
+	return domain.IncidentCursor{CreatedAtUTC: payload.CreatedAtUTC, ID: domain.IncidentID(payload.ID)}, nil
+}
+
+// patchAction distinguishes description-only edits from other edits for future policy expansion.
+// The current policy permits both actions only to dispatchers.
+func patchAction(input PatchIncidentCommand) support.Action {
 	location := input.Location
 	if input.Type.Set || input.Priority.Set ||
 		location.Latitude.Set || location.Longitude.Set || location.Address.Set || location.LocationDescription.Set {
-		return ActionEditIncident
+		return support.ActionEditIncident
 	}
-	return ActionEditIncidentDescription
-}
-
-func outcomeFromError(err error) string {
-	if err == nil {
-		return "success"
-	}
-	if errors.Is(err, ErrUnauthorized) {
-		return "denied"
-	}
-	return "failed"
+	return support.ActionEditIncidentDescription
 }
 
 func toPatchIncidentDom(input PatchIncidentCommand) domain.PatchIncidentDom {
 	return domain.PatchIncidentDom{
 		ID:          input.ID, // the repository looks the incident up by this ID
-		Type:        toDomainOption(input.Type, func(value int16) domain.IncidentType { return domain.IncidentType(value) }),
-		Priority:    toDomainOption(input.Priority, func(value int8) domain.IncidentPriority { return domain.IncidentPriority(value) }),
+		Type:        toDomainOption(input.Type, func(value string) domain.IncidentType { return domain.IncidentType(value) }),
+		Priority:    toDomainOption(input.Priority, func(value string) domain.IncidentPriority { return domain.IncidentPriority(value) }),
 		Description: toDomainOption(input.Description, func(value string) string { return value }),
 		Location: domain.Location{
 			Latitude:            toDomainOption(input.Location.Latitude, func(value float64) float64 { return value }),
@@ -163,11 +433,14 @@ func toPatchIncidentDom(input PatchIncidentCommand) domain.PatchIncidentDom {
 		},
 	}
 }
-func toCreateIncidentDom(input CreateIncidentCommand) domain.CreateIncidentDom {
+func toCreateIncidentDom(input CreateIncidentCommand, createdByUserID, ownerAgencyID uuid.UUID) domain.CreateIncidentDom {
 	return domain.CreateIncidentDom{
-		Type:        toDomainOption(input.Type, func(value int16) domain.IncidentType { return domain.IncidentType(value) }),
-		Priority:    toDomainOption(input.Priority, func(value int8) domain.IncidentPriority { return domain.IncidentPriority(value) }),
-		Description: toDomainOption(input.Description, func(value string) string { return value }),
+		OwnerUserID:     input.OwnerUserID,
+		OwnerAgencyID:   ownerAgencyID,
+		CreatedByUserID: createdByUserID,
+		Type:            domain.IncidentType(input.Type),
+		Priority:        domain.IncidentPriority(input.Priority),
+		Description:     toDomainOption(input.Description, func(value string) string { return value }),
 		Location: domain.Location{
 			Latitude:            toDomainOption(input.Location.Latitude, func(value float64) float64 { return value }),
 			Longitude:           toDomainOption(input.Location.Longitude, func(value float64) float64 { return value }),
@@ -186,13 +459,22 @@ func toDomainOption[Input, Output any](option Option[Input], convert func(Input)
 	return result
 }
 
-func fromDomainIncident(incident *domain.Incident) *IncidentResponse {
-	return &IncidentResponse{
-		ID:          uuid.UUID(incident.ID),
-		Type:        fromDomainOption(incident.Type, func(value domain.IncidentType) int16 { return int16(value) }),
-		Status:      fromDomainOption(incident.Status, func(value domain.IncidentStatus) int8 { return int8(value) }),
-		Priority:    fromDomainOption(incident.Priority, func(value domain.IncidentPriority) int8 { return int8(value) }),
-		Description: fromDomainOption(incident.Description, func(value string) string { return value }),
+func fromDomainIncident(incident *domain.Incident) *IncidentResult {
+	return &IncidentResult{
+		ID:              uuid.UUID(incident.ID),
+		OwnerUserID:     incident.OwnerUserID,
+		OwnerAgencyID:   incident.OwnerAgencyID,
+		CreatedByUserID: incident.CreatedByUserID,
+		Status:          string(incident.Status),
+		Type:            string(incident.Type),
+		Priority:        string(incident.Priority),
+		Description:     fromDomainOption(incident.Description, func(value string) string { return value }),
+		CreatedAtUTC:    incident.CreatedAtUTC,
+		UpdatedAtUTC:    incident.UpdatedAtUTC,
+		ResolvedAtUTC:   incident.ResolvedAtUTC,
+		CancelledAtUTC:  incident.CancelledAtUTC,
+		ClosedAtUTC:     incident.ClosedAtUTC,
+		Version:         incident.Version,
 		Location: Location{
 			Latitude:            fromDomainOption(incident.Location.Latitude, func(value float64) float64 { return value }),
 			Longitude:           fromDomainOption(incident.Location.Longitude, func(value float64) float64 { return value }),

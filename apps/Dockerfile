@@ -12,7 +12,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 go build \
       -trimpath \
       -ldflags="-s -w" \
-      -o /out/api ./api
+      -o /out/api ./cmd/api
 
 FROM gcr.io/distroless/static-debian13:nonroot
 WORKDIR /app
@@ -20,5 +20,5 @@ WORKDIR /app
 COPY --from=build /out/api ./api
 # COPY sql/migrations ./sql/migrations
 
-EXPOSE 8080
+EXPOSE 4000
 ENTRYPOINT ["/app/api"]

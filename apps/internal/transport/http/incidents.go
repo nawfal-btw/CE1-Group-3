@@ -1,18 +1,21 @@
 package http
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	application "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
-	observability "github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
+	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
 )
 
-// Field records whether a JSON property was present. A JSON null value is
-// represented by Set=true and Value=nil.
 type IncidentHandler struct {
 	incidentService *application.IncidentService
 	logger          *slog.Logger
@@ -20,25 +23,54 @@ type IncidentHandler struct {
 }
 
 type createIncidentRequest struct {
-	Type        Option[int16]   `json:"type"`
-	Priority    Option[int8]    `json:"priority"`
+	OwnerUserID uuid.UUID       `json:"ownerUserId"`
+	Type        string          `json:"type"`
+	Priority    string          `json:"priority"`
 	Description Option[string]  `json:"description"`
 	Location    locationRequest `json:"location"`
 }
 type patchIncidentRequest struct {
-	Type        Option[int16]   `json:"type"`
-	Priority    Option[int8]    `json:"priority"`
+	Type        Option[string]  `json:"type"`
+	Priority    Option[string]  `json:"priority"`
 	Description Option[string]  `json:"description"`
 	Location    locationRequest `json:"location"`
 }
 
+type listIncidentsRequest struct {
+	Status   []string   `json:"status"`
+	AgencyID *uuid.UUID `json:"agencyId"`
+	Priority []string   `json:"priority"`
+	Type     []string   `json:"type"`
+	Limit    int        `json:"limit"`
+	Cursor   *string    `json:"cursor"`
+}
+
 type incidentResponse struct {
-	ID          uuid.UUID        `json:"id"`
-	Type        *int16           `json:"type"`
-	Status      *int8            `json:"status"`
-	Priority    *int8            `json:"priority"`
-	Location    locationResponse `json:"location"`
-	Description *string          `json:"description"`
+	ID              uuid.UUID        `json:"id"`
+	OwnerUserID     uuid.UUID        `json:"ownerUserId"`
+	OwnerAgencyID   uuid.UUID        `json:"ownerAgencyId"`
+	CreatedByUserID uuid.UUID        `json:"createdByUserId"`
+	Status          string           `json:"status"`
+	Type            string           `json:"type"`
+	Priority        string           `json:"priority"`
+	Description     *string          `json:"description"`
+	Location        locationResponse `json:"location"`
+	CreatedAtUTC    time.Time        `json:"createdAtUtc"`
+	UpdatedAtUTC    time.Time        `json:"updatedAtUtc"`
+	ResolvedAtUTC   *time.Time       `json:"resolvedAtUtc"`
+	CancelledAtUTC  *time.Time       `json:"cancelledAtUtc"`
+	ClosedAtUTC     *time.Time       `json:"closedAtUtc"`
+	Version         int64            `json:"version"`
+}
+
+type incidentOptionsResponse struct {
+	Types      []string `json:"types"`
+	Priorities []string `json:"priorities"`
+}
+
+type incidentListResponse struct {
+	Incidents  []incidentResponse `json:"incidents"`
+	NextCursor *string            `json:"nextCursor"`
 }
 
 type locationRequest struct {
@@ -54,8 +86,6 @@ type locationResponse struct {
 	LocationDescription *string  `json:"locationDescription"`
 }
 
-type contextKey struct{}
-
 func NewIncidentHandler(incidentService *application.IncidentService, logger *slog.Logger, tracer trace.Tracer) *IncidentHandler {
 	return &IncidentHandler{
 		incidentService: incidentService,
@@ -65,11 +95,11 @@ func NewIncidentHandler(incidentService *application.IncidentService, logger *sl
 }
 
 func (h IncidentHandler) createIncident(w http.ResponseWriter, r *http.Request) {
-	ctx, span := observability.AddMetadataToReq(r, h.tracer, "transport.CreateIncident")
+	ctx, span := support.AddMetadataToReq(r, h.tracer, "transport.CreateIncident")
 	var err error
-	defer func() { observability.EndSpan(span, err) }()
+	defer func() { support.EndSpan(span, err) }()
 	r = r.WithContext(ctx)
-	identity, ok := identityFromContext(r)
+	identity, ok := support.IdentityFromContext(r.Context())
 	if !ok {
 		err = errors.New("authenticated identity missing from request context")
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -91,12 +121,36 @@ func (h IncidentHandler) createIncident(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusCreated, toIncidentResponse(incident))
 }
 
-func (h IncidentHandler) patchIncident(w http.ResponseWriter, r *http.Request) {
-	ctx, span := observability.AddMetadataToReq(r, h.tracer, "transport.PatchIncident")
+func (h IncidentHandler) getIncidentOptions(w http.ResponseWriter, r *http.Request) {
+	ctx, span := support.AddMetadataToReq(r, h.tracer, "transport.GetIncidentOptions")
 	var err error
-	defer func() { observability.EndSpan(span, err) }()
+	defer func() { support.EndSpan(span, err) }()
 	r = r.WithContext(ctx)
-	identity, ok := identityFromContext(r)
+	identity, ok := support.IdentityFromContext(r.Context())
+	if !ok {
+		err = errors.New("authenticated identity missing from request context")
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	options, err := h.incidentService.GetIncidentOptions(ctx, identity)
+	if err != nil {
+		h.logger.ErrorContext(ctx, "incident options request failed", "error", err)
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, incidentOptionsResponse{
+		Types:      options.Types,
+		Priorities: options.Priorities,
+	})
+}
+
+func (h IncidentHandler) patchIncident(w http.ResponseWriter, r *http.Request) {
+	ctx, span := support.AddMetadataToReq(r, h.tracer, "transport.PatchIncident")
+	var err error
+	defer func() { support.EndSpan(span, err) }()
+	r = r.WithContext(ctx)
+	identity, ok := support.IdentityFromContext(r.Context())
 	if !ok {
 		err = errors.New("authenticated identity missing from request context")
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -125,11 +179,11 @@ func (h IncidentHandler) patchIncident(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h IncidentHandler) getIncident(w http.ResponseWriter, r *http.Request) {
-	ctx, span := observability.AddMetadataToReq(r, h.tracer, "transport.GetIncident")
+	ctx, span := support.AddMetadataToReq(r, h.tracer, "transport.GetIncident")
 	var err error
-	defer func() { observability.EndSpan(span, err) }()
+	defer func() { support.EndSpan(span, err) }()
 	r = r.WithContext(ctx)
-	identity, ok := identityFromContext(r)
+	identity, ok := support.IdentityFromContext(r.Context())
 	if !ok {
 		err = errors.New("authenticated identity missing from request context")
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -138,36 +192,102 @@ func (h IncidentHandler) getIncident(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(r.PathValue("incidentID"))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		h.logger.WarnContext(ctx, "incident get request has invalid ID")
+		h.logger.WarnContext(ctx, "incident ID could not be parsed")
 		return
 	}
-	incident, err := h.incidentService.GetIncident(ctx, identity, id)
+	incidentResponse, err := h.incidentService.GetIncident(ctx, identity, id)
 	if err != nil {
 		h.logger.WarnContext(ctx, "incident get request failed", "incident_id", id, "error", err)
 		writeError(w, err) // 400 / 403 / 404 / 500, see helpers.go
 		return
 	}
-	writeJSON(w, http.StatusOK, toIncidentResponse(incident))
+	writeJSON(w, http.StatusOK, toIncidentResponse(incidentResponse))
 }
 
 func (h IncidentHandler) listIncidents(w http.ResponseWriter, r *http.Request) {
+	ctx, span := support.AddMetadataToReq(r, h.tracer, "transport.listIncidents")
+	var err error
+	defer func() { support.EndSpan(span, err) }()
+	r = r.WithContext(ctx)
+	identity, ok := support.IdentityFromContext(r.Context())
+	if !ok {
+		err = errors.New("authenticated identity missing from request context")
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	request, err := toListIncidentsRequest(r)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	command := toListIncidentsCommand(request)
+	incidents, err := h.incidentService.ListIncidents(ctx, identity, command)
+	if err != nil {
+		h.logger.WarnContext(ctx, "retrieving incidents resulted in error", "error", err)
+		writeError(w, err)
+		return
+	}
+	incidentsResponse := make([]incidentResponse, len(incidents.Incidents))
+	for i, n := range incidents.Incidents {
+		incidentsResponse[i] = toIncidentResponse(&n)
+	}
+	writeJSON(w, http.StatusOK, incidentListResponse{Incidents: incidentsResponse, NextCursor: incidents.NextCursor})
 }
 
 func (h IncidentHandler) resolveIncident(w http.ResponseWriter, r *http.Request) {
+	h.transitionIncident(w, r, "transport.ResolveIncident", func(ctx context.Context, identity support.Identity, id uuid.UUID) (*application.IncidentResult, error) {
+		return h.incidentService.ResolveIncident(ctx, identity, application.ResolveIncidentCommand{ID: id})
+	})
 }
 
 func (h IncidentHandler) cancelIncident(w http.ResponseWriter, r *http.Request) {
+	h.transitionIncident(w, r, "transport.CancelIncident", func(ctx context.Context, identity support.Identity, id uuid.UUID) (*application.IncidentResult, error) {
+		return h.incidentService.CancelIncident(ctx, identity, application.CancelIncidentCommand{ID: id})
+	})
 }
 
 func (h IncidentHandler) closeIncident(w http.ResponseWriter, r *http.Request) {
+	h.transitionIncident(w, r, "transport.CloseIncident", func(ctx context.Context, identity support.Identity, id uuid.UUID) (*application.IncidentResult, error) {
+		return h.incidentService.CloseIncident(ctx, identity, application.CloseIncidentCommand{ID: id})
+	})
+}
+
+type transitionIncident func(context.Context, support.Identity, uuid.UUID) (*application.IncidentResult, error)
+
+func (h IncidentHandler) transitionIncident(w http.ResponseWriter, r *http.Request, spanName string, transition transitionIncident) {
+	ctx, span := support.AddMetadataToReq(r, h.tracer, spanName)
+	var err error
+	defer func() { support.EndSpan(span, err) }()
+	identity, ok := support.IdentityFromContext(ctx)
+	if !ok {
+		err = errors.New("authenticated identity missing from request context")
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	id, err := uuid.Parse(r.PathValue("incidentID"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	incident, err := transition(ctx, identity, id)
+	if err != nil {
+		if errors.Is(err, domain.ErrInvalidIncidentState) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toIncidentResponse(incident))
 }
 
 // Helpers
 
 func toCreateIncidentCommand(request createIncidentRequest) application.CreateIncidentCommand {
 	return application.CreateIncidentCommand{
-		Type:        toAppOpt(request.Type),
-		Priority:    toAppOpt(request.Priority),
+		OwnerUserID: request.OwnerUserID,
+		Type:        request.Type,
+		Priority:    request.Priority,
 		Description: toAppOpt(request.Description),
 		Location: application.Location{
 			Latitude:            toAppOpt(request.Location.Latitude),
@@ -192,13 +312,77 @@ func toPatchIncidentCommand(id uuid.UUID, request patchIncidentRequest) applicat
 	}
 }
 
-func toIncidentResponse(incident *application.IncidentResponse) incidentResponse {
+func toListIncidentsRequest(r *http.Request) (listIncidentsRequest, error) {
+	query := r.URL.Query()
+	limit := 50
+	if rawLimit := query.Get("limit"); rawLimit != "" {
+		parsed, err := strconv.Atoi(rawLimit)
+		if err != nil {
+			return listIncidentsRequest{}, errors.New("limit must be an integer")
+		}
+		limit = parsed
+	}
+	request := listIncidentsRequest{
+		Status:   queryValues(query["status"]),
+		Priority: queryValues(query["priority"]),
+		Type:     queryValues(query["type"]),
+		Limit:    limit,
+	}
+	if len(request.Status) == 0 {
+		request.Status = []string{"open", "in_progress", "cancelled"}
+	}
+	if agencyID := query.Get("agencyId"); agencyID != "" {
+		parsed, err := uuid.Parse(agencyID)
+		if err != nil {
+			return listIncidentsRequest{}, errors.New("agencyId must be a UUID")
+		}
+		request.AgencyID = &parsed
+	}
+	if cursor := query.Get("cursor"); cursor != "" {
+		request.Cursor = &cursor
+	}
+	return request, nil
+}
+
+func toListIncidentsCommand(request listIncidentsRequest) application.ListIncidentsCommand {
+	return application.ListIncidentsCommand{
+		Statuses:      request.Status,
+		OwnerAgencyID: request.AgencyID,
+		Priorities:    request.Priority,
+		Types:         request.Type,
+		Limit:         request.Limit,
+		Cursor:        request.Cursor,
+	}
+}
+
+func queryValues(values []string) []string {
+	var result []string
+	for _, value := range values {
+		for _, part := range strings.Split(value, ",") {
+			if part != "" {
+				result = append(result, part)
+			}
+		}
+	}
+	return result
+}
+
+func toIncidentResponse(incident *application.IncidentResult) incidentResponse {
 	return incidentResponse{
-		ID:          incident.ID,
-		Type:        incident.Type.Value,
-		Status:      incident.Status.Value,
-		Priority:    incident.Priority.Value,
-		Description: incident.Description.Value,
+		ID:              incident.ID,
+		OwnerUserID:     incident.OwnerUserID,
+		OwnerAgencyID:   incident.OwnerAgencyID,
+		CreatedByUserID: incident.CreatedByUserID,
+		Status:          incident.Status,
+		Type:            incident.Type,
+		Priority:        incident.Priority,
+		Description:     incident.Description.Value,
+		CreatedAtUTC:    incident.CreatedAtUTC,
+		UpdatedAtUTC:    incident.UpdatedAtUTC,
+		ResolvedAtUTC:   incident.ResolvedAtUTC,
+		CancelledAtUTC:  incident.CancelledAtUTC,
+		ClosedAtUTC:     incident.ClosedAtUTC,
+		Version:         incident.Version,
 		Location: locationResponse{
 			Latitude:            incident.Location.Latitude.Value,
 			Longitude:           incident.Location.Longitude.Value,

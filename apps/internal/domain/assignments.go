@@ -1,5 +1,3 @@
-// This file defines the assignment relationship between an incident and a resource. It owns
-// assignment-specific invariants, not the SQL used to store that relationship.
 package domain
 
 import (
@@ -10,159 +8,259 @@ import (
 	"github.com/google/uuid"
 )
 
-// Assignment errors wrap the generic ones in helpers.go, so errors.Is(err, ErrInvalidEntry) and
-// errors.Is(err, ErrNotFound) also match them.
-var (
-	ErrInvalidAssignment  = fmt.Errorf("%w: assignment", ErrInvalidEntry)
-	ErrAssignmentNotFound = fmt.Errorf("assignment %w", ErrNotFound)
-	ErrResourceNotFound   = fmt.Errorf("resource %w", ErrNotFound)
-	// ErrAssignmentConflict is returned when the requested status change is not allowed from the
-	// assignment's current status, e.g. completing an assignment that was never accepted.
-	ErrAssignmentConflict = errors.New("assignment status change not allowed")
-	// ErrResourceBusy is returned when the resource already has an active assignment.
-	ErrResourceBusy = errors.New("resource already has an active assignment")
+var ErrInvalidAssignment = errors.Join(ErrInvalidEntry, errors.New("assignment"))
+var ErrAssignmentNotFound = errors.Join(ErrNotFound, errors.New("assignment"))
+var ErrInvalidAssignmentState = errors.New("invalid assignment state")
+
+type (
+	AssignmentID     uuid.UUID
+	AssignmentStatus string
+	AssignmentAction string
 )
-
-type AssignmentID uuid.UUID
-
-// AssignmentStatus values are stored as text in the assignments table; the strings must match
-// the CHECK constraint in db/migrations/000004_create_assignments.up.sql.
-type AssignmentStatus string
 
 const (
-	AssignmentRequested AssignmentStatus = "requested"
-	AssignmentAccepted  AssignmentStatus = "accepted"
-	AssignmentRejected  AssignmentStatus = "rejected"
-	AssignmentCancelled AssignmentStatus = "cancelled"
-	AssignmentCompleted AssignmentStatus = "completed"
+	AssignmentStatusRequested AssignmentStatus = "requested"
+	AssignmentStatusAccepted  AssignmentStatus = "accepted"
+	AssignmentStatusRejected  AssignmentStatus = "rejected"
+	AssignmentStatusCancelled AssignmentStatus = "cancelled"
+	AssignmentStatusCompleted AssignmentStatus = "completed"
+	AssignmentStatusFreed     AssignmentStatus = "freed"
 )
 
-// allowedTransitions lists, for each status, the statuses it may change to.
-// A status that is not a key here is final: nothing can change it any more.
-//
-//	requested --accept--> accepted --complete--> completed
-//	    |                     |
-//	    +--reject--> rejected |
-//	    +--cancel--> cancelled <--cancel--+
-var allowedTransitions = map[AssignmentStatus][]AssignmentStatus{
-	AssignmentRequested: {AssignmentAccepted, AssignmentRejected, AssignmentCancelled},
-	AssignmentAccepted:  {AssignmentCompleted, AssignmentCancelled},
-}
+const (
+	AssignmentActionAccept   AssignmentAction = "accept"
+	AssignmentActionReject   AssignmentAction = "reject"
+	AssignmentActionCancel   AssignmentAction = "cancel"
+	AssignmentActionComplete AssignmentAction = "complete"
+	AssignmentActionFree     AssignmentAction = "free"
+)
 
-// IsActive reports whether the assignment still holds its resource.
-// A resource can have at most one active assignment at a time.
-func (s AssignmentStatus) IsActive() bool {
-	return s == AssignmentRequested || s == AssignmentAccepted
-}
-
-func (s AssignmentStatus) canChangeTo(next AssignmentStatus) bool {
-	for _, allowed := range allowedTransitions[s] {
-		if allowed == next {
-			return true
-		}
-	}
-	return false
-}
-
-// Assignment is a request to send one resource to one incident.
-// Pointer fields are nil until the step that sets them has happened.
 type Assignment struct {
-	ID         AssignmentID
-	IncidentID IncidentID
-	ResourceID uuid.UUID
-	// ResourceAgencyID is the agency that owns the resource. It is read from the resources
-	// table (not stored on the assignment) and decides which operators may answer the request.
-	ResourceAgencyID uuid.UUID
-	OperatorID       *uuid.UUID // the operator crewing the resource, if known
-	Status           AssignmentStatus
-	ETA              *time.Time // estimated time of arrival, given by the responder
-	RequestedBy      uuid.UUID  // the dispatcher who asked for the resource
-	RequestedAt      time.Time
-	RespondedBy      *uuid.UUID // the responder who accepted or rejected the request
-	RespondedAt      *time.Time
-	EndedAt          *time.Time // set when the assignment reaches a final status
+	ID                AssignmentID
+	IncidentID        uuid.UUID
+	ResourceID        uuid.UUID
+	ResourceAgencyID  uuid.UUID
+	Status            AssignmentStatus
+	RequestedByUserID uuid.UUID
+	RequestedAtUTC    time.Time
+	AcceptedByUserID  *uuid.UUID
+	AcceptedAtUTC     *time.Time
+	RejectedByUserID  *uuid.UUID
+	RejectedAtUTC     *time.Time
+	CancelledByUserID *uuid.UUID
+	CancelledAtUTC    *time.Time
+	CompletedByUserID *uuid.UUID
+	CompletedAtUTC    *time.Time
+	FreedByUserID     *uuid.UUID
+	FreedAtUTC        *time.Time
+	ETAUTC            *time.Time
+	RequestNote       Option[string]
 }
 
-// RequestAssignment creates a new assignment in status "requested".
-// now is passed in (instead of calling time.Now here) so tests can use a fixed time.
-func RequestAssignment(incidentID IncidentID, resourceID uuid.UUID, operatorID *uuid.UUID, requestedBy uuid.UUID, now time.Time) (*Assignment, error) {
-	if uuid.UUID(incidentID) == uuid.Nil {
-		return nil, errors.Join(ErrInvalidAssignment, errors.New("incident ID is required"))
+type AssignmentVisibilityScope struct {
+	UserID                   uuid.UUID
+	AgencyID                 uuid.UUID
+	IncludeIncidentOwner     bool
+	IncludeMannedResource    bool
+	IncludeAcceptedResponder bool
+	IncludeActiveCrew        bool
+}
+
+type AssignmentCursor struct {
+	RequestedAtUTC time.Time
+	ID             AssignmentID
+}
+
+type ListAssignmentsDom struct {
+	Scope      AssignmentVisibilityScope
+	IncidentID *uuid.UUID
+	ResourceID *uuid.UUID
+	OperatorID *uuid.UUID
+	AgencyID   *uuid.UUID
+	Statuses   []AssignmentStatus
+	Limit      int
+	Cursor     *AssignmentCursor
+}
+
+type RequestAssignmentDom struct {
+	IncidentID        uuid.UUID
+	ResourceID        uuid.UUID
+	RequestedByUserID uuid.UUID
+	RequestNote       Option[string]
+}
+
+type AssignmentCrewMember struct {
+	ID              uuid.UUID
+	AssignmentID    AssignmentID
+	UserID          uuid.UUID
+	AddedByUserID   uuid.UUID
+	JoinedAtUTC     time.Time
+	LeftAtUTC       *time.Time
+	RemovedByUserID *uuid.UUID
+}
+
+type AssignmentCrewCursor struct {
+	JoinedAtUTC time.Time
+	ID          uuid.UUID
+}
+
+type ListAssignmentCrewDom struct {
+	AssignmentID AssignmentID
+	Limit        int
+	Cursor       *AssignmentCrewCursor
+}
+
+type AddAssignmentCrewMemberDom struct {
+	AssignmentID  AssignmentID
+	UserID        uuid.UUID
+	AddedByUserID uuid.UUID
+}
+
+type RemoveAssignmentCrewMemberDom struct {
+	AssignmentID    AssignmentID
+	UserID          uuid.UUID
+	RemovedByUserID uuid.UUID
+}
+
+func ValidateAssignment(assignment *Assignment) error {
+	if assignment == nil {
+		return errors.Join(ErrInvalidAssignment, ErrNilEntry)
 	}
-	if resourceID == uuid.Nil {
-		return nil, errors.Join(ErrInvalidAssignment, errors.New("resource ID is required"))
+	var err error
+	if uuid.UUID(assignment.ID) == uuid.Nil {
+		err = errors.Join(err, errors.New("assignment ID is required"))
 	}
-	if requestedBy == uuid.Nil {
-		return nil, errors.Join(ErrInvalidAssignment, errors.New("requesting user is required"))
+	if assignment.IncidentID == uuid.Nil {
+		err = errors.Join(err, errors.New("incident ID is required"))
 	}
-	return &Assignment{
-		ID:          AssignmentID(uuid.New()),
-		IncidentID:  incidentID,
-		ResourceID:  resourceID,
-		OperatorID:  operatorID,
-		Status:      AssignmentRequested,
-		RequestedBy: requestedBy,
-		RequestedAt: now,
+	if assignment.ResourceID == uuid.Nil {
+		err = errors.Join(err, errors.New("resource ID is required"))
+	}
+	if assignment.RequestedByUserID == uuid.Nil {
+		err = errors.Join(err, errors.New("requesting user ID is required"))
+	}
+	if statusErr := ValidateAssignmentStatus(assignment.Status); statusErr != nil {
+		err = errors.Join(err, statusErr)
+	}
+	if err != nil {
+		return errors.Join(ErrInvalidAssignment, err)
+	}
+	return nil
+}
+
+func ValidateAssignmentStatus(status AssignmentStatus) error {
+	switch status {
+	case AssignmentStatusRequested, AssignmentStatusAccepted, AssignmentStatusRejected,
+		AssignmentStatusCancelled, AssignmentStatusCompleted, AssignmentStatusFreed:
+		return nil
+	default:
+		return fmt.Errorf("%w: unknown assignment status %q", ErrInvalidAssignment, status)
+	}
+}
+
+func RequestAssignment(request *RequestAssignmentDom) (*Assignment, error) {
+	if request == nil {
+		return nil, errors.Join(ErrInvalidAssignment, ErrNilEntry)
+	}
+	assignment := &Assignment{
+		ID:                AssignmentID(uuid.New()),
+		IncidentID:        request.IncidentID,
+		ResourceID:        request.ResourceID,
+		RequestedByUserID: request.RequestedByUserID,
+		Status:            AssignmentStatusRequested,
+		RequestNote:       request.RequestNote,
+	}
+	if err := ValidateAssignment(assignment); err != nil {
+		return nil, err
+	}
+	return assignment, nil
+}
+
+func TransitionAssignment(assignment *Assignment, action AssignmentAction, actorUserID uuid.UUID, eta *time.Time, now time.Time) (*Assignment, error) {
+	if err := ValidateAssignment(assignment); err != nil {
+		return nil, err
+	}
+	if actorUserID == uuid.Nil {
+		return nil, errors.Join(ErrInvalidAssignment, errors.New("actor user ID is required"))
+	}
+	transitioned := *assignment
+	now = now.UTC()
+	switch action {
+	case AssignmentActionAccept:
+		if assignment.Status != AssignmentStatusRequested {
+			return nil, invalidAssignmentTransition(assignment.Status, action)
+		}
+		transitioned.Status = AssignmentStatusAccepted
+		transitioned.AcceptedByUserID = &actorUserID
+		transitioned.AcceptedAtUTC = &now
+		transitioned.ETAUTC = eta
+	case AssignmentActionReject:
+		if assignment.Status != AssignmentStatusRequested {
+			return nil, invalidAssignmentTransition(assignment.Status, action)
+		}
+		transitioned.Status = AssignmentStatusRejected
+		transitioned.RejectedByUserID = &actorUserID
+		transitioned.RejectedAtUTC = &now
+	case AssignmentActionCancel:
+		if assignment.Status != AssignmentStatusRequested && assignment.Status != AssignmentStatusAccepted {
+			return nil, invalidAssignmentTransition(assignment.Status, action)
+		}
+		transitioned.Status = AssignmentStatusCancelled
+		transitioned.CancelledByUserID = &actorUserID
+		transitioned.CancelledAtUTC = &now
+	case AssignmentActionComplete:
+		if assignment.Status != AssignmentStatusAccepted {
+			return nil, invalidAssignmentTransition(assignment.Status, action)
+		}
+		transitioned.Status = AssignmentStatusCompleted
+		transitioned.CompletedByUserID = &actorUserID
+		transitioned.CompletedAtUTC = &now
+	case AssignmentActionFree:
+		if assignment.Status != AssignmentStatusRequested && assignment.Status != AssignmentStatusAccepted {
+			return nil, invalidAssignmentTransition(assignment.Status, action)
+		}
+		transitioned.Status = AssignmentStatusFreed
+		transitioned.FreedByUserID = &actorUserID
+		transitioned.FreedAtUTC = &now
+	default:
+		return nil, invalidAssignmentTransition(assignment.Status, action)
+	}
+	return &transitioned, nil
+}
+
+func NewAcceptingCrewMember(assignmentID AssignmentID, userID uuid.UUID, now time.Time) (*AssignmentCrewMember, error) {
+	if uuid.UUID(assignmentID) == uuid.Nil || userID == uuid.Nil {
+		return nil, errors.Join(ErrInvalidAssignment, errors.New("assignment and user IDs are required"))
+	}
+	return &AssignmentCrewMember{
+		ID: uuid.New(), AssignmentID: assignmentID, UserID: userID, AddedByUserID: userID, JoinedAtUTC: now.UTC(),
 	}, nil
 }
 
-// The methods below use a value receiver (a Assignment, not *Assignment): they work on a copy
-// and return it, so the caller still has the original. The repository needs the original
-// status to make sure nobody else changed the assignment in the meantime.
-
-// Accept records that the responder agreed to send the resource. eta may be nil.
-func (a Assignment) Accept(responder uuid.UUID, eta *time.Time, now time.Time) (Assignment, error) {
-	if responder == uuid.Nil {
-		return a, errors.Join(ErrInvalidAssignment, errors.New("responder is required"))
+func AddAssignmentCrewMember(member *AddAssignmentCrewMemberDom, now time.Time) (*AssignmentCrewMember, error) {
+	if member == nil || uuid.UUID(member.AssignmentID) == uuid.Nil || member.UserID == uuid.Nil || member.AddedByUserID == uuid.Nil {
+		return nil, errors.Join(ErrInvalidAssignment, errors.New("assignment, crew member, and actor IDs are required"))
 	}
-	if eta != nil && eta.Before(a.RequestedAt) {
-		return a, errors.Join(ErrInvalidAssignment, errors.New("ETA cannot be before the request time"))
-	}
-	if err := a.changeStatus(AssignmentAccepted); err != nil {
-		return a, err
-	}
-	a.RespondedBy = &responder
-	a.RespondedAt = &now
-	a.ETA = eta
-	return a, nil
+	return &AssignmentCrewMember{
+		ID: uuid.New(), AssignmentID: member.AssignmentID, UserID: member.UserID,
+		AddedByUserID: member.AddedByUserID, JoinedAtUTC: now.UTC(),
+	}, nil
 }
 
-// Reject records that the responder refused to send the resource. The resource becomes free.
-func (a Assignment) Reject(responder uuid.UUID, now time.Time) (Assignment, error) {
-	if responder == uuid.Nil {
-		return a, errors.Join(ErrInvalidAssignment, errors.New("responder is required"))
+func RemoveAssignmentCrewMember(member *AssignmentCrewMember, removal *RemoveAssignmentCrewMemberDom, now time.Time) (*AssignmentCrewMember, error) {
+	if member == nil || removal == nil || member.AssignmentID != removal.AssignmentID || member.UserID != removal.UserID || removal.RemovedByUserID == uuid.Nil {
+		return nil, errors.Join(ErrInvalidAssignment, errors.New("invalid crew-member removal"))
 	}
-	if err := a.changeStatus(AssignmentRejected); err != nil {
-		return a, err
+	if member.LeftAtUTC != nil {
+		return nil, fmt.Errorf("%w: crew member is already removed", ErrInvalidAssignmentState)
 	}
-	a.RespondedBy = &responder
-	a.RespondedAt = &now
-	a.EndedAt = &now
-	return a, nil
+	removed := *member
+	now = now.UTC()
+	removed.LeftAtUTC = &now
+	removed.RemovedByUserID = &removal.RemovedByUserID
+	return &removed, nil
 }
 
-// Cancel withdraws the assignment, before or after it was accepted. The resource becomes free.
-func (a Assignment) Cancel(now time.Time) (Assignment, error) {
-	if err := a.changeStatus(AssignmentCancelled); err != nil {
-		return a, err
-	}
-	a.EndedAt = &now
-	return a, nil
-}
-
-// Complete closes an accepted assignment once the resource's work is done. The resource becomes free.
-func (a Assignment) Complete(now time.Time) (Assignment, error) {
-	if err := a.changeStatus(AssignmentCompleted); err != nil {
-		return a, err
-	}
-	a.EndedAt = &now
-	return a, nil
-}
-
-func (a *Assignment) changeStatus(next AssignmentStatus) error {
-	if !a.Status.canChangeTo(next) {
-		return fmt.Errorf("%w: cannot change from %q to %q", ErrAssignmentConflict, a.Status, next)
-	}
-	a.Status = next
-	return nil
+func invalidAssignmentTransition(status AssignmentStatus, action AssignmentAction) error {
+	return fmt.Errorf("%w: cannot %s an assignment in %s", ErrInvalidAssignmentState, action, status)
 }

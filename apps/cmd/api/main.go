@@ -16,6 +16,7 @@ import (
 
 	application "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
 	repository "github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	transport "github.com/nawfal-btw/CE1-Group-3/apps/internal/transport/http"
 	gormpostgres "gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -26,6 +27,14 @@ type config struct {
 	env  string
 	db   struct {
 		dsn string
+	}
+	keycloak struct {
+		issuerURL         string
+		jwksURL           string
+		audience          string
+		adminURL          string
+		adminClientID     string
+		adminClientSecret string
 	}
 }
 
@@ -43,6 +52,12 @@ func main() {
 	// deployment (k8s/api-deployment.yaml) passes it. Without flags, the environment is used.
 	flag.StringVar(&config.db.dsn, "db-dsn", defaultDSN(), "PostgreSQL DSN")
 	flag.StringVar(&config.db.dsn, "pgsock", defaultDSN(), "PostgreSQL DSN (same as -db-dsn)")
+	flag.StringVar(&config.keycloak.issuerURL, "keycloak-issuer-url", os.Getenv("KEYCLOAK_ISSUER_URL"), "Keycloak issuer URL")
+	flag.StringVar(&config.keycloak.jwksURL, "keycloak-jwks-url", os.Getenv("KEYCLOAK_JWKS_URL"), "Keycloak JWKS URL")
+	flag.StringVar(&config.keycloak.audience, "keycloak-audience", os.Getenv("KEYCLOAK_AUDIENCE"), "Keycloak API audience")
+	flag.StringVar(&config.keycloak.adminURL, "keycloak-admin-url", os.Getenv("KEYCLOAK_ADMIN_URL"), "Keycloak base URL used by the admin client")
+	flag.StringVar(&config.keycloak.adminClientID, "keycloak-admin-client-id", os.Getenv("KEYCLOAK_ADMIN_CLIENT_ID"), "Keycloak admin client ID")
+	flag.StringVar(&config.keycloak.adminClientSecret, "keycloak-admin-client-secret", os.Getenv("KEYCLOAK_ADMIN_CLIENT_SECRET"), "Keycloak admin client secret")
 	flag.Parse()
 
 	// should use real attributes not `nil`
@@ -62,7 +77,7 @@ func main() {
 	}
 	defer sqlDB.Close()
 
-	handler, err := setupHandler(db, logger, tracer)
+	handler, err := setupHandler(db, logger, tracer, config)
 	if err != nil {
 		logger.Error(err.Error())
 		os.Exit(1)
@@ -87,37 +102,45 @@ func main() {
 
 }
 
-func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer) (*transport.Handler, error) {
+func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, config config) (*transport.Handler, error) {
+	authenticator, err := support.NewKeycloakAuthenticator(context.Background(), support.KeycloakConfig{
+		IssuerURL: config.keycloak.issuerURL,
+		JWKSURL:   config.keycloak.jwksURL,
+		Audience:  config.keycloak.audience,
+	})
+	if err != nil {
+		return nil, err
+	}
 	incidentRepository := repository.NewIncidentRepository(db, logger, tracer)
-	incidentService := application.NewIncidentService(incidentRepository, logger, tracer, otel.Meter("incident-api"))
+	userRepository := repository.NewUserRepository(db, logger, tracer)
+	incidentService := application.NewIncidentService(incidentRepository, userRepository, logger, tracer)
 	incidentHandler := transport.NewIncidentHandler(incidentService, logger, tracer)
+	transactionManager := repository.NewTransactionManager(db)
 
 	assignmentRepository := repository.NewAssignmentRepository(db, logger, tracer)
-	assignmentService := application.NewAssignmentService(assignmentRepository, logger, tracer)
+	assignmentService := application.NewAssignmentService(assignmentRepository, incidentRepository, userRepository, transactionManager, logger, tracer)
 	assignmentHandler := transport.NewAssignmentHandler(assignmentService, logger, tracer)
 
-	agencyRepository := repository.NewAgencyRepository(db, logger, tracer)
-	agencyService := application.NewAgencyService(agencyRepository, logger, tracer)
-	agencyHandler := transport.NewAgencyHandler(agencyService, logger, tracer)
-
 	operatorRepository := repository.NewOperatorRepository(db, logger, tracer)
-	operatorService := application.NewOperatorService(operatorRepository, logger, tracer)
+	operatorService := application.NewOperatorService(operatorRepository, userRepository, logger, tracer)
 	operatorHandler := transport.NewOperatorHandler(operatorService, logger, tracer)
 
 	resourceRepository := repository.NewResourceRepository(db, logger, tracer)
-	resourceService := application.NewResourceService(resourceRepository, logger, tracer)
+	resourceService := application.NewResourceService(resourceRepository, userRepository, logger, tracer)
 	resourceHandler := transport.NewResourceHandler(resourceService, logger, tracer)
 
-	siteRepository := repository.NewSiteRepository(db, logger, tracer)
-	siteService := application.NewSiteService(siteRepository, logger, tracer)
-	siteAdminHandler := transport.NewSiteAdminHandler(siteService, logger, tracer)
-
-	systemRepository := repository.NewSystemRepository(db, logger, tracer)
-	systemService := application.NewSystemService(systemRepository, logger, tracer)
-	sysAdminHandler := transport.NewSysAdminHandler(systemService, logger, tracer)
-
-	userRepository := repository.NewUserRepository(db, logger, tracer)
+	agencyRepository := repository.NewAgencyRepository(db, logger, tracer)
+	agencyService := application.NewAgencyService(agencyRepository, resourceRepository, operatorRepository, userRepository, logger, tracer)
+	agencyHandler := transport.NewAgencyHandler(agencyService, logger, tracer)
 	userService := application.NewUserService(userRepository, logger, tracer)
+
+	siteRepository := repository.NewSiteRepository(db, logger, tracer)
+	operatorProvisioner, err := support.NewKeycloakOperatorProvisioner(support.KeycloakAdminConfig{IssuerURL: config.keycloak.issuerURL, BaseURL: config.keycloak.adminURL, ClientID: config.keycloak.adminClientID, ClientSecret: config.keycloak.adminClientSecret})
+	if err != nil {
+		return nil, err
+	}
+	siteService := application.NewSiteService(siteRepository, userRepository, operatorProvisioner, logger, tracer)
+	siteAdminHandler := transport.NewSiteAdminHandler(siteService, logger, tracer)
 
 	handler := transport.NewHandler(
 		agencyHandler,
@@ -126,8 +149,8 @@ func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer) (*trans
 		operatorHandler,
 		resourceHandler,
 		siteAdminHandler,
-		sysAdminHandler,
 		userService,
+		authenticator,
 		logger,
 		tracer,
 		otel.GetTextMapPropagator(),

@@ -4,58 +4,78 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/observability"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
 )
 
-// UserRepository reads the users table. Roles are not stored there (they come from the
-// identity provider), so this repository only provides who the person is and their agency.
 type UserRepository struct {
 	orm    *gorm.DB
 	logger *slog.Logger
 	tracer trace.Tracer
 }
 
-// NewUserRepository receives the single GORM connection opened in main.go (setupDB).
-func NewUserRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Tracer) *UserRepository {
-	return &UserRepository{
-		orm:    orm,
-		logger: logger.With("layer", "repository"),
-		tracer: tracer,
-	}
-}
-
-// GetUser loads one active (not archived) user with their agency's name.
-// found is false when there is no such user.
-func (r *UserRepository) GetUser(ctx context.Context, id uuid.UUID) (user *domain.User, found bool, err error) {
-	ctx, span := r.tracer.Start(ctx, "repository.GetUser")
-	defer func() { observability.EndSpan(span, err) }()
-
-	var row userRow
-	err = r.orm.WithContext(ctx).
-		Table("users").
-		Select("users.id, users.agency_id, agencies.name AS agency_name, users.name").
-		Joins("JOIN agencies ON agencies.id = users.agency_id").
-		Where("users.id = ? AND users.archived_at_utc IS NULL", id).
-		Take(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, false, nil
-	}
-	if err != nil {
-		observability.AddPersistentAttributes(ctx, r.logger, "repository").ErrorContext(ctx, "user lookup failed", "user_id", id, "error", err)
-		return nil, false, err
-	}
-	return &domain.User{ID: row.ID, AgencyID: row.AgencyID, AgencyName: row.AgencyName, Name: row.Name}, true, nil
-}
-
-// userRow is the result of the query in GetUser (users joined with agencies).
 type userRow struct {
 	ID         uuid.UUID `gorm:"column:id"`
+	Name       string    `gorm:"column:name"`
+	Role       string    `gorm:"column:role"`
 	AgencyID   uuid.UUID `gorm:"column:agency_id"`
 	AgencyName string    `gorm:"column:agency_name"`
-	Name       string    `gorm:"column:name"`
+}
+
+type coalitionRow struct {
+	ID   uuid.UUID `gorm:"column:id"`
+	Name string    `gorm:"column:name"`
+}
+
+func NewUserRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Tracer) *UserRepository {
+	return &UserRepository{orm: orm, logger: logger.With("layer", "repository"), tracer: tracer}
+}
+
+func (r *UserRepository) GetUser(ctx context.Context, id uuid.UUID) (_ *domain.User, err error) {
+	ctx, span := r.tracer.Start(ctx, "repository.GetUser")
+	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
+
+	var row userRow
+	err = r.orm.WithContext(ctx).Table("users AS u").
+		Select("u.id, u.name, u.role, a.id AS agency_id, a.name AS agency_name").
+		Joins("JOIN agencies AS a ON a.id = u.agency_id").
+		Take(&row, "u.id = ?", id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, domain.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	var coalitions []coalitionRow
+	if err = r.orm.WithContext(ctx).Table("coalitions AS c").
+		Select("c.id, c.name").
+		Joins("JOIN agencies AS a ON c.id = ANY(a.coalition_ids)").
+		Where("a.id = ?", row.AgencyID).
+		Order("c.name ASC, c.id ASC").
+		Find(&coalitions).Error; err != nil {
+		return nil, err
+	}
+	user := &domain.User{ID: row.ID, Name: row.Name, Role: row.Role, AgencyID: row.AgencyID, AgencyName: row.AgencyName}
+	for _, coalition := range coalitions {
+		user.Coalitions = append(user.Coalitions, domain.Coalition{ID: coalition.ID, Name: coalition.Name})
+	}
+	return user, nil
+}
+
+func (r *UserRepository) AgenciesShareCoalition(ctx context.Context, firstAgencyID, secondAgencyID uuid.UUID) (_ bool, err error) {
+	ctx, span := r.tracer.Start(ctx, "repository.AgenciesShareCoalition")
+	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
+
+	var count int64
+	err = r.orm.WithContext(ctx).Table("agencies AS first_agency").
+		Joins("JOIN agencies AS second_agency ON first_agency.coalition_ids && second_agency.coalition_ids").
+		Where("first_agency.id = ? AND second_agency.id = ?", firstAgencyID, secondAgencyID).
+		Count(&count).Error
+	return count > 0, err
 }

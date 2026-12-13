@@ -1,5 +1,5 @@
-// Package observability defines technology-neutral telemetry contracts.
-package observability
+// Package support defines technology-neutral telemetry contracts.
+package support
 
 import (
 	"context"
