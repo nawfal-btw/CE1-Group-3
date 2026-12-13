@@ -1,16 +1,40 @@
 <script>
   // Table of requestable resources for the dispatcher who owns an incident.
   // Shows every attribute as a column, colours operational / manned status, and sorts by distance to
-  // the incident, owning agency, readiness, type or name. Requesting a resource calls onRequest.
+  // the incident, owning agency, readiness, type or name. The dispatcher selects resources in the
+  // table, writes a note for each one in the "Selected resources" list, and requests them together.
   export let resources = []          // from GET /ops/resources (each may have a `location`)
   export let incident = null         // the selected incident (its location is the reference point)
   export let agencyNames = {}        // agency id -> name, for the visible agencies
   export let ownAgencyId = ''        // the dispatcher's agency, marked "yours" in the table
   export let busy = false
   export let hasMore = false
-  export let note = ''               // request note, bound to the parent's form
   export let onLoadMore = () => {}
-  export let onRequest = async (_resource) => {}
+  // Receives [{ resource, note }] and returns the failures as [{ id, message }].
+  export let onRequest = async (_items) => []
+
+  // The resources selected for request: { resource, note, error }. Kept here (not derived from
+  // `resources`), so a selection survives changing the filters or sort.
+  let picked = []
+  $: pickedIds = new Set(picked.map(item => item.resource.id))
+
+  function toggle(resource) {
+    picked = pickedIds.has(resource.id)
+      ? picked.filter(item => item.resource.id !== resource.id)
+      : [...picked, { resource, note: '', error: '' }]
+  }
+  function remove(id) { picked = picked.filter(item => item.resource.id !== id) }
+
+  async function submit() {
+    const failures = await onRequest(picked.map(({ resource, note }) => ({ resource, note })))
+    const failed = new Map((failures || []).map(failure => [failure.id, failure.message]))
+    // Requested resources leave the list; failed ones stay, with the reason.
+    picked = picked.filter(item => failed.has(item.resource.id)).map(item => ({ ...item, error: failed.get(item.resource.id) }))
+  }
+  function summary(resource) {
+    const km = formatDistance(distanceKm(origin, resource.location))
+    return [words(resource.canonicalType), agencyNames[resource.agencyId], km].filter(Boolean).join(' · ')
+  }
 
   const SORTS = [
     { key: 'distance', label: 'Nearest' },
@@ -33,6 +57,11 @@
     agency: resource.agencyId === ownAgencyId ? `${agencyNames[resource.agencyId] || 'Your agency'} (yours)` : agencyNames[resource.agencyId] || 'Other agency',
     operational: resource.operationalStatus === 'operational',
     manned: !!resource.mannedByUserId,
+    // The API only accepts requests for resources that are operational AND manned
+    // (someone is staffing the vehicle terminal); others are shown but cannot be selected.
+    blocked: resource.operationalStatus !== 'operational' ? 'Out of service: cannot be requested'
+      : !resource.mannedByUserId ? 'Unmanned: nobody is staffing it, so it cannot be requested'
+      : '',
     callsign: resource.attributes?.radioCallsign,
     details: Object.entries(resource.attributes || {}).filter(([key]) => key !== 'radioCallsign'),
   }))
@@ -95,7 +124,6 @@
           on:click={() => (sortKey = option.key)}>{option.label}</button>
       {/each}
     </div>
-    <label class="note">Request note <input bind:value={note} placeholder="Optional, sent with the request" /></label>
   </div>
 
   {#if !origin}<p class="hint">This incident has no coordinates, so distance cannot be calculated. Add them with "Edit incident".</p>{/if}
@@ -112,7 +140,7 @@
         </thead>
         <tbody>
           {#each sorted as row (row.resource.id)}
-            <tr class:out={!row.operational}>
+            <tr class:out={!!row.blocked} class:picked={pickedIds.has(row.resource.id)}>
               <td><b>{row.resource.displayName}</b>{#if row.callsign}<small>{row.callsign}</small>{/if}</td>
               <td>{words(row.resource.canonicalType)}</td>
               <td>{row.agency}</td>
@@ -128,9 +156,11 @@
               </td>
               <td>
                 <button
-                  disabled={busy || !row.operational}
-                  title={row.operational ? `Request ${row.resource.displayName}` : 'Out of service: cannot be requested'}
-                  on:click={() => onRequest(row.resource)}>Request</button>
+                  class="select"
+                  class:on={pickedIds.has(row.resource.id)}
+                  disabled={busy || !!row.blocked}
+                  title={row.blocked || (pickedIds.has(row.resource.id) ? 'Click to remove from the selection' : `Add ${row.resource.displayName} to the selection`)}
+                  on:click={() => toggle(row.resource)}>{pickedIds.has(row.resource.id) ? 'Selected ✓' : 'Select'}</button>
               </td>
             </tr>
           {/each}
@@ -139,6 +169,28 @@
     </div>
   {/if}
   {#if hasMore}<button class="more" on:click={onLoadMore}>Load more resources</button>{/if}
+
+  <section class="selection">
+    <h4>Selected resources {#if picked.length}<span class="count">{picked.length}</span>{/if}</h4>
+    {#if !picked.length}
+      <p class="muted">Select resources in the table to request them. You can add a note for each one.</p>
+    {:else}
+      {#each picked as item (item.resource.id)}
+        <div class="chosen" class:failed={item.error}>
+          <div class="who">
+            <b>{item.resource.displayName}</b>
+            <small>{summary(item.resource)}</small>
+            {#if item.error}<small class="reason">Not requested: {item.error}</small>{/if}
+          </div>
+          <label>Request note<input bind:value={item.note} placeholder="Optional" /></label>
+          <button class="quiet" title="Remove from the selection" on:click={() => remove(item.resource.id)}>Remove</button>
+        </div>
+      {/each}
+      <div class="submit">
+        <button disabled={busy} on:click={submit}>{busy ? 'Requesting…' : `Request ${picked.length} resource${picked.length === 1 ? '' : 's'}`}</button>
+      </div>
+    {/if}
+  </section>
 </div>
 
 <style>
@@ -148,7 +200,6 @@
   .sort span { font-size: .78rem; color: #475569; margin-right: .25rem }
   .sort button { background: #e2e8f0; color: #334155; padding: .4rem .7rem; font-size: .85rem }
   .sort button.on { background: #075985; color: #fff }
-  .note { flex: 1; min-width: 220px; font-size: .78rem }
   .hint { font-size: .8rem; color: #8a5a00; margin: .2rem 0 .6rem }
   .empty-table { color: #64748b; padding: .8rem 0 }
   .scroll { overflow-x: auto; background: #fff; border: 1px solid #dce6ea; border-radius: 8px }
@@ -168,5 +219,18 @@
   .chip { display: inline-block; background: #eef4f7; color: #334155; border-radius: 4px; padding: .12rem .4rem; margin: .1rem .2rem .1rem 0; font-size: .74rem }
   .muted { color: #94a3b8 }
   td button { padding: .4rem .75rem; font-size: .85rem }
+  .select { background: #e2e8f0; color: #075985; min-width: 6.5rem }
+  .select.on { background: #075985; color: #fff }
+  tr.picked td { background: #eaf4fb }
+  .selection { margin-top: 1rem; padding: .9rem; background: #fff; border: 1px solid #dce6ea; border-radius: 8px }
+  .selection h4 { margin: 0 0 .6rem; display: flex; align-items: center; gap: .45rem }
+  .count { background: #075985; color: #fff; border-radius: 999px; font-size: .72rem; padding: .1rem .5rem }
+  .chosen { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(220px, 2fr) auto; gap: .75rem; align-items: end; padding: .6rem 0; border-top: 1px solid #edf2f5 }
+  .chosen:first-of-type { border-top: 0 }
+  .chosen label { font-size: .78rem }
+  .chosen.failed .who b { color: #912018 }
+  .who small { display: block; color: #64748b; font-size: .76rem; margin-top: .15rem }
+  .reason { color: #912018 !important }
+  .submit { display: flex; justify-content: flex-end; margin-top: .6rem }
   .more { margin-top: .6rem }
 </style>

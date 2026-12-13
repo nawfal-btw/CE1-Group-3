@@ -158,7 +158,8 @@ func ValidateAssignmentStatus(status AssignmentStatus) error {
 	}
 }
 
-func RequestAssignment(request *RequestAssignmentDom) (*Assignment, error) {
+// RequestAssignment creates a new assignment in status requested, requested at `now`.
+func RequestAssignment(request *RequestAssignmentDom, now time.Time) (*Assignment, error) {
 	if request == nil {
 		return nil, errors.Join(ErrInvalidAssignment, ErrNilEntry)
 	}
@@ -168,6 +169,7 @@ func RequestAssignment(request *RequestAssignmentDom) (*Assignment, error) {
 		ResourceID:        request.ResourceID,
 		RequestedByUserID: request.RequestedByUserID,
 		Status:            AssignmentStatusRequested,
+		RequestedAtUTC:    now.UTC(),
 		RequestNote:       request.RequestNote,
 	}
 	if err := ValidateAssignment(assignment); err != nil {

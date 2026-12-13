@@ -130,7 +130,7 @@ func (r *AssignmentRepository) ListAssignments(ctx context.Context, filter domai
 }
 
 func (r *AssignmentRepository) RequestAssignment(ctx context.Context, request *domain.RequestAssignmentDom) (*domain.Assignment, error) {
-	assignment, err := domain.RequestAssignment(request)
+	assignment, err := domain.RequestAssignment(request, time.Now())
 	if err != nil {
 		return nil, err
 	}
