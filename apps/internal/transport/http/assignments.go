@@ -4,41 +4,28 @@ package http
 
 import (
 	"fmt"
-	"log/slog"
 	"net/http"
 
 	"github.com/google/uuid"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
-	"go.opentelemetry.io/otel/trace"
 )
 
 type AssignmentHandler struct {
 	assignmentService *application.AssignmentService
-	logger            *slog.Logger
-	tracer            trace.Tracer
 }
 type requestAssignmentRequest struct {
 	ResourceID  uuid.UUID      `json:"resourceId"`
 	RequestNote Option[string] `json:"requestNote"`
 }
 
-func NewAssignmentHandler(
-	assignmentService *application.AssignmentService,
-	logger *slog.Logger,
-	tracer trace.Tracer,
-) *AssignmentHandler {
-	return &AssignmentHandler{
-		assignmentService: assignmentService,
-		logger:            logger.With("layer", "transport"),
-		tracer:            tracer,
-	}
+func NewAssignmentHandler(assignmentService *application.AssignmentService) *AssignmentHandler {
+	return &AssignmentHandler{assignmentService: assignmentService}
 }
 
 func (h AssignmentHandler) requestAssignment(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	identity, _ := support.IdentityFromContext(ctx)
-	incidentID, err := pathUUID(r, "incidentID")
+	identity := endpointIdentity(r)
+	incidentID, err := pathUUID(r, "incidentId")
 	if err != nil {
 		writeError(w, err)
 		return
@@ -58,7 +45,7 @@ func (h AssignmentHandler) requestAssignment(w http.ResponseWriter, r *http.Requ
 
 func (h AssignmentHandler) getAssignment(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	identity, _ := support.IdentityFromContext(ctx)
+	identity := endpointIdentity(r)
 	id, err := pathUUID(r, "assignmentId")
 	if err != nil {
 		writeError(w, err)
@@ -73,7 +60,7 @@ func (h AssignmentHandler) getAssignment(w http.ResponseWriter, r *http.Request)
 }
 
 func (h AssignmentHandler) acceptAssignment(w http.ResponseWriter, r *http.Request) {
-	identity, _ := support.IdentityFromContext(r.Context())
+	identity := endpointIdentity(r)
 	id, err := pathUUID(r, "assignmentId")
 	if err != nil {
 		writeError(w, err)
@@ -88,7 +75,7 @@ func (h AssignmentHandler) acceptAssignment(w http.ResponseWriter, r *http.Reque
 }
 
 func (h AssignmentHandler) rejectAssignment(w http.ResponseWriter, r *http.Request) {
-	identity, _ := support.IdentityFromContext(r.Context())
+	identity := endpointIdentity(r)
 	id, err := pathUUID(r, "assignmentId")
 	if err != nil {
 		writeError(w, err)
@@ -103,7 +90,7 @@ func (h AssignmentHandler) rejectAssignment(w http.ResponseWriter, r *http.Reque
 }
 
 func (h AssignmentHandler) cancelAssignment(w http.ResponseWriter, r *http.Request) {
-	identity, _ := support.IdentityFromContext(r.Context())
+	identity := endpointIdentity(r)
 	id, err := pathUUID(r, "assignmentId")
 	if err != nil {
 		writeError(w, err)
@@ -118,7 +105,7 @@ func (h AssignmentHandler) cancelAssignment(w http.ResponseWriter, r *http.Reque
 }
 
 func (h AssignmentHandler) completeAssignment(w http.ResponseWriter, r *http.Request) {
-	identity, _ := support.IdentityFromContext(r.Context())
+	identity := endpointIdentity(r)
 	id, err := pathUUID(r, "assignmentId")
 	if err != nil {
 		writeError(w, err)
@@ -133,7 +120,7 @@ func (h AssignmentHandler) completeAssignment(w http.ResponseWriter, r *http.Req
 }
 
 func (h AssignmentHandler) listAssignments(w http.ResponseWriter, r *http.Request) {
-	identity, _ := support.IdentityFromContext(r.Context())
+	identity := endpointIdentity(r)
 	command, err := assignmentListCommand(r)
 	if err != nil {
 		writeError(w, err)
@@ -148,8 +135,8 @@ func (h AssignmentHandler) listAssignments(w http.ResponseWriter, r *http.Reques
 }
 
 func (h AssignmentHandler) listIncidentAssignments(w http.ResponseWriter, r *http.Request) {
-	identity, _ := support.IdentityFromContext(r.Context())
-	id, err := pathUUID(r, "incidentID")
+	identity := endpointIdentity(r)
+	id, err := pathUUID(r, "incidentId")
 	if err != nil {
 		writeError(w, err)
 		return
@@ -169,7 +156,7 @@ func (h AssignmentHandler) listIncidentAssignments(w http.ResponseWriter, r *htt
 }
 
 func (h AssignmentHandler) listResourceAssignments(w http.ResponseWriter, r *http.Request) {
-	identity, _ := support.IdentityFromContext(r.Context())
+	identity := endpointIdentity(r)
 	id, err := pathUUID(r, "resourceId")
 	if err != nil {
 		writeError(w, err)

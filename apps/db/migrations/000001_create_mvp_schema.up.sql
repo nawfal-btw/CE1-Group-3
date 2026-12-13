@@ -1,7 +1,4 @@
 CREATE TYPE incident_status AS ENUM ('open', 'in_progress', 'resolved', 'cancelled', 'closed');
-CREATE TYPE incident_visibility_access_basis AS ENUM (
-    'owner', 'coalition', 'resource_request', 'accepted_assignment'
-);
 CREATE TYPE assignment_status AS ENUM ('requested', 'accepted', 'rejected', 'cancelled', 'completed', 'freed');
 
 CREATE TABLE agencies (
@@ -9,16 +6,6 @@ CREATE TABLE agencies (
     name text NOT NULL,
     description text,
     agency_type text NOT NULL,
-    coalition_ids uuid[] NOT NULL DEFAULT '{}',
-    created_at_utc timestamptz NOT NULL DEFAULT now(),
-    updated_at_utc timestamptz NOT NULL DEFAULT now()
-);
-
-CREATE TABLE coalitions (
-    id uuid PRIMARY KEY,
-    name text NOT NULL UNIQUE,
-    description text,
-    agency_member_ids uuid[] NOT NULL DEFAULT '{}',
     created_at_utc timestamptz NOT NULL DEFAULT now(),
     updated_at_utc timestamptz NOT NULL DEFAULT now()
 );
@@ -105,21 +92,6 @@ CREATE UNIQUE INDEX incident_options_priority_unique_idx
 
 CREATE INDEX incidents_owner_status_created_idx
     ON incidents (owner_agency_id, status, created_at_utc DESC);
-
-CREATE TABLE incident_visibility (
-    incident_id uuid NOT NULL REFERENCES incidents (id) ON DELETE CASCADE,
-    agency_id uuid NOT NULL REFERENCES agencies (id),
-    access_basis incident_visibility_access_basis NOT NULL,
-    granted_at_utc timestamptz NOT NULL DEFAULT now(),
-    revoked_at_utc timestamptz,
-    PRIMARY KEY (incident_id, agency_id, access_basis),
-    CONSTRAINT incident_visibility_revocation_valid
-        CHECK (revoked_at_utc IS NULL OR revoked_at_utc >= granted_at_utc)
-);
-
-CREATE INDEX incident_visibility_active_agency_idx
-    ON incident_visibility (agency_id, incident_id)
-    WHERE revoked_at_utc IS NULL;
 
 CREATE TABLE assignments (
     id uuid PRIMARY KEY,

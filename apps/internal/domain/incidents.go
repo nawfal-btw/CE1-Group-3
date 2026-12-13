@@ -46,7 +46,7 @@ type Incident struct {
 	Status          IncidentStatus
 	Type            IncidentType
 	Priority        IncidentPriority
-	Description     Option[string]
+	Description     *string
 	Location        Location
 	CreatedAtUTC    time.Time
 	UpdatedAtUTC    time.Time
@@ -66,7 +66,6 @@ type IncidentOptions struct {
 type IncidentVisibilityScope struct {
 	AgencyID           uuid.UUID
 	UserID             uuid.UUID
-	IncludeCoalitions  bool
 	IncludeInvolvement bool
 }
 
@@ -80,10 +79,10 @@ type ListIncidentsDom struct {
 
 type PatchIncidentDom struct {
 	ID          uuid.UUID
-	Type        Option[IncidentType]
-	Priority    Option[IncidentPriority]
-	Location    Location
-	Description Option[string]
+	Type        Patch[IncidentType]
+	Priority    Patch[IncidentPriority]
+	Location    PatchLocation
+	Description Patch[string]
 }
 type CreateIncidentDom struct {
 	OwnerUserID     uuid.UUID
@@ -92,14 +91,21 @@ type CreateIncidentDom struct {
 	Type            IncidentType
 	Priority        IncidentPriority
 	Location        Location
-	Description     Option[string]
+	Description     *string
 }
 
 type Location struct {
-	Latitude            Option[float64]
-	Longitude           Option[float64]
-	Address             Option[string]
-	LocationDescription Option[string]
+	Latitude            *float64
+	Longitude           *float64
+	Address             *string
+	LocationDescription *string
+}
+
+type PatchLocation struct {
+	Latitude            Patch[float64]
+	Longitude           Patch[float64]
+	Address             Patch[string]
+	LocationDescription Patch[string]
 }
 
 // ValidateIncident is the single place for incident field validation. Value-specific
@@ -195,20 +201,23 @@ func PatchIncident(patch *PatchIncidentDom, incident *Incident, options Incident
 		}
 		patched.Priority = *patch.Priority.Value
 	}
+	if patch.Location.Latitude.Set && patch.Location.Longitude.Set && (patch.Location.Latitude.Value == nil || patch.Location.Longitude.Value == nil) {
+		return nil, errors.Join(ErrInvalidIncident, errors.New("latitude and longitude must both have values"))
+	}
 	if patch.Location.Latitude.Set {
-		patched.Location.Latitude = patch.Location.Latitude
+		patched.Location.Latitude = patch.Location.Latitude.Value
 	}
 	if patch.Location.Longitude.Set {
-		patched.Location.Longitude = patch.Location.Longitude
+		patched.Location.Longitude = patch.Location.Longitude.Value
 	}
 	if patch.Location.Address.Set {
-		patched.Location.Address = patch.Location.Address
+		patched.Location.Address = patch.Location.Address.Value
 	}
 	if patch.Location.LocationDescription.Set {
-		patched.Location.LocationDescription = patch.Location.LocationDescription
+		patched.Location.LocationDescription = patch.Location.LocationDescription.Value
 	}
 	if patch.Description.Set {
-		patched.Description = patch.Description
+		patched.Description = patch.Description.Value
 	}
 
 	if err := ValidateIncident(&patched, options); err != nil {
@@ -326,10 +335,7 @@ func ValidateIncidentPriorityValue(priority IncidentPriority, eligiblePriorities
 }
 
 func validateLocation(location Location) error {
-	if location.Latitude.Set != location.Longitude.Set {
-		return errors.New("latitude and longitude must be set together")
-	}
-	if location.Latitude.Set && (location.Latitude.Value == nil || location.Longitude.Value == nil) {
+	if (location.Latitude == nil) != (location.Longitude == nil) {
 		return errors.New("latitude and longitude must both have values")
 	}
 	return nil

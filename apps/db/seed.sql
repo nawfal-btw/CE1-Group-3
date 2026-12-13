@@ -1,35 +1,16 @@
 -- Local development fixtures. IDs and timestamps are deterministic so requests can refer to
 -- records directly. Every statement is rerunnable.
 
-INSERT INTO coalitions (id, name, description, agency_member_ids, created_at_utc, updated_at_utc) VALUES
-    ('c0000000-0000-0000-0000-000000000001', 'North Jutland Mutual Aid', 'Fire, EMS, and dispatch mutual aid network', ARRAY[
-        'a0000000-0000-0000-0000-000000000001'::uuid,
-        'a0000000-0000-0000-0000-000000000002'::uuid,
-        'a0000000-0000-0000-0000-000000000004'::uuid
-    ], '2026-01-01 08:00:00+00', '2026-01-01 08:00:00+00'),
-    ('c0000000-0000-0000-0000-000000000002', 'Coastal Response Group', 'EMS and police coastal response network', ARRAY[
-        'a0000000-0000-0000-0000-000000000002'::uuid,
-        'a0000000-0000-0000-0000-000000000003'::uuid
-    ], '2026-01-01 08:05:00+00', '2026-01-01 08:05:00+00')
-ON CONFLICT (id) DO UPDATE SET
-    name = EXCLUDED.name,
-    description = EXCLUDED.description,
-    agency_member_ids = EXCLUDED.agency_member_ids,
-    updated_at_utc = EXCLUDED.updated_at_utc;
-
--- Dispatch directly sees fire and EMS through coalition 1. Police only shares coalition 2 with
--- EMS, proving that coalition visibility is direct rather than transitive. Skagen is isolated.
-INSERT INTO agencies (id, name, description, agency_type, coalition_ids, created_at_utc, updated_at_utc) VALUES
-    ('a0000000-0000-0000-0000-000000000001', 'Fire Aalborg', 'Urban fire and rescue service', 'fire', ARRAY['c0000000-0000-0000-0000-000000000001'::uuid], '2026-01-01 09:00:00+00', '2026-01-01 09:00:00+00'),
-    ('a0000000-0000-0000-0000-000000000002', 'Region Nord EMS', 'Regional emergency medical service', 'ems', ARRAY['c0000000-0000-0000-0000-000000000001'::uuid, 'c0000000-0000-0000-0000-000000000002'::uuid], '2026-01-01 09:05:00+00', '2026-01-01 09:05:00+00'),
-    ('a0000000-0000-0000-0000-000000000003', 'North Jutland Police', 'Police emergency response unit', 'police', ARRAY['c0000000-0000-0000-0000-000000000002'::uuid], '2026-01-01 09:10:00+00', '2026-01-01 09:10:00+00'),
-    ('a0000000-0000-0000-0000-000000000004', 'Aalborg Dispatch Centre', 'Regional emergency call and dispatch centre', 'dispatch', ARRAY['c0000000-0000-0000-0000-000000000001'::uuid], '2026-01-01 09:15:00+00', '2026-01-01 09:15:00+00'),
-    ('a0000000-0000-0000-0000-000000000005', 'Skagen Independent Rescue', 'Isolated control agency for visibility tests', 'rescue', '{}', '2026-01-01 09:20:00+00', '2026-01-01 09:20:00+00')
+INSERT INTO agencies (id, name, description, agency_type, created_at_utc, updated_at_utc) VALUES
+    ('a0000000-0000-0000-0000-000000000001', 'Fire Aalborg', 'Urban fire and rescue service', 'fire', '2026-01-01 09:00:00+00', '2026-01-01 09:00:00+00'),
+    ('a0000000-0000-0000-0000-000000000002', 'Region Nord EMS', 'Regional emergency medical service', 'ems', '2026-01-01 09:05:00+00', '2026-01-01 09:05:00+00'),
+    ('a0000000-0000-0000-0000-000000000003', 'North Jutland Police', 'Police emergency response unit', 'police', '2026-01-01 09:10:00+00', '2026-01-01 09:10:00+00'),
+    ('a0000000-0000-0000-0000-000000000004', 'Aalborg Dispatch Centre', 'Regional emergency call and dispatch centre', 'dispatch', '2026-01-01 09:15:00+00', '2026-01-01 09:15:00+00'),
+    ('a0000000-0000-0000-0000-000000000005', 'Skagen Independent Rescue', 'Independent rescue agency', 'rescue', '2026-01-01 09:20:00+00', '2026-01-01 09:20:00+00')
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name,
     description = EXCLUDED.description,
     agency_type = EXCLUDED.agency_type,
-    coalition_ids = EXCLUDED.coalition_ids,
     updated_at_utc = EXCLUDED.updated_at_utc;
 
 -- Four accounts have matching Keycloak users: dispatcher, responder, calltaker, and siteadmin.
@@ -64,8 +45,7 @@ INSERT INTO incident_options (incident_type, priority) VALUES
     (NULL, 'critical')
 ON CONFLICT DO NOTHING;
 
--- Resources cover available, unavailable, unmanned, nonoperational, archived, coalition-visible,
--- and hidden records. One terminal per responder satisfies the partial unique manning index.
+-- Resources cover available, unavailable, unmanned, nonoperational, and archived records.
 INSERT INTO resources (id, agency_id, display_name, canonical_type, is_available, is_operational, manned_by_user_id, attributes, archived_at_utc, created_at_utc, updated_at_utc) VALUES
     ('b0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', 'Engine A1', 'fire_engine', false, true, 'e0000000-0000-0000-0000-000000000003', '{"radioCallsign":"ENGINE-A1","waterLitres":3000}', NULL, '2026-01-03 08:00:00+00', '2026-03-01 10:00:00+00'),
     ('b0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'Ladder A2', 'ladder_truck', true, true, NULL, '{"radioCallsign":"LADDER-A2","ladderMetres":32}', NULL, '2026-01-03 08:05:00+00', '2026-01-03 08:05:00+00'),
@@ -95,8 +75,7 @@ ON CONFLICT (resource_id) DO UPDATE SET
     longitude = EXCLUDED.longitude,
     recorded_at_utc = EXCLUDED.recorded_at_utc;
 
--- Dana owns the first five incidents and can mutate those in valid states. Morgan's incident is
--- visible but not mutable by Dana. EMS is coalition-visible; Skagen is deliberately hidden.
+-- Dana owns the first five incidents and can mutate those in valid states.
 INSERT INTO incidents (id, owner_user_id, owner_agency_id, created_by_user_id, status, incident_type, priority, description, latitude, longitude, address, proximate_landmarks, location_description, created_at_utc, updated_at_utc, resolved_at_utc, cancelled_at_utc, closed_at_utc, version) VALUES
     ('10000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 'f0000000-0000-0000-0000-000000000001', 'open', 'structure_fire', 'critical', 'Smoke visible from a third-floor apartment', 57.0488, 9.9217, '12 Vesterbro, Aalborg', ARRAY['Aalborg Congress Centre', 'Kennedy Arkaden'], 'Rear courtyard access is narrow', '2026-03-01 09:00:00+00', '2026-03-01 09:00:00+00', NULL, NULL, NULL, 1),
     ('10000000-0000-0000-0000-000000000002', 'd0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 'f0000000-0000-0000-0000-000000000001', 'in_progress', 'medical_emergency', 'high', 'Cyclist struck by vehicle; conscious but injured', 57.0440, 9.9110, 'Boulevarden and Danmarksgade, Aalborg', ARRAY['Budolfi Church'], 'Patient is on the east pavement', '2026-03-01 09:10:00+00', '2026-03-01 09:25:00+00', NULL, NULL, NULL, 2),
@@ -124,14 +103,6 @@ ON CONFLICT (id) DO UPDATE SET
     cancelled_at_utc = EXCLUDED.cancelled_at_utc,
     closed_at_utc = EXCLUDED.closed_at_utc,
     version = EXCLUDED.version;
-
-INSERT INTO incident_visibility (incident_id, agency_id, access_basis, granted_at_utc, revoked_at_utc) VALUES
-    ('10000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 'owner', '2026-03-01 09:00:00+00', NULL),
-    ('10000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', 'coalition', '2026-03-01 09:00:00+00', NULL),
-    ('10000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000002', 'accepted_assignment', '2026-03-01 09:25:00+00', NULL)
-ON CONFLICT (incident_id, agency_id, access_basis) DO UPDATE SET
-    granted_at_utc = EXCLUDED.granted_at_utc,
-    revoked_at_utc = EXCLUDED.revoked_at_utc;
 
 -- Requested and accepted are active and each use a different resource. Remaining assignments
 -- exercise every historical state and can be selected with repeated status query parameters.

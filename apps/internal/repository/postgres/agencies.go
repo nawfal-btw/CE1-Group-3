@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
 )
@@ -36,102 +35,41 @@ func NewAgencyRepository(
 ) *AgencyRepository {
 	return &AgencyRepository{
 		orm:    orm,
-		logger: logger.With("layer", "repository"),
+		logger: logger.With("layer", "repository", "component", "postgres"),
 		tracer: tracer,
 	}
 }
 
-func (r *AgencyRepository) GetAgency(ctx context.Context, id uuid.UUID, scope domain.AgencyVisibilityScope) (_ *domain.Agency, err error) {
-	ctx, span := r.tracer.Start(ctx, "repository.GetAgency")
-	defer func() { support.EndSpan(span, err) }()
-	query, visible := r.visibilityQuery(ctx, scope)
-	if !visible {
+func (r *AgencyRepository) GetSiteAgency(ctx context.Context, id uuid.UUID) (_ *domain.Agency, err error) {
+	var row agencyRow
+	if err = dbFromContext(ctx, r.orm).WithContext(ctx).Table("agencies").Where("id = ?", id).Take(&row).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, domain.ErrNotFound
 	}
-	var row agencyRow
-	if err = query.Where("a.id = ?", id).Take(&row).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, domain.ErrNotFound
-		}
-		return nil, err
-	}
-	agency := agencyRowToDomain(row)
-	coalitions, err := r.coalitions(ctx, []uuid.UUID{id})
 	if err != nil {
 		return nil, err
 	}
-	agency.Coalitions = coalitions[id]
-	return agency, nil
+	return agencyRowToDomain(row), nil
 }
 
-func (r *AgencyRepository) ListAgencies(ctx context.Context, filter domain.ListAgenciesDom) (_ []*domain.Agency, err error) {
-	ctx, span := r.tracer.Start(ctx, "repository.ListAgencies")
-	defer func() { support.EndSpan(span, err) }()
-	query, visible := r.visibilityQuery(ctx, filter.Scope)
-	if !visible {
-		return []*domain.Agency{}, nil
+func (r *AgencyRepository) PatchSiteAgency(ctx context.Context, input *domain.PatchAgencyDom) (_ *domain.Agency, err error) {
+	updates := map[string]any{"updated_at_utc": time.Now().UTC()}
+	if input.Name.Set {
+		updates["name"] = input.Name.Value
 	}
-	if filter.CoalitionID != nil {
-		query = query.Where("? = ANY(a.coalition_ids)", *filter.CoalitionID)
+	if input.Description.Set {
+		updates["description"] = input.Description.Value
 	}
-	if filter.AgencyType != nil {
-		query = query.Where("a.agency_type = ?", *filter.AgencyType)
+	if input.AgencyType.Set {
+		updates["agency_type"] = input.AgencyType.Value
 	}
-	var rows []agencyRow
-	if err = query.Order("a.created_at_utc DESC, a.id DESC").Find(&rows).Error; err != nil {
-		return nil, err
+	result := dbFromContext(ctx, r.orm).WithContext(ctx).Table("agencies").Where("id = ?", input.ID).Updates(updates)
+	if result.Error != nil {
+		return nil, result.Error
 	}
-	ids := make([]uuid.UUID, len(rows))
-	for i := range rows {
-		ids[i] = rows[i].ID
+	if result.RowsAffected == 0 {
+		return nil, domain.ErrNotFound
 	}
-	coalitions, err := r.coalitions(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-	result := make([]*domain.Agency, len(rows))
-	for i := range rows {
-		result[i] = agencyRowToDomain(rows[i])
-		result[i].Coalitions = coalitions[rows[i].ID]
-	}
-	return result, nil
-}
-
-func (r *AgencyRepository) visibilityQuery(ctx context.Context, scope domain.AgencyVisibilityScope) (*gorm.DB, bool) {
-	query := r.orm.WithContext(ctx).Table("agencies AS a")
-	if scope.AgencyID == uuid.Nil {
-		return query, false
-	}
-	if !scope.IncludeCoalitions {
-		return query.Where("a.id = ?", scope.AgencyID), true
-	}
-	return query.Joins("JOIN agencies AS caller ON caller.id = ?", scope.AgencyID).
-		Where("a.id = ? OR caller.coalition_ids && a.coalition_ids", scope.AgencyID), true
-}
-
-func (r *AgencyRepository) coalitions(ctx context.Context, agencyIDs []uuid.UUID) (map[uuid.UUID][]domain.Coalition, error) {
-	result := make(map[uuid.UUID][]domain.Coalition, len(agencyIDs))
-	if len(agencyIDs) == 0 {
-		return result, nil
-	}
-	var rows []struct {
-		AgencyID uuid.UUID `gorm:"column:agency_id"`
-		ID       uuid.UUID `gorm:"column:id"`
-		Name     string    `gorm:"column:name"`
-	}
-	err := r.orm.WithContext(ctx).Table("agencies AS a").
-		Select("a.id AS agency_id, c.id, c.name").
-		Joins("JOIN coalitions AS c ON c.id = ANY(a.coalition_ids)").
-		Where("a.id IN ?", agencyIDs).
-		Order("c.name ASC, c.id ASC").
-		Find(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range rows {
-		result[row.AgencyID] = append(result[row.AgencyID], domain.Coalition{ID: row.ID, Name: row.Name})
-	}
-	return result, nil
+	return r.GetSiteAgency(ctx, input.ID)
 }
 
 func agencyRowToDomain(row agencyRow) *domain.Agency {

@@ -4,57 +4,41 @@ package application
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
-	"time"
 
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
 )
 
-type ListResourcesCommand struct {
-	AgencyID     *uuid.UUID
-	Types        []string
-	Availability *string
-	IncidentID   *uuid.UUID
-}
-
-type ListResourcesResult struct {
-	Resources []*domain.Resource
+type ResourceCatalogueResult struct {
+	Resources []*domain.ResourceCatalogueEntry
 }
 
 type ResourceService struct {
-	repository     ResourceRepository
-	userRepository UserRepository
-	logger         *slog.Logger
-	tracer         trace.Tracer
-}
-
-type ResourceRepository interface {
-	GetResource(context.Context, domain.ResourceID, domain.ResourceVisibilityScope) (*domain.Resource, error)
-	ListResources(context.Context, domain.ListResourcesDom) ([]*domain.Resource, error)
-	SetResourceManning(context.Context, domain.ResourceID, uuid.UUID) (*domain.Resource, error)
-	ClearResourceManning(context.Context, domain.ResourceID, uuid.UUID) (*domain.Resource, error)
+	store  *postgres.Store
+	logger *slog.Logger
+	tracer trace.Tracer
 }
 
 func (s ResourceService) ManResource(ctx context.Context, identity support.Identity, id uuid.UUID) (_ *domain.Resource, err error) {
-	user, err := loadUser(ctx, s.userRepository, identity)
+	user, err := loadUser(ctx, s.store, identity)
 	if err != nil {
 		return nil, err
 	}
 	if err = support.Authorize(support.Role(user.Role), support.ActionManResource); err != nil {
 		return nil, err
 	}
-	resource, err := s.repository.GetResource(ctx, domain.ResourceID(id), domain.ResourceVisibilityScope{AgencyID: user.AgencyID})
+	resource, err := s.store.GetResource(ctx, domain.ResourceID(id), domain.ResourceVisibilityScope{AgencyID: user.AgencyID})
 	if err != nil {
 		return nil, err
 	}
 	if resource.AgencyID != user.AgencyID {
 		return nil, support.ErrUnauthorized
 	}
-	resource, err = s.repository.SetResourceManning(ctx, domain.ResourceID(id), user.ID)
+	resource, err = s.store.SetResourceManning(ctx, domain.ResourceID(id), user.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -62,79 +46,57 @@ func (s ResourceService) ManResource(ctx context.Context, identity support.Ident
 }
 
 func (s ResourceService) UnmanResource(ctx context.Context, identity support.Identity, id uuid.UUID) (_ *domain.Resource, err error) {
-	user, err := loadUser(ctx, s.userRepository, identity)
+	user, err := loadUser(ctx, s.store, identity)
 	if err != nil {
 		return nil, err
 	}
 	if err = support.Authorize(support.Role(user.Role), support.ActionManResource); err != nil {
 		return nil, err
 	}
-	resource, err := s.repository.ClearResourceManning(ctx, domain.ResourceID(id), user.ID)
+	resource, err := s.store.GetResource(ctx, domain.ResourceID(id), domain.ResourceVisibilityScope{AgencyID: user.AgencyID})
+	if err != nil {
+		return nil, err
+	}
+	if resource.AgencyID != user.AgencyID {
+		return nil, support.ErrUnauthorized
+	}
+	resource, err = s.store.ClearResourceManning(ctx, domain.ResourceID(id), user.ID)
 	if err != nil {
 		return nil, err
 	}
 	return resource, nil
 }
 
-func NewResourceService(repository ResourceRepository, userRepository UserRepository, logger *slog.Logger, tracer trace.Tracer) *ResourceService {
-	return &ResourceService{repository: repository, userRepository: userRepository, logger: logger.With("layer", "application"), tracer: tracer}
+func NewResourceService(store *postgres.Store, logger *slog.Logger, tracer trace.Tracer) *ResourceService {
+	return &ResourceService{store: store, logger: logger.With("layer", "application", "component", "application"), tracer: tracer}
 }
 
-func (s ResourceService) GetOperationalResource(ctx context.Context, identity support.Identity, id uuid.UUID) (_ *domain.Resource, err error) {
-	ctx, span := s.tracer.Start(ctx, "application.GetOperationalResource")
-	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
-	user, err := loadUser(ctx, s.userRepository, identity)
+func (s ResourceService) GetResourceCatalogue(ctx context.Context, identity support.Identity, id uuid.UUID) (_ *domain.ResourceCatalogueEntry, err error) {
+	user, err := loadUser(ctx, s.store, identity)
 	if err != nil {
 		return nil, err
 	}
-	if err = support.Authorize(support.Role(user.Role), support.ActionReadResources); err != nil {
-		return nil, err
+	if err = support.Authorize(support.Role(user.Role), support.ActionReadResourceCatalogue); err != nil {
+		return nil, support.ErrUnauthorized
 	}
-	resource, err := s.repository.GetResource(ctx, domain.ResourceID(id), resourceVisibilityScope(user))
-	if err != nil {
-		return nil, err
-	}
-	return resource, nil
+	return s.store.GetResourceCatalogue(ctx, domain.ResourceID(id), domain.ResourceCataloguePolicy{})
 }
 
-func (s ResourceService) ListVisibleResources(ctx context.Context, identity support.Identity, input ListResourcesCommand) (_ *ListResourcesResult, err error) {
-	ctx, span := s.tracer.Start(ctx, "application.ListVisibleResources")
-	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
-	user, err := loadUser(ctx, s.userRepository, identity)
+func (s ResourceService) ListResourceCatalogue(ctx context.Context, identity support.Identity) (_ *ResourceCatalogueResult, err error) {
+	user, err := loadUser(ctx, s.store, identity)
 	if err != nil {
 		return nil, err
 	}
-	if err = support.Authorize(support.Role(user.Role), support.ActionReadResources); err != nil {
-		return nil, err
+	if err = support.Authorize(support.Role(user.Role), support.ActionReadResourceCatalogue); err != nil {
+		return nil, support.ErrUnauthorized
 	}
-	filter, err := toListResourcesDom(user, input)
+	resources, err := s.store.ListResourceCatalogue(ctx, domain.ResourceCataloguePolicy{})
 	if err != nil {
 		return nil, err
 	}
-	resources, err := s.repository.ListResources(ctx, filter)
-	if err != nil {
-		return nil, err
-	}
-	return &ListResourcesResult{Resources: resources}, nil
-}
-
-func toListResourcesDom(user *domain.User, input ListResourcesCommand) (domain.ListResourcesDom, error) {
-	filter := domain.ListResourcesDom{Scope: resourceVisibilityScope(user), AgencyID: input.AgencyID, Types: input.Types, IncidentID: input.IncidentID}
-	if input.Availability != nil {
-		switch *input.Availability {
-		case "available":
-			available := true
-			filter.Available = &available
-		case "unavailable":
-			available := false
-			filter.Available = &available
-		default:
-			return domain.ListResourcesDom{}, fmt.Errorf("%w: invalid availability %q", ErrInvalidEntry, *input.Availability)
-		}
-	}
-	return filter, nil
+	return &ResourceCatalogueResult{Resources: resources}, nil
 }
 
 func resourceVisibilityScope(user *domain.User) domain.ResourceVisibilityScope {
-	return domain.ResourceVisibilityScope{AgencyID: user.AgencyID, IncludeCoalitions: true}
+	return domain.ResourceVisibilityScope{AgencyID: user.AgencyID}
 }

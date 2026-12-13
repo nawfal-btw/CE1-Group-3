@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -18,10 +19,10 @@ type CreateResourceCommand struct {
 }
 type PatchResourceCommand struct {
 	ID            uuid.UUID
-	DisplayName   Option[string]
-	CanonicalType Option[string]
-	IsOperational Option[bool]
-	Attributes    Option[json.RawMessage]
+	DisplayName   domain.Patch[string]
+	CanonicalType domain.Patch[string]
+	IsOperational domain.Patch[bool]
+	Attributes    domain.Patch[json.RawMessage]
 }
 type SetResourceOperationalStatusCommand struct {
 	ID            uuid.UUID
@@ -34,56 +35,34 @@ type ListSiteResourcesCommand struct {
 type CreateOperatorCommand struct{ Username, PIN, Name, Role string }
 type PatchOperatorCommand struct {
 	ID   uuid.UUID
-	Name Option[string]
+	Name domain.Patch[string]
 }
 type ListSiteOperatorsCommand struct {
 	IncludeArchived bool
 }
-type PatchAgencyCommand struct {
-	Name        Option[string]
-	Description Option[string]
-	AgencyType  Option[string]
+
+type ListSiteOperatorsResult struct {
+	Operators []*domain.Operator
 }
 
-type SiteRepository interface {
-	GetAgency(context.Context, uuid.UUID) (*domain.Agency, error)
-	PatchAgency(context.Context, *domain.PatchAgencyDom) (*domain.Agency, error)
-	ListResources(context.Context, domain.SiteResourceFilter) ([]*domain.Resource, error)
-	GetResource(context.Context, domain.ResourceID, uuid.UUID, bool) (*domain.Resource, error)
-	CreateResource(context.Context, *domain.CreateResourceDom) (*domain.Resource, error)
-	PatchResource(context.Context, *domain.PatchResourceDom) (*domain.Resource, error)
-	ArchiveResource(context.Context, domain.ResourceID, uuid.UUID) (*domain.Resource, error)
-	RestoreResource(context.Context, domain.ResourceID, uuid.UUID) (*domain.Resource, error)
-	ListOperators(context.Context, domain.SiteOperatorFilter) ([]*domain.Operator, error)
-	GetOperator(context.Context, uuid.UUID, uuid.UUID, bool) (*domain.Operator, error)
-	CreateOperator(context.Context, *domain.CreateOperatorDom) (*domain.Operator, error)
-	PatchOperator(context.Context, *domain.PatchOperatorDom) (*domain.Operator, error)
-	ArchiveOperator(context.Context, uuid.UUID, uuid.UUID) (*domain.Operator, error)
-	RestoreOperator(context.Context, uuid.UUID, uuid.UUID) (*domain.Operator, error)
+type ListSiteResourcesResult struct {
+	Resources []*domain.Resource
+}
+type PatchAgencyCommand struct {
+	Name        domain.Patch[string]
+	Description domain.Patch[string]
+	AgencyType  domain.Patch[string]
 }
 
 type SiteService struct {
-	siteRepository SiteRepository
-	userRepository UserRepository
-	provisioner    support.OperatorProvisioner
-	logger         *slog.Logger
-	tracer         trace.Tracer
+	store       *postgres.Store
+	provisioner support.OperatorProvisioner
+	logger      *slog.Logger
+	tracer      trace.Tracer
 }
 
-func NewSiteService(
-	repository SiteRepository,
-	users UserRepository,
-	provisioner support.OperatorProvisioner,
-	logger *slog.Logger,
-	tracer trace.Tracer,
-) *SiteService {
-	return &SiteService{
-		siteRepository: repository,
-		userRepository: users,
-		provisioner:    provisioner,
-		logger:         logger.With("layer", "application"),
-		tracer:         tracer,
-	}
+func NewSiteService(store *postgres.Store, provisioner support.OperatorProvisioner, logger *slog.Logger, tracer trace.Tracer) *SiteService {
+	return &SiteService{store: store, provisioner: provisioner, logger: logger.With("layer", "application", "component", "application"), tracer: tracer}
 }
 
 func (s SiteService) GetAgencyProfile(ctx context.Context, identity support.Identity) (*domain.Agency, error) {
@@ -91,7 +70,7 @@ func (s SiteService) GetAgencyProfile(ctx context.Context, identity support.Iden
 	if err != nil {
 		return nil, err
 	}
-	agency, err := s.siteRepository.GetAgency(ctx, user.AgencyID)
+	agency, err := s.store.GetSiteAgency(ctx, user.AgencyID)
 	if err != nil {
 		return nil, err
 	}
@@ -103,15 +82,15 @@ func (s SiteService) PatchAgencyProfile(ctx context.Context, identity support.Id
 	if err != nil {
 		return nil, err
 	}
-	agency, err := s.siteRepository.GetAgency(ctx, user.AgencyID)
+	agency, err := s.store.GetSiteAgency(ctx, user.AgencyID)
 	if err != nil {
 		return nil, err
 	}
 	patch := &domain.PatchAgencyDom{
 		ID:          agency.ID,
-		Name:        domain.Option[string](command.Name),
-		Description: domain.Option[string](command.Description),
-		AgencyType:  domain.Option[string](command.AgencyType),
+		Name:        command.Name,
+		Description: command.Description,
+		AgencyType:  command.AgencyType,
 	}
 	updated, err := domain.PatchAgency(patch, agency)
 	if err != nil {
@@ -119,18 +98,18 @@ func (s SiteService) PatchAgencyProfile(ctx context.Context, identity support.Id
 	}
 	persistedPatch := &domain.PatchAgencyDom{
 		ID:          updated.ID,
-		Name:        domain.Option[string]{Value: &updated.Name, Set: true},
-		Description: domain.Option[string]{Value: updated.Description, Set: true},
-		AgencyType:  domain.Option[string]{Value: &updated.AgencyType, Set: true},
+		Name:        domain.Patch[string]{Value: &updated.Name, Set: true},
+		Description: domain.Patch[string]{Value: updated.Description, Set: true},
+		AgencyType:  domain.Patch[string]{Value: &updated.AgencyType, Set: true},
 	}
-	agency, err = s.siteRepository.PatchAgency(ctx, persistedPatch)
+	agency, err = s.store.PatchSiteAgency(ctx, persistedPatch)
 	if err != nil {
 		return nil, err
 	}
 	return agency, nil
 }
 
-func (s SiteService) ListResources(ctx context.Context, identity support.Identity, command ListSiteResourcesCommand) (*ListResourcesResult, error) {
+func (s SiteService) ListResources(ctx context.Context, identity support.Identity, command ListSiteResourcesCommand) (*ListSiteResourcesResult, error) {
 	user, err := s.siteAdmin(ctx, identity)
 	if err != nil {
 		return nil, err
@@ -139,11 +118,11 @@ func (s SiteService) ListResources(ctx context.Context, identity support.Identit
 		AgencyID:        user.AgencyID,
 		IncludeArchived: command.IncludeArchived,
 	}
-	resources, err := s.siteRepository.ListResources(ctx, filter)
+	resources, err := s.store.ListSiteResources(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
-	return &ListResourcesResult{Resources: resources}, nil
+	return &ListSiteResourcesResult{Resources: resources}, nil
 }
 
 func (s SiteService) GetResource(ctx context.Context, identity support.Identity, id uuid.UUID) (*domain.Resource, error) {
@@ -151,7 +130,7 @@ func (s SiteService) GetResource(ctx context.Context, identity support.Identity,
 	if err != nil {
 		return nil, err
 	}
-	resource, err := s.siteRepository.GetResource(ctx, domain.ResourceID(id), user.AgencyID, true)
+	resource, err := s.store.GetSiteResource(ctx, domain.ResourceID(id), user.AgencyID, true)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +149,7 @@ func (s SiteService) CreateResource(ctx context.Context, identity support.Identi
 		IsOperational: command.IsOperational,
 		Attributes:    command.Attributes,
 	}
-	resource, err := s.siteRepository.CreateResource(ctx, input)
+	resource, err := s.store.CreateSiteResource(ctx, input)
 	if err != nil {
 		return nil, err
 	}
@@ -181,21 +160,21 @@ func (s SiteService) PatchResource(ctx context.Context, identity support.Identit
 	if err != nil {
 		return nil, err
 	}
-	current, err := s.siteRepository.GetResource(ctx, domain.ResourceID(command.ID), user.AgencyID, true)
+	current, err := s.store.GetSiteResource(ctx, domain.ResourceID(command.ID), user.AgencyID, true)
 	if err != nil {
 		return nil, err
 	}
 	patch := &domain.PatchResourceDom{
 		ID:            domain.ResourceID(command.ID),
-		DisplayName:   domain.Option[string](command.DisplayName),
-		CanonicalType: domain.Option[string](command.CanonicalType),
-		IsOperational: domain.Option[bool](command.IsOperational),
-		Attributes:    domain.Option[json.RawMessage](command.Attributes),
+		DisplayName:   command.DisplayName,
+		CanonicalType: command.CanonicalType,
+		IsOperational: command.IsOperational,
+		Attributes:    command.Attributes,
 	}
 	if _, err = domain.PatchResource(patch, current); err != nil {
 		return nil, err
 	}
-	resource, err := s.siteRepository.PatchResource(ctx, patch)
+	resource, err := s.store.PatchSiteResource(ctx, patch)
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +183,7 @@ func (s SiteService) PatchResource(ctx context.Context, identity support.Identit
 func (s SiteService) SetResourceOperationalStatus(ctx context.Context, identity support.Identity, command SetResourceOperationalStatusCommand) (*domain.Resource, error) {
 	patch := PatchResourceCommand{
 		ID: command.ID,
-		IsOperational: Option[bool]{
+		IsOperational: domain.Patch[bool]{
 			Value: &command.IsOperational,
 			Set:   true,
 		},
@@ -216,7 +195,7 @@ func (s SiteService) ArchiveResource(ctx context.Context, identity support.Ident
 	if err != nil {
 		return nil, err
 	}
-	resource, err := s.siteRepository.ArchiveResource(ctx, domain.ResourceID(id), user.AgencyID)
+	resource, err := s.store.ArchiveSiteResource(ctx, domain.ResourceID(id), user.AgencyID)
 	if err != nil {
 		return nil, err
 	}
@@ -227,14 +206,14 @@ func (s SiteService) RestoreResource(ctx context.Context, identity support.Ident
 	if err != nil {
 		return nil, err
 	}
-	resource, err := s.siteRepository.RestoreResource(ctx, domain.ResourceID(id), user.AgencyID)
+	resource, err := s.store.RestoreSiteResource(ctx, domain.ResourceID(id), user.AgencyID)
 	if err != nil {
 		return nil, err
 	}
 	return resource, nil
 }
 
-func (s SiteService) ListOperators(ctx context.Context, identity support.Identity, command ListSiteOperatorsCommand) (*ListOperatorsResult, error) {
+func (s SiteService) ListOperators(ctx context.Context, identity support.Identity, command ListSiteOperatorsCommand) (*ListSiteOperatorsResult, error) {
 	user, err := s.siteAdmin(ctx, identity)
 	if err != nil {
 		return nil, err
@@ -243,18 +222,18 @@ func (s SiteService) ListOperators(ctx context.Context, identity support.Identit
 		AgencyID:        user.AgencyID,
 		IncludeArchived: command.IncludeArchived,
 	}
-	operators, err := s.siteRepository.ListOperators(ctx, filter)
+	operators, err := s.store.ListSiteOperators(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
-	return &ListOperatorsResult{Operators: operators}, nil
+	return &ListSiteOperatorsResult{Operators: operators}, nil
 }
 func (s SiteService) GetOperator(ctx context.Context, identity support.Identity, id uuid.UUID) (*domain.Operator, error) {
 	user, err := s.siteAdmin(ctx, identity)
 	if err != nil {
 		return nil, err
 	}
-	operator, err := s.siteRepository.GetOperator(ctx, id, user.AgencyID, true)
+	operator, err := s.store.GetSiteOperator(ctx, id, user.AgencyID, true)
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +262,7 @@ func (s SiteService) CreateOperator(ctx context.Context, identity support.Identi
 		Name:     command.Name,
 		Role:     command.Role,
 	}
-	operator, err := s.siteRepository.CreateOperator(ctx, input)
+	operator, err := s.store.CreateSiteOperator(ctx, input)
 	if err != nil {
 		_ = s.provisioner.DeleteOperator(ctx, id)
 		return nil, err
@@ -295,18 +274,18 @@ func (s SiteService) PatchOperator(ctx context.Context, identity support.Identit
 	if err != nil {
 		return nil, err
 	}
-	current, err := s.siteRepository.GetOperator(ctx, command.ID, user.AgencyID, true)
+	current, err := s.store.GetSiteOperator(ctx, command.ID, user.AgencyID, true)
 	if err != nil {
 		return nil, err
 	}
 	patch := &domain.PatchOperatorDom{
 		ID:   command.ID,
-		Name: domain.Option[string](command.Name),
+		Name: command.Name,
 	}
 	if _, err = domain.PatchOperator(patch, current); err != nil {
 		return nil, err
 	}
-	operator, err := s.siteRepository.PatchOperator(ctx, patch)
+	operator, err := s.store.PatchSiteOperator(ctx, patch)
 	if err != nil {
 		return nil, err
 	}
@@ -317,7 +296,7 @@ func (s SiteService) ArchiveOperator(ctx context.Context, identity support.Ident
 	if err != nil {
 		return nil, err
 	}
-	operator, err := s.siteRepository.ArchiveOperator(ctx, id, user.AgencyID)
+	operator, err := s.store.ArchiveSiteOperator(ctx, id, user.AgencyID)
 	if err != nil {
 		return nil, err
 	}
@@ -328,7 +307,7 @@ func (s SiteService) RestoreOperator(ctx context.Context, identity support.Ident
 	if err != nil {
 		return nil, err
 	}
-	operator, err := s.siteRepository.RestoreOperator(ctx, id, user.AgencyID)
+	operator, err := s.store.RestoreSiteOperator(ctx, id, user.AgencyID)
 	if err != nil {
 		return nil, err
 	}
@@ -336,7 +315,7 @@ func (s SiteService) RestoreOperator(ctx context.Context, identity support.Ident
 }
 
 func (s SiteService) siteAdmin(ctx context.Context, identity support.Identity) (*domain.User, error) {
-	user, err := loadUser(ctx, s.userRepository, identity)
+	user, err := loadUser(ctx, s.store, identity)
 	if err != nil {
 		return nil, err
 	}

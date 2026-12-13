@@ -27,16 +27,22 @@ type Resource struct {
 }
 
 type ResourceVisibilityScope struct {
-	AgencyID          uuid.UUID
-	IncludeCoalitions bool
+	AgencyID uuid.UUID
 }
 
-type ListResourcesDom struct {
-	Scope      ResourceVisibilityScope
-	AgencyID   *uuid.UUID
-	Types      []string
-	Available  *bool
-	IncidentID *uuid.UUID
+// ResourceCataloguePolicy explicitly permits the dispatcher's restricted
+// all-agency resource catalogue. It is never used for full resource records.
+type ResourceCataloguePolicy struct{}
+
+type ResourceCatalogueEntry struct {
+	ID            ResourceID
+	AgencyID      uuid.UUID
+	AgencyName    string
+	DisplayName   string
+	CanonicalType string
+	IsAvailable   bool
+	IsOperational bool
+	IsManned      bool
 }
 
 func SetResourceManning(resource *Resource, userID uuid.UUID) (*Resource, error) {

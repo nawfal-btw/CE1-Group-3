@@ -20,10 +20,10 @@ type CreateResourceDom struct {
 
 type PatchResourceDom struct {
 	ID            ResourceID
-	DisplayName   Option[string]
-	CanonicalType Option[string]
-	IsOperational Option[bool]
-	Attributes    Option[json.RawMessage]
+	DisplayName   Patch[string]
+	CanonicalType Patch[string]
+	IsOperational Patch[bool]
+	Attributes    Patch[json.RawMessage]
 }
 
 type SiteResourceFilter struct {
@@ -40,7 +40,7 @@ type CreateOperatorDom struct {
 
 type PatchOperatorDom struct {
 	ID   uuid.UUID
-	Name Option[string]
+	Name Patch[string]
 }
 
 type SiteOperatorFilter struct {
@@ -50,9 +50,9 @@ type SiteOperatorFilter struct {
 
 type PatchAgencyDom struct {
 	ID          uuid.UUID
-	Name        Option[string]
-	Description Option[string]
-	AgencyType  Option[string]
+	Name        Patch[string]
+	Description Patch[string]
+	AgencyType  Patch[string]
 }
 
 func CreateResource(input *CreateResourceDom) (*Resource, error) {

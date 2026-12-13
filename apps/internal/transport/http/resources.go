@@ -4,22 +4,16 @@ package http
 
 import (
 	"encoding/json"
-	"errors"
-	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
-	"go.opentelemetry.io/otel/trace"
 )
 
 type ResourceHandler struct {
 	resourceService *application.ResourceService
-	logger          *slog.Logger
-	tracer          trace.Tracer
 }
 
 type resourceResponse struct {
@@ -39,75 +33,62 @@ type resourceListResponse struct {
 	Resources []resourceResponse `json:"resources"`
 }
 
-func NewResourceHandler(resourceService *application.ResourceService, logger *slog.Logger, tracer trace.Tracer) *ResourceHandler {
-	return &ResourceHandler{
-		resourceService: resourceService,
-		logger:          logger.With("layer", "transport"),
-		tracer:          tracer,
-	}
+// resourceCatalogueResponse is the dispatcher's intentionally limited
+// all-agency resource catalogue projection.
+type resourceCatalogueResponse struct {
+	ID                uuid.UUID `json:"id"`
+	AgencyID          uuid.UUID `json:"agencyId"`
+	AgencyName        string    `json:"agencyName"`
+	DisplayName       string    `json:"displayName"`
+	CanonicalType     string    `json:"canonicalType"`
+	Availability      string    `json:"availability"`
+	OperationalStatus string    `json:"operationalStatus"`
+	IsManned          bool      `json:"isManned"`
 }
 
-func (h ResourceHandler) getOperationalResource(w http.ResponseWriter, r *http.Request) {
-	ctx, span := support.AddMetadataToReq(r, h.tracer, "transport.GetOperationalResource")
-	var err error
-	defer func() { support.EndSpan(span, err) }()
-	identity, ok := support.IdentityFromContext(ctx)
-	if !ok {
-		err = errors.New("authenticated identity missing from request context")
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
+type resourceCatalogueListResponse struct {
+	Resources []resourceCatalogueResponse `json:"resources"`
+}
+
+func NewResourceHandler(resourceService *application.ResourceService) *ResourceHandler {
+	return &ResourceHandler{resourceService: resourceService}
+}
+
+func (h ResourceHandler) getResourceCatalogue(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	identity := endpointIdentity(r)
 	id, err := pathUUID(r, "resourceId")
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	resource, err := h.resourceService.GetOperationalResource(ctx, identity, id)
+	resource, err := h.resourceService.GetResourceCatalogue(ctx, identity, id)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toResourceResponse(resource))
+	writeJSON(w, http.StatusOK, toResourceCatalogueResponse(resource))
 }
 
-func (h ResourceHandler) listVisibleResources(w http.ResponseWriter, r *http.Request) {
-	ctx, span := support.AddMetadataToReq(r, h.tracer, "transport.ListVisibleResources")
-	var err error
-	defer func() { support.EndSpan(span, err) }()
-	identity, ok := support.IdentityFromContext(ctx)
-	if !ok {
-		err = errors.New("authenticated identity missing from request context")
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	command, err := toListResourcesCommand(r)
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	resources, err := h.resourceService.ListVisibleResources(ctx, identity, command)
+func (h ResourceHandler) listResourceCatalogue(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	identity := endpointIdentity(r)
+	resources, err := h.resourceService.ListResourceCatalogue(ctx, identity)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	response := make([]resourceResponse, len(resources.Resources))
+	response := make([]resourceCatalogueResponse, len(resources.Resources))
 	for i, resource := range resources.Resources {
-		response[i] = toResourceResponse(resource)
+		response[i] = toResourceCatalogueResponse(resource)
 	}
-	writeJSON(w, http.StatusOK, resourceListResponse{Resources: response})
+	writeJSON(w, http.StatusOK, resourceCatalogueListResponse{Resources: response})
 }
 
 func (h ResourceHandler) manResource(w http.ResponseWriter, r *http.Request) {
-	ctx, span := support.AddMetadataToReq(r, h.tracer, "transport.ManResource")
-	var err error
-	defer func() { support.EndSpan(span, err) }()
+	ctx := r.Context()
 
-	identity, ok := support.IdentityFromContext(ctx)
-	if !ok {
-		err = errors.New("authenticated identity missing from request context")
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
+	identity := endpointIdentity(r)
 	resourceID, err := pathUUID(r, "resourceId")
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -122,16 +103,9 @@ func (h ResourceHandler) manResource(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h ResourceHandler) unmanResource(w http.ResponseWriter, r *http.Request) {
-	ctx, span := support.AddMetadataToReq(r, h.tracer, "transport.UnmanResource")
-	var err error
-	defer func() { support.EndSpan(span, err) }()
+	ctx := r.Context()
 
-	identity, ok := support.IdentityFromContext(ctx)
-	if !ok {
-		err = errors.New("authenticated identity missing from request context")
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
+	identity := endpointIdentity(r)
 	resourceID, err := pathUUID(r, "resourceId")
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -143,29 +117,6 @@ func (h ResourceHandler) unmanResource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, toResourceResponse(resource))
-}
-
-func toListResourcesCommand(r *http.Request) (application.ListResourcesCommand, error) {
-	query := r.URL.Query()
-	command := application.ListResourcesCommand{Types: queryValues(query["type"])}
-	if agencyID := query.Get("agencyId"); agencyID != "" {
-		parsed, err := uuid.Parse(agencyID)
-		if err != nil {
-			return application.ListResourcesCommand{}, errors.New("agencyId must be a UUID")
-		}
-		command.AgencyID = &parsed
-	}
-	if incidentID := query.Get("incidentId"); incidentID != "" {
-		parsed, err := uuid.Parse(incidentID)
-		if err != nil {
-			return application.ListResourcesCommand{}, errors.New("incidentId must be a UUID")
-		}
-		command.IncidentID = &parsed
-	}
-	if availability := query.Get("availability"); availability != "" {
-		command.Availability = &availability
-	}
-	return command, nil
 }
 
 func toResourceResponse(resource *domain.Resource) resourceResponse {
@@ -193,4 +144,16 @@ func toResourceResponse(resource *domain.Resource) resourceResponse {
 		CreatedAtUTC:      resource.CreatedAtUTC,
 		UpdatedAtUTC:      resource.UpdatedAtUTC,
 	}
+}
+
+func toResourceCatalogueResponse(resource *domain.ResourceCatalogueEntry) resourceCatalogueResponse {
+	availability := "unavailable"
+	if resource.IsAvailable {
+		availability = "available"
+	}
+	operationalStatus := "nonoperational"
+	if resource.IsOperational {
+		operationalStatus = "operational"
+	}
+	return resourceCatalogueResponse{ID: uuid.UUID(resource.ID), AgencyID: resource.AgencyID, AgencyName: resource.AgencyName, DisplayName: resource.DisplayName, CanonicalType: resource.CanonicalType, Availability: availability, OperationalStatus: operationalStatus, IsManned: resource.IsManned}
 }

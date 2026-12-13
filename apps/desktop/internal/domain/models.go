@@ -59,11 +59,26 @@ type Resource struct {
 	CanonicalType     string         `json:"canonicalType"`
 	Availability      string         `json:"availability"`
 	OperationalStatus string         `json:"operationalStatus"`
+	AgencyName        string         `json:"agencyName"`
+	IsManned          bool           `json:"isManned"`
 	MannedByUserID    *string        `json:"mannedByUserId"`
 	Attributes        map[string]any `json:"attributes"`
 }
 type ResourcePage struct {
 	Resources []Resource `json:"resources"`
+}
+type ResourceCatalogueEntry struct {
+	ID                string `json:"id"`
+	AgencyID          string `json:"agencyId"`
+	AgencyName        string `json:"agencyName"`
+	DisplayName       string `json:"displayName"`
+	CanonicalType     string `json:"canonicalType"`
+	Availability      string `json:"availability"`
+	OperationalStatus string `json:"operationalStatus"`
+	IsManned          bool   `json:"isManned"`
+}
+type ResourceCataloguePage struct {
+	Resources []ResourceCatalogueEntry `json:"resources"`
 }
 type Operator struct {
 	ID           string `json:"id"`
@@ -72,20 +87,18 @@ type Operator struct {
 	AgencyID     string `json:"agencyId"`
 	Availability string `json:"availability"`
 }
-type OperatorPage struct {
-	Operators []Operator `json:"operators"`
+type DispatcherDirectoryEntry struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	AgencyID   string `json:"agencyId"`
+	AgencyName string `json:"agencyName"`
 }
-type Coalition struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+type DispatcherDirectoryPage struct {
+	Dispatchers []DispatcherDirectoryEntry `json:"dispatchers"`
 }
 type Agency struct {
-	ID          string      `json:"id"`
-	Name        string      `json:"name"`
-	Description *string     `json:"description"`
-	AgencyType  string      `json:"agencyType"`
-	Coalitions  []Coalition `json:"coalitions"`
-}
-type AgencyPage struct {
-	Agencies []Agency `json:"agencies"`
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	Description *string `json:"description"`
+	AgencyType  string  `json:"agencyType"`
 }

@@ -13,7 +13,6 @@ var ErrAssignmentNotFound = errors.Join(ErrNotFound, errors.New("assignment"))
 var ErrInvalidAssignmentState = errors.New("invalid assignment state")
 
 type AssignmentStatus string
-type AssignmentAction string
 
 const (
 	AssignmentStatusRequested AssignmentStatus = "requested"
@@ -22,14 +21,6 @@ const (
 	AssignmentStatusCancelled AssignmentStatus = "cancelled"
 	AssignmentStatusCompleted AssignmentStatus = "completed"
 	AssignmentStatusFreed     AssignmentStatus = "freed"
-)
-
-const (
-	AssignmentActionAccept   AssignmentAction = "accept"
-	AssignmentActionReject   AssignmentAction = "reject"
-	AssignmentActionCancel   AssignmentAction = "cancel"
-	AssignmentActionComplete AssignmentAction = "complete"
-	AssignmentActionFree     AssignmentAction = "free"
 )
 
 // Assignment is the canonical assignment model for use cases and repository ports.
@@ -54,15 +45,7 @@ type Assignment struct {
 	RequestNote       *string          `json:"requestNote"`
 }
 
-type AssignmentVisibilityScope struct {
-	UserID                   uuid.UUID
-	IncludeIncidentOwner     bool
-	IncludeMannedResource    bool
-	IncludeAcceptedResponder bool
-}
-
 type ListAssignmentsFilter struct {
-	Scope                            AssignmentVisibilityScope
 	IncidentID, ResourceID, AgencyID *uuid.UUID
 	Statuses                         []AssignmentStatus
 }
@@ -93,45 +76,46 @@ func NewAssignment(request *RequestAssignment) (*Assignment, error) {
 	return assignment, nil
 }
 
-func TransitionAssignment(assignment *Assignment, action AssignmentAction, actorUserID uuid.UUID, now time.Time) (*Assignment, error) {
+func AcceptAssignment(assignment *Assignment, responderID uuid.UUID, now time.Time) (*Assignment, error) {
+	return transitionAssignment(assignment, "accept", responderID, now, []AssignmentStatus{AssignmentStatusRequested}, func(updated *Assignment, actorID uuid.UUID, at time.Time) {
+		updated.Status, updated.AcceptedByUserID, updated.AcceptedAtUTC = AssignmentStatusAccepted, &actorID, &at
+	})
+}
+
+func RejectAssignment(assignment *Assignment, responderID uuid.UUID, now time.Time) (*Assignment, error) {
+	return transitionAssignment(assignment, "reject", responderID, now, []AssignmentStatus{AssignmentStatusRequested}, func(updated *Assignment, actorID uuid.UUID, at time.Time) {
+		updated.Status, updated.RejectedByUserID, updated.RejectedAtUTC = AssignmentStatusRejected, &actorID, &at
+	})
+}
+
+func CancelAssignment(assignment *Assignment, actorID uuid.UUID, now time.Time) (*Assignment, error) {
+	return transitionAssignment(assignment, "cancel", actorID, now, []AssignmentStatus{AssignmentStatusRequested, AssignmentStatusAccepted}, func(updated *Assignment, actorID uuid.UUID, at time.Time) {
+		updated.Status, updated.CancelledByUserID, updated.CancelledAtUTC = AssignmentStatusCancelled, &actorID, &at
+	})
+}
+
+func CompleteAssignment(assignment *Assignment, responderID uuid.UUID, now time.Time) (*Assignment, error) {
+	return transitionAssignment(assignment, "complete", responderID, now, []AssignmentStatus{AssignmentStatusAccepted}, func(updated *Assignment, actorID uuid.UUID, at time.Time) {
+		updated.Status, updated.CompletedByUserID, updated.CompletedAtUTC = AssignmentStatusCompleted, &actorID, &at
+	})
+}
+
+func transitionAssignment(assignment *Assignment, action string, actorID uuid.UUID, now time.Time, permitted []AssignmentStatus, apply func(*Assignment, uuid.UUID, time.Time)) (*Assignment, error) {
 	if err := validateAssignment(assignment); err != nil {
 		return nil, err
 	}
-	if actorUserID == uuid.Nil {
+	if actorID == uuid.Nil {
 		return nil, errors.Join(ErrInvalidAssignment, errors.New("actor user ID is required"))
 	}
-	transitioned := *assignment
-	now = now.UTC()
-	switch action {
-	case AssignmentActionAccept:
-		if assignment.Status != AssignmentStatusRequested {
-			return nil, invalidAssignmentTransition(assignment.Status, action)
+	for _, status := range permitted {
+		if assignment.Status == status {
+			updated := *assignment
+			now = now.UTC()
+			apply(&updated, actorID, now)
+			return &updated, nil
 		}
-		transitioned.Status, transitioned.AcceptedByUserID, transitioned.AcceptedAtUTC = AssignmentStatusAccepted, &actorUserID, &now
-	case AssignmentActionReject:
-		if assignment.Status != AssignmentStatusRequested {
-			return nil, invalidAssignmentTransition(assignment.Status, action)
-		}
-		transitioned.Status, transitioned.RejectedByUserID, transitioned.RejectedAtUTC = AssignmentStatusRejected, &actorUserID, &now
-	case AssignmentActionCancel:
-		if assignment.Status != AssignmentStatusRequested && assignment.Status != AssignmentStatusAccepted {
-			return nil, invalidAssignmentTransition(assignment.Status, action)
-		}
-		transitioned.Status, transitioned.CancelledByUserID, transitioned.CancelledAtUTC = AssignmentStatusCancelled, &actorUserID, &now
-	case AssignmentActionComplete:
-		if assignment.Status != AssignmentStatusAccepted {
-			return nil, invalidAssignmentTransition(assignment.Status, action)
-		}
-		transitioned.Status, transitioned.CompletedByUserID, transitioned.CompletedAtUTC = AssignmentStatusCompleted, &actorUserID, &now
-	case AssignmentActionFree:
-		if assignment.Status != AssignmentStatusRequested && assignment.Status != AssignmentStatusAccepted {
-			return nil, invalidAssignmentTransition(assignment.Status, action)
-		}
-		transitioned.Status, transitioned.FreedByUserID, transitioned.FreedAtUTC = AssignmentStatusFreed, &actorUserID, &now
-	default:
-		return nil, invalidAssignmentTransition(assignment.Status, action)
 	}
-	return &transitioned, nil
+	return nil, invalidAssignmentTransition(assignment.Status, action)
 }
 
 func validateAssignment(assignment *Assignment) error {
@@ -160,6 +144,6 @@ func validateAssignment(assignment *Assignment) error {
 	return nil
 }
 
-func invalidAssignmentTransition(status AssignmentStatus, action AssignmentAction) error {
+func invalidAssignmentTransition(status AssignmentStatus, action string) error {
 	return fmt.Errorf("%w: cannot %s an assignment in %s", ErrInvalidAssignmentState, action, status)
 }

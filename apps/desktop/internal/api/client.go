@@ -75,17 +75,13 @@ func (c *Client) RequestAssignment(x context.Context, incident, resource, note s
 	var v domain.Assignment
 	return v, c.do(x, "POST", "/ops/incidents/"+url.PathEscape(incident)+"/assignments", nil, map[string]any{"resourceId": resource, "requestNote": nullable(note)}, &v)
 }
-func (c *Client) TransitionAssignment(x context.Context, id, action string) (domain.Assignment, error) {
-	var v domain.Assignment
-	return v, c.do(x, "POST", "/ops/assignments/"+url.PathEscape(id)+"/"+action, nil, nil, &v)
-}
 func (c *Client) AcceptAssignment(x context.Context, id string) (domain.Assignment, error) {
 	var v domain.Assignment
 	return v, c.do(x, "POST", "/ops/assignments/"+url.PathEscape(id)+"/accept", nil, nil, &v)
 }
-func (c *Client) Resources(x context.Context, q url.Values) (domain.ResourcePage, error) {
-	var v domain.ResourcePage
-	return v, c.do(x, "GET", "/ops/resources", q, nil, &v)
+func (c *Client) ResourceCatalogue(x context.Context) (domain.ResourceCataloguePage, error) {
+	var v domain.ResourceCataloguePage
+	return v, c.do(x, "GET", "/ops/resources", nil, nil, &v)
 }
 func (c *Client) Man(x context.Context, id string, on bool) error {
 	m := "PUT"
@@ -94,13 +90,9 @@ func (c *Client) Man(x context.Context, id string, on bool) error {
 	}
 	return c.do(x, m, "/ops/resources/"+url.PathEscape(id)+"/manning", nil, nil, nil)
 }
-func (c *Client) Operators(x context.Context, q url.Values) (domain.OperatorPage, error) {
-	var v domain.OperatorPage
-	return v, c.do(x, "GET", "/ops/operators", q, nil, &v)
-}
-func (c *Client) Agencies(x context.Context, q url.Values) (domain.AgencyPage, error) {
-	var v domain.AgencyPage
-	return v, c.do(x, "GET", "/ops/agencies", q, nil, &v)
+func (c *Client) Dispatchers(x context.Context) (domain.DispatcherDirectoryPage, error) {
+	var v domain.DispatcherDirectoryPage
+	return v, c.do(x, "GET", "/ops/dispatchers", nil, nil, &v)
 }
 func (c *Client) AdminAgency(x context.Context) (domain.Agency, error) {
 	var v domain.Agency

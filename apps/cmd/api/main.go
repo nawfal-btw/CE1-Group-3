@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/metric/noop"
 	"go.opentelemetry.io/otel/trace"
 
 	application "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
@@ -77,6 +78,9 @@ func main() {
 	}
 	defer sqlDB.Close()
 
+	// The global provider can be replaced with any SDK/exporter during deployment;
+	// handlers and services depend only on the OpenTelemetry API.
+	otel.SetMeterProvider(noop.NewMeterProvider())
 	handler, err := setupHandler(db, logger, tracer, config)
 	if err != nil {
 		logger.Error(err.Error())
@@ -103,6 +107,10 @@ func main() {
 }
 
 func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, config config) (*transport.Handler, error) {
+	httpMetrics, err := support.NewHTTPMetrics(otel.Meter("incident-api/http"))
+	if err != nil {
+		return nil, fmt.Errorf("initialize HTTP metrics: %w", err)
+	}
 	authenticator, err := support.NewKeycloakAuthenticator(context.Background(), support.KeycloakConfig{
 		IssuerURL: config.keycloak.issuerURL,
 		JWKSURL:   config.keycloak.jwksURL,
@@ -111,39 +119,28 @@ func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, config 
 	if err != nil {
 		return nil, err
 	}
-	incidentRepository := repository.NewIncidentRepository(db, logger, tracer)
-	userRepository := repository.NewUserRepository(db, logger, tracer)
-	incidentService := application.NewIncidentService(incidentRepository, userRepository, logger, tracer)
-	incidentHandler := transport.NewIncidentHandler(incidentService, logger, tracer)
-	transactionManager := repository.NewTransactionManager(db)
+	store := repository.NewStore(db, logger, tracer)
+	incidentService := application.NewIncidentService(store, logger, tracer)
+	incidentHandler := transport.NewIncidentHandler(incidentService)
+	assignmentService := application.NewAssignmentService(store, logger, tracer)
+	assignmentHandler := transport.NewAssignmentHandler(assignmentService)
 
-	assignmentRepository := repository.NewAssignmentRepository(db, logger, tracer)
-	assignmentService := application.NewAssignmentService(assignmentRepository, incidentRepository, userRepository, transactionManager, logger, tracer)
-	assignmentHandler := transport.NewAssignmentHandler(assignmentService, logger, tracer)
+	operatorService := application.NewOperatorService(store, logger, tracer)
+	operatorHandler := transport.NewOperatorHandler(operatorService)
 
-	operatorRepository := repository.NewOperatorRepository(db, logger, tracer)
-	operatorService := application.NewOperatorService(operatorRepository, userRepository, logger, tracer)
-	operatorHandler := transport.NewOperatorHandler(operatorService, logger, tracer)
+	resourceService := application.NewResourceService(store, logger, tracer)
+	resourceHandler := transport.NewResourceHandler(resourceService)
 
-	resourceRepository := repository.NewResourceRepository(db, logger, tracer)
-	resourceService := application.NewResourceService(resourceRepository, userRepository, logger, tracer)
-	resourceHandler := transport.NewResourceHandler(resourceService, logger, tracer)
+	userService := application.NewUserService(store, logger, tracer)
 
-	agencyRepository := repository.NewAgencyRepository(db, logger, tracer)
-	agencyService := application.NewAgencyService(agencyRepository, resourceRepository, operatorRepository, userRepository, logger, tracer)
-	agencyHandler := transport.NewAgencyHandler(agencyService, logger, tracer)
-	userService := application.NewUserService(userRepository, logger, tracer)
-
-	siteRepository := repository.NewSiteRepository(db, logger, tracer)
 	operatorProvisioner, err := support.NewKeycloakOperatorProvisioner(support.KeycloakAdminConfig{IssuerURL: config.keycloak.issuerURL, BaseURL: config.keycloak.adminURL, ClientID: config.keycloak.adminClientID, ClientSecret: config.keycloak.adminClientSecret})
 	if err != nil {
 		return nil, err
 	}
-	siteService := application.NewSiteService(siteRepository, userRepository, operatorProvisioner, logger, tracer)
-	siteAdminHandler := transport.NewSiteAdminHandler(siteService, logger, tracer)
+	siteService := application.NewSiteService(store, operatorProvisioner, logger, tracer)
+	siteAdminHandler := transport.NewSiteAdminHandler(siteService)
 
 	handler := transport.NewHandler(
-		agencyHandler,
 		assignmentHandler,
 		incidentHandler,
 		operatorHandler,
@@ -154,6 +151,7 @@ func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, config 
 		logger,
 		tracer,
 		otel.GetTextMapPropagator(),
+		httpMetrics,
 	)
 
 	return handler, nil

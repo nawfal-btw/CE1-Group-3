@@ -17,16 +17,15 @@ type Operator struct {
 	ArchivedAtUTC *time.Time
 }
 
-type OperatorVisibilityScope struct {
-	AgencyID          uuid.UUID
-	IncludeCoalitions bool
-}
+// DispatcherDirectoryPolicy explicitly permits the call-taker's limited,
+// all-agency dispatcher selection directory.
+type DispatcherDirectoryPolicy struct{}
 
-type ListOperatorsDom struct {
-	Scope     OperatorVisibilityScope
-	AgencyID  *uuid.UUID
-	Roles     []string
-	Available *bool
+type DispatcherDirectoryEntry struct {
+	ID         uuid.UUID
+	Name       string
+	AgencyID   uuid.UUID
+	AgencyName string
 }
 
 func ValidateOperatorRole(role string) error {

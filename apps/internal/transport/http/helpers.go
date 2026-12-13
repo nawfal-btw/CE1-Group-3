@@ -9,9 +9,17 @@ import (
 	"github.com/google/uuid"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
 	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 )
 
 var errBadRequest = errors.New("bad request")
+
+// endpointIdentity is safe because Handler.endpoint verifies the invariant once
+// before dispatching an authenticated route.
+func endpointIdentity(r *http.Request) support.Identity {
+	identity, _ := support.IdentityFromContext(r.Context())
+	return identity
+}
 
 // Option records whether a JSON property was present. A JSON null value is
 // represented by Set=true and Value=nil.
@@ -52,12 +60,12 @@ func decodeJSON[T any](r *http.Request) (T, error) {
 	return request, nil
 }
 
-func toAppOpt[T any](field Option[T]) application.Option[T] {
-	return application.Option[T]{Value: field.Value, Set: field.Set}
+func toDomainPatch[T any](field Option[T]) domain.Patch[T] {
+	return domain.Patch[T]{Value: field.Value, Set: field.Set}
 }
 
 // pathUUID reads a {name} wildcard from the URL (see router.go) and parses it as a UUID.
-// name must match the wildcard in router.go exactly, including case (e.g. "incidentID").
+// name must match the wildcard in router.go exactly, including case (e.g. "incidentId").
 func pathUUID(r *http.Request, name string) (uuid.UUID, error) {
 	id, err := uuid.Parse(r.PathValue(name))
 	if err != nil {

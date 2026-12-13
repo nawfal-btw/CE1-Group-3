@@ -39,8 +39,7 @@ values are both accepted for multi-value filters, such as
   "id": "uuid",
   "name": "string",
   "description": "string or null",
-  "agencyType": "string",
-  "coalitions": [{ "id": "uuid", "name": "string" }]
+  "agencyType": "string"
 }
 ```
 
@@ -56,24 +55,26 @@ values are both accepted for multi-value filters, such as
 }
 ```
 
-### Resource
-
-`attributes` is arbitrary valid JSON supplied by the client.
+### Resource catalogue entry
 
 ```json
 {
   "id": "uuid",
   "agencyId": "uuid",
+  "agencyName": "string",
   "displayName": "string",
   "canonicalType": "string",
   "availability": "string",
   "operationalStatus": "string",
-  "mannedByUserId": "uuid or null",
-  "attributes": {},
-  "createdAtUtc": "RFC3339 timestamp",
-  "updatedAtUtc": "RFC3339 timestamp"
+  "isManned": true
 }
 ```
+
+### Agency resource
+
+Own-agency operational and site-administration resource responses additionally contain
+`mannedByUserId`, `attributes`, `createdAtUtc`, and `updatedAtUtc`. Those fields are never part
+of a resource catalogue entry.
 
 ### Incident
 
@@ -140,8 +141,7 @@ Response `200`:
   "userID": "uuid",
   "role": "string",
   "agencyName": "string",
-  "agencyID": "uuid",
-  "agencyCoalitions": [{ "coalitionName": "string", "coalitionID": "uuid" }]
+  "agencyID": "uuid"
 }
 ```
 
@@ -265,72 +265,38 @@ Response `200`: `Assignment`.
 
 Response `200`: `Assignment`.
 
-### `GET /ops/resources/{resourceId}/assignments`
 
-Query parameters: `incidentId` (UUID), `agencyId` (UUID), `status` (multi-value, defaults to
-`requested` and `accepted`).
-The resource is fixed by the path. Response `200`: assignment list envelope.
+## Operational resource catalogue and dispatcher directory
 
-## Operational agencies, resources, and operators
 
-### `GET /ops/agencies`
 
-Query parameters: `coalitionId` (UUID) and `agency_type` (string).
 
-Response `200`:
-
-```json
-{ "agencies": ["Agency"] }
-```
-
-### `GET /ops/agencies/{agencyId}`
-
-Response `200`: `Agency`.
-
-### `GET /ops/agencies/{agencyId}/resources`
-
-Query parameters: `type` (multi-value), `agencyId` (UUID), `incidentId` (UUID), and `availability`
-(string). The path agency constrains the
-result. Response `200`:
-
-```json
-{ "resources": ["Resource"] }
-```
-
-### `GET /ops/agencies/{agencyId}/operators`
-
-Response `200`:
-
-```json
-{ "operators": ["Operator"] }
-```
 
 ### `GET /ops/resources`
 
-Query parameters: `type` (multi-value), `agencyId` (UUID), `incidentId` (UUID), and `availability`
-(string). Response `200`: resource list
+Dispatcher-only all-agency catalogue. Response `200` contains only resource and agency identity, display name, canonical type, availability, operational status, and `isManned`; it never contains attributes, timestamps, assignments, or a manning user identity.
 
 ### `GET /ops/resources/{resourceId}`
 
-Response `200`: `Resource`.
+Dispatcher-only all-agency resource catalogue entry.
 
 ### Resource manning
 
 `PUT /ops/resources/{resourceId}/manning` and `DELETE /ops/resources/{resourceId}/manning`
-accept no JSON body. Response `200`: `Resource`.
+accept no JSON body. Response `200`: `Agency resource`.
 
-### `GET /ops/operators`
 
-Query parameters: `role` (multi-value), `agencyId` (UUID), and `availability` (string). Response
-`200`: operator list envelope.
+### `GET /ops/dispatchers`
 
-### `GET /ops/operators/{operatorId}`
+Call-taker-only all-agency dispatcher directory for incident owner selection. Response `200`:
 
-Response `200`: `Operator`.
+```json
+{ "dispatchers": [{ "id": "uuid", "name": "string", "agencyId": "uuid", "agencyName": "string" }] }
+```
 
-### `GET /ops/operators/{operatorId}/activeAssignment`
+No availability, assignments, resources, archive, or site-administration data is returned.
 
-Response `200`: `Assignment`.
+
 
 ## Site administration
 
@@ -359,7 +325,7 @@ Query parameters: `includeArchived` (boolean, default `false`).
 Response `200`:
 
 ```json
-{ "resources": ["Resource"] }
+{ "resources": ["Agency resource"] }
 ```
 
 ### `POST /site-admin/agency/resources`

@@ -32,21 +32,20 @@ type Identity struct {
 type Action string
 
 const (
-	ActionCreateIncident      Action = "create_incident"
-	ActionEditIncident        Action = "edit_incident"
-	ActionResolveIncident     Action = "resolve_incident"
-	ActionCancelIncident      Action = "cancel_incident"
-	ActionCloseIncident       Action = "close_incident"
-	ActionRequestAssignment   Action = "request_assignment"
-	ActionRespondToAssignment Action = "respond_to_assignment"
-	ActionCancelAssignment    Action = "cancel_assignment"
-	ActionCompleteAssignment  Action = "complete_assignment"
-	ActionReadIncidents       Action = "read_incidents"
-	ActionReadAssignments     Action = "read_assignments"
-	ActionReadResources       Action = "read_resources"
-	ActionReadAgencies        Action = "read_agencies"
-	ActionReadOperators       Action = "read_operators"
-	ActionManResource         Action = "man_resource"
+	ActionCreateIncident          Action = "create_incident"
+	ActionEditIncident            Action = "edit_incident"
+	ActionResolveIncident         Action = "resolve_incident"
+	ActionCancelIncident          Action = "cancel_incident"
+	ActionCloseIncident           Action = "close_incident"
+	ActionRequestAssignment       Action = "request_assignment"
+	ActionRespondToAssignment     Action = "respond_to_assignment"
+	ActionCancelAssignment        Action = "cancel_assignment"
+	ActionCompleteAssignment      Action = "complete_assignment"
+	ActionReadIncidents           Action = "read_incidents"
+	ActionReadAssignments         Action = "read_assignments"
+	ActionReadResourceCatalogue   Action = "read_resource_catalogue"
+	ActionReadDispatcherDirectory Action = "read_dispatcher_directory"
+	ActionManResource             Action = "man_resource"
 )
 
 func Authorize(role Role, action Action) error {
@@ -75,16 +74,12 @@ func Authorize(role Role, action Action) error {
 		if role == RoleDispatcher || role == RoleResponder {
 			return nil
 		}
-	case ActionReadResources:
+	case ActionReadResourceCatalogue:
 		if role == RoleDispatcher {
 			return nil
 		}
-	case ActionReadAgencies:
-		if role == RoleDispatcher || role == RoleCallTaker {
-			return nil
-		}
-	case ActionReadOperators:
-		if role == RoleDispatcher || role == RoleCallTaker {
+	case ActionReadDispatcherDirectory:
+		if role == RoleCallTaker {
 			return nil
 		}
 	case ActionManResource:

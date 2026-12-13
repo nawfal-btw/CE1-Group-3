@@ -2,12 +2,11 @@ package domain
 
 import "errors"
 
-// Option separates an omitted property from a property explicitly set to its zero value.
-// A nil Value denotes the property's zero value. Set=false means the property is
-// uninitialized on an entity or must not be applied by a patch.
-type Option[T any] struct {
-	Value *T
+// Patch separates an omitted property from a property explicitly set to null.
+// It is only for patch inputs; persisted nullable entity fields use pointers.
+type Patch[T any] struct {
 	Set   bool
+	Value *T
 }
 
 // Generic errors. Entity-specific errors wrap them (e.g. ErrIncidentNotFound wraps ErrNotFound),
