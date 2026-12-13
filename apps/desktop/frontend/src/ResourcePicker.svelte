@@ -1,4 +1,6 @@
 <script>
+  import { distanceKm, formatDistance, incidentOrigin, relative, words } from './format.js'
+
   // Table of requestable resources for the dispatcher who owns an incident.
   // Shows every attribute as a column, colours operational / manned status, and sorts by distance to
   // the incident, owning agency, readiness, type or name. The dispatcher selects resources in the
@@ -44,9 +46,7 @@
     { key: 'name', label: 'Name' },
   ]
 
-  $: origin = incident?.location?.latitude != null && incident?.location?.longitude != null
-    ? { lat: Number(incident.location.latitude), lng: Number(incident.location.longitude) }
-    : null
+  $: origin = incidentOrigin(incident)
   // Default: nearest first when the incident has coordinates, otherwise ready resources first.
   let sortKey = null
   $: activeSort = sortKey ?? (origin ? 'distance' : 'readiness')
@@ -67,14 +67,7 @@
   }))
   $: sorted = [...rows].sort(compare(activeSort))
 
-  // Great-circle distance in km (haversine), or null when either position is unknown.
-  function distanceKm(from, to) {
-    if (!from || to?.latitude == null || to?.longitude == null) return null
-    const rad = x => x * Math.PI / 180
-    const dLat = rad(to.latitude - from.lat), dLng = rad(to.longitude - from.lng)
-    const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(from.lat)) * Math.cos(rad(to.latitude)) * Math.sin(dLng / 2) ** 2
-    return 6371 * 2 * Math.asin(Math.sqrt(a))
-  }
+
 
   // Unknown distances always go last; every sort falls back to the name so the order is stable.
   function compare(key) {
@@ -90,26 +83,14 @@
     }[key]
   }
 
-  function words(text) {
-    const spaced = String(text).replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()
-    return spaced.charAt(0).toUpperCase() + spaced.slice(1)
-  }
+
   function detailValue(value) {
     if (value === true) return 'yes'
     if (value === false) return 'no'
     return typeof value === 'object' ? JSON.stringify(value) : String(value)
   }
-  function formatDistance(km) {
-    if (km == null) return null
-    return km < 1 ? `${Math.round(km * 1000)} m` : `${km.toFixed(km < 10 ? 1 : 0)} km`
-  }
-  function age(iso) {
-    if (!iso) return ''
-    const minutes = Math.round((Date.now() - new Date(iso).getTime()) / 60000)
-    if (minutes < 60) return `${minutes} min ago`
-    if (minutes < 48 * 60) return `${Math.round(minutes / 60)} h ago`
-    return `${Math.round(minutes / 1440)} days ago`
-  }
+
+
 </script>
 
 <div class="picker">
@@ -147,7 +128,7 @@
               <td><span class="pill" class:good={row.operational} class:bad={!row.operational}>{row.operational ? 'Operational' : 'Out of service'}</span></td>
               <td><span class="pill" class:good={row.manned} class:warn={!row.manned}>{row.manned ? 'Manned' : 'Unmanned'}</span></td>
               <td class="distance">
-                {#if row.distance != null}<b>{formatDistance(row.distance)}</b><small>position {age(row.resource.location.recordedAtUtc)}</small>
+                {#if row.distance != null}<b>{formatDistance(row.distance)}</b><small>position {relative(row.resource.location.recordedAtUtc)}</small>
                 {:else if !row.resource.location}<span class="muted">No position</span>
                 {:else}<span class="muted">—</span>{/if}
               </td>
