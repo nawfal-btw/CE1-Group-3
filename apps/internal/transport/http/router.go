@@ -27,6 +27,7 @@ type Handler struct {
 	tracer            trace.Tracer
 	traceContext      propagation.TextMapPropagator
 	metrics           *support.HTTPMetrics
+	terminal          *support.TerminalVerifier
 }
 
 type responseRecorder struct {
@@ -109,13 +110,14 @@ func operationRoutes(mux *http.ServeMux, h Handler) {
 	mux.HandleFunc("GET /api/v1/ops/assignments", h.assignmentHandler.listAssignments)
 	mux.HandleFunc("GET /api/v1/ops/assignments/{assignmentId}", h.assignmentHandler.getAssignment)
 
-	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/transition", h.assignmentHandler.transitionAssignment)
+	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/transition", h.vehicleRequest(h.assignmentHandler.transitionAssignment))
 
 	// Dispatcher catalogue and responder manning are intentionally distinct.
 	mux.HandleFunc("GET /api/v1/ops/resources", h.resourceHandler.listResourceCatalogue)
 	mux.HandleFunc("GET /api/v1/ops/resources/{resourceId}", h.resourceHandler.getResourceCatalogue)
-	mux.HandleFunc("PUT /api/v1/ops/resources/{resourceId}/manning", h.resourceHandler.manResource)
-	mux.HandleFunc("DELETE /api/v1/ops/resources/{resourceId}/manning", h.resourceHandler.unmanResource)
+	mux.HandleFunc("GET /api/v1/ops/resources/terminal", h.vehicleRequest(h.resourceHandler.terminal))
+	mux.HandleFunc("PUT /api/v1/ops/resources/{resourceId}/manning", h.vehicleRequest(h.resourceHandler.manResource))
+	mux.HandleFunc("DELETE /api/v1/ops/resources/{resourceId}/manning", h.vehicleRequest(h.resourceHandler.unmanResource))
 
 	// Call takers select an incident owner from this redacted global directory.
 	mux.HandleFunc("GET /api/v1/ops/dispatchers", h.operatorHandler.listDispatcherDirectory)
@@ -178,6 +180,31 @@ func (h Handler) getUserProfile(w http.ResponseWriter, r *http.Request) {
 
 func (h Handler) middleware(next http.Handler) http.Handler {
 	return h.observabilityMiddleware(h.authMiddleware(next))
+}
+
+func (h *Handler) SetTerminalVerifier(verifier *support.TerminalVerifier) { h.terminal = verifier }
+
+// Bearer authentication runs first. Dispatcher cancellation and ordinary reads
+// never depend on the daemon. Current eligibility is rechecked in each mutation.
+func (h Handler) vehicleRequest(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		user, err := h.repo.GetUser(r.Context(), support.IdentityFromContext(r.Context()).SubjectID)
+		if err != nil {
+			status, failure := mapError(err)
+			writeError(w, status, failure)
+			return
+		}
+		if user.Role == string(support.RoleResponder) {
+			ctx, err := h.terminal.Verify(r)
+			if err != nil {
+				status, failure := mapError(err)
+				writeError(w, status, failure)
+				return
+			}
+			r = r.WithContext(ctx)
+		}
+		next(w, r)
+	}
 }
 
 func (h Handler) observabilityMiddleware(next http.Handler) http.Handler {

@@ -148,6 +148,11 @@ func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, config 
 		metrics,
 	)
 
+	terminal, err := support.NewTerminalVerifier(os.Getenv("TAILSCALE_LOCALAPI_SOCKET"), os.Getenv("TAILSCALE_TRUSTED_PROXIES"), os.Getenv("TAILSCALE_INGRESS_HOST"))
+	if err != nil {
+		logger.Warn("terminal verification unavailable")
+	}
+	handler.SetTerminalVerifier(terminal)
 	return handler, nil
 }
 

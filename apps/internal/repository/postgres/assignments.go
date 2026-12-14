@@ -121,6 +121,21 @@ func (s *Repo) RequestAssignment(ctx context.Context, request *RequestAssignment
 
 func (s *Repo) LockAssignmentForTransition(ctx context.Context, id, actorID uuid.UUID, actorIsDispatcher bool, action string) (*Assignment, error) {
 	db := dbFromContext(ctx, s.orm).WithContext(ctx)
+	// Keep the device association stable until the transition commits. Match the
+	// incident -> resource -> assignment order used when incidents release vehicles.
+	var discovered assignmentRow
+	if err := db.Take(&discovered, "id = ?", id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	if _, err := s.LockIncident(ctx, discovered.IncidentID); err != nil {
+		return nil, err
+	}
+	if _, err := s.LockResource(ctx, discovered.ResourceID); err != nil {
+		return nil, err
+	}
 	var row *assignmentRow
 	var err error
 	switch action {

@@ -56,6 +56,8 @@ func mapError(err error) (int, error) {
 		return http.StatusBadRequest, err
 	case errors.Is(err, application.ErrInvalidTransition):
 		return http.StatusConflict, err
+	case errors.Is(err, support.ErrDeviceUnavailable):
+		return http.StatusServiceUnavailable, err
 	case errors.Is(err, application.ErrNotFound):
 		return http.StatusNotFound, err
 	case errors.Is(err, support.ErrUnauthorized):
