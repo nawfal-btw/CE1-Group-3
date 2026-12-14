@@ -1,0 +1,41 @@
+---
+# 1) Setup Tailscale (artis3n)
+# 2) Save Tailscale IPs to group_vars/tailscale_ips.yml
+#
+# Run:
+#   ansible-playbook playbooks/tailscale_setup.yaml --ask-vault-pass --ask-become-pass
+
+- name: Setup Tailscale
+  hosts: masters:workers
+  become: true
+  roles:
+    - role: artis3n.tailscale.machine
+  tasks:
+    - name: Get Tailscale IPv4
+      ansible.builtin.command: tailscale ip -4
+      register: ts_ip_cmd
+      changed_when: false
+
+    - name: Store Tailscale IP as fact
+      ansible.builtin.set_fact:
+        tailscale_ipv4: "{{ ts_ip_cmd.stdout | trim }}"
+
+- name: Save Tailscale IPs to group_vars
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Write group_vars/tailscale_ips.yml
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/../inventories/group_vars/all/tailscale_ips.yml"
+        mode: "0644"
+        content: |
+          ---
+          {% if hostvars['master'] is defined and hostvars['master'].tailscale_ipv4 is defined %}
+          master_tailscale_ip: "{{ hostvars['master'].tailscale_ipv4 }}"
+          {% endif %}
+          {% for host in groups['workers'] | default([]) %}
+          {% if hostvars[host] is defined and hostvars[host].tailscale_ipv4 is defined %}
+          {{ host }}_tailscale_ip: "{{ hostvars[host].tailscale_ipv4 }}"
+          {% endif %}
+          {% endfor %}

@@ -1,0 +1,15 @@
+---
+- ansible.builtin.import_playbook: playbooks/tailscale_setup.yaml
+
+- name: Switch connection to Tailscale IP
+  hosts: masters:workers
+  gather_facts: false
+  tasks:
+    - name: Use Tailscale IP as ansible_host
+      ansible.builtin.set_fact:
+        ansible_host: "{{ tailscale_ipv4 }}"
+
+- ansible.builtin.import_playbook: playbooks/k3s_setup.yaml
+
+# command to run 
+# ansible-playbook site.yml 

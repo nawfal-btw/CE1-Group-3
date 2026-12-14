@@ -1,0 +1,13 @@
+---
+# First playbook from Ansible getting started
+# Run: ansible-playbook playbooks/hello_world.yaml
+
+- name: My first play
+  hosts: kvakalis
+  tasks:
+    - name: Ping my hosts
+      ansible.builtin.ping:
+
+    - name: Print message
+      ansible.builtin.debug:
+        msg: Hello world
