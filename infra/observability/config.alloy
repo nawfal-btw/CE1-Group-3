@@ -1,0 +1,38 @@
+logging {
+  level = "warn"
+}
+discovery.docker "api" {
+  host = "tcp://socket-proxy:2375"
+  refresh_interval = "10s"
+  filter {
+    name = "label"
+    values = ["com.docker.compose.project=" + sys.env("COMPOSE_PROJECT_NAME")]
+  }
+}
+discovery.relabel "api" {
+  targets = discovery.docker.api.targets
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    regex = "api"
+    action = "keep"
+  }
+  rule {
+    target_label = "service_name"
+    replacement = "ce1-api"
+  }
+  rule {
+    target_label = "project"
+    replacement = sys.env("COMPOSE_PROJECT_NAME")
+  }
+}
+loki.source.docker "api" {
+  host = "tcp://socket-proxy:2375"
+  targets = discovery.relabel.api.output
+  forward_to = [loki.write.local.receiver]
+  refresh_interval = "10s"
+}
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

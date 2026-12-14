@@ -1,0 +1,25 @@
+# Run and wait for this Job before deploying the API. Never run migrations per replica.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: app-migrate
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels: {app: app-migrate}
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: migrate/migrate:v4.18.3
+          args: [-path, /migrations, -database, '$(DATABASE_URL)', up]
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: app-database, key: DATABASE_URL}
+          volumeMounts:
+            - {name: migrations, mountPath: /migrations, readOnly: true}
+      volumes:
+        - name: migrations
+          configMap: {name: app-migrations}

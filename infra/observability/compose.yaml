@@ -1,0 +1,95 @@
+# Optional third file; mount paths resolve relative to apps/compose.yaml.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: 10m, max-file: "3"}
+services:
+  api:
+    environment:
+      OBSERVABILITY_ENABLED: "true"
+      OBSERVABILITY_METRICS_ADDR: ":9091"
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://tempo:4318/v1/traces
+      OTEL_TRACES_SAMPLER_ARG: ${TRACE_SAMPLE_RATIO:-0.1}
+    logging: *logging
+  app-tailscale:
+    networks: [app-db, services, telemetry]
+  prometheus:
+    logging: *logging
+    image: prom/prometheus:v3.17.0
+    command: [--config.file=/etc/prometheus/prometheus.yaml, --storage.tsdb.retention.time=48h, --storage.tsdb.retention.size=256MB]
+    volumes:
+      - ../infra/observability/prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
+      - prometheus_data:/prometheus
+    networks: [telemetry]
+    mem_limit: 256m
+  loki:
+    logging: *logging
+    image: grafana/loki:3.7.11
+    command: [-config.file=/etc/loki/loki.yaml]
+    volumes:
+      - ../infra/observability/loki.yaml:/etc/loki/loki.yaml:ro
+      - loki_data:/loki
+    networks: [telemetry]
+    mem_limit: 256m
+  tempo:
+    logging: *logging
+    image: grafana/tempo:2.10.11
+    command: [-config.file=/etc/tempo/tempo.yaml]
+    volumes:
+      - ../infra/observability/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo_data:/var/tempo
+    networks: [telemetry]
+    mem_limit: 256m
+  alloy:
+    logging: *logging
+    image: grafana/alloy:v1.22.1
+    command: [run, --storage.path=/var/lib/alloy, /etc/alloy/config.alloy]
+    environment:
+      COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:?Choose the application project}
+    volumes:
+      - ../infra/observability/config.alloy:/etc/alloy/config.alloy:ro
+      - alloy_data:/var/lib/alloy
+    networks: [telemetry, log-collection]
+    depends_on: [socket-proxy, loki]
+    mem_limit: 192m
+  socket-proxy:
+    logging: *logging
+    image: wollomatic/socket-proxy:1.14.0
+    user: "0:0"
+    command:
+      - -listenip=0.0.0.0
+      - -allowfrom=alloy
+      # Required by Alloy: discovery, inspect (TTY detection), and stdout/stderr logs.
+      - '-allowGET=^(/v[0-9.]+)?/(_ping|version|networks|containers/json|containers/[a-f0-9]{64}/(json|logs))(\?.*)?$$'
+      - -loglevel=warn
+    volumes: [/var/run/docker.sock:/var/run/docker.sock:ro]
+    networks: [log-collection]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 32m
+  grafana:
+    logging: *logging
+    image: grafana/grafana:13.4.0
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set a private Grafana password}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    ports: ["127.0.0.1:${GRAFANA_PORT:-23000}:3000"]
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ../infra/observability/datasources.yaml:/etc/grafana/provisioning/datasources/ce1.yaml:ro
+      - ../infra/observability/dashboards.yaml:/etc/grafana/provisioning/dashboards/ce1.yaml:ro
+      - ../infra/observability/dashboard.json:/var/lib/grafana/dashboards/ce1.json:ro
+    networks: [telemetry, services]
+    mem_limit: 384m
+networks:
+  telemetry: {internal: true}
+  log-collection: {internal: true}
+volumes:
+  prometheus_data: {}
+  loki_data: {}
+  tempo_data: {}
+  alloy_data: {}
+  grafana_data: {}
