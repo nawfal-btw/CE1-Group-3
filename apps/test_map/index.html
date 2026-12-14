@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GPS Live Test Map</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="login-view" class="view">
+      <main class="panel">
+        <h1>GPS Live Test</h1>
+        <p class="muted">Sign in with a Keycloak realm user (e.g. dispatcher / dispatcher).</p>
+        <form id="login-form">
+          <label>
+            Username
+            <input id="username" name="username" value="dispatcher" autocomplete="username" required />
+          </label>
+          <label>
+            Password
+            <input id="password" name="password" type="password" value="dispatcher" autocomplete="current-password" required />
+          </label>
+          <button type="submit" class="primary">Log in</button>
+        </form>
+        <p id="login-error" class="error" hidden></p>
+      </main>
+    </div>
+
+    <div id="app-view" class="view" hidden>
+      <header class="toolbar">
+        <div>
+          <strong>GPS Live Test</strong>
+          <span id="user-label" class="muted"></span>
+        </div>
+        <div class="toolbar-actions">
+          <span id="status" class="status">Idle</span>
+          <button id="open-map-btn" type="button" class="primary">Open map</button>
+          <button id="logout-btn" type="button">Log out</button>
+        </div>
+      </header>
+
+      <section id="tracking-panel" class="panel narrow">
+        <h2>Location sharing</h2>
+        <p class="muted">
+          Every 5s: read navigator GPS, apply a ~100m vehicle drive step, then POST.
+          Open the map to watch the vehicle path.
+        </p>
+        <dl class="coords">
+          <dt>Latitude</dt>
+          <dd id="lat">—</dd>
+          <dt>Longitude</dt>
+          <dd id="lng">—</dd>
+          <dt>Last POST</dt>
+          <dd id="last-post">—</dd>
+        </dl>
+      </section>
+
+      <section id="map-panel" class="map-panel" hidden>
+        <div id="map"></div>
+      </section>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

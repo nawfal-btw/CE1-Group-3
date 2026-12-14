@@ -114,6 +114,8 @@ func operationRoutes(mux *http.ServeMux, h Handler) {
 
 	//location_gps views
 	mux.HandleFunc("POST /api/v1/ops/locations", h.locationGPSHandler.postLocation)
+	mux.HandleFunc("GET /api/v1/ops/locations", h.locationGPSHandler.getLocations)
+	mux.HandleFunc("GET /api/v1/ops/locations/stream", h.locationGPSHandler.streamLocations)
 }
 
 func optionRoutes(mux *http.ServeMux, h Handler) {

@@ -13,10 +13,11 @@ import (
 )
 
 type LocationGPSService struct {
-	mu      sync.RWMutex
-	current map[uuid.UUID]*domain.GPSLocation
-	logger  *slog.Logger
-	tracer  trace.Tracer
+	mu          sync.RWMutex
+	current     map[uuid.UUID]*domain.GPSLocation
+	subscribers map[chan GPSLocationResult]struct{}
+	logger      *slog.Logger
+	tracer      trace.Tracer
 }
 
 type GPSLocationResult struct {
@@ -33,9 +34,10 @@ type CreateGPSLocationCommand struct {
 
 func NewLocationGPSService(logger *slog.Logger, tracer trace.Tracer) *LocationGPSService {
 	return &LocationGPSService{
-		current: make(map[uuid.UUID]*domain.GPSLocation),
-		logger:  logger.With("layer", "application"),
-		tracer:  tracer,
+		current:     make(map[uuid.UUID]*domain.GPSLocation),
+		subscribers: make(map[chan GPSLocationResult]struct{}),
+		logger:      logger.With("layer", "application"),
+		tracer:      tracer,
 	}
 }
 
@@ -58,10 +60,64 @@ func (s *LocationGPSService) UpsertGPSLocation(ctx context.Context, identity sup
 	s.current[location.UserID] = location
 	s.mu.Unlock()
 
-	return &GPSLocationResult{
+	result := &GPSLocationResult{
 		UserID:       location.UserID,
 		Latitude:     location.Latitude,
 		Longitude:    location.Longitude,
 		UpdatedAtUTC: location.UpdatedAtUTC,
-	}, nil
+	}
+
+	s.mu.RLock()
+	for ch := range s.subscribers {
+		select {
+		case ch <- *result:
+		default:
+			// Slow subscriber: skip so POST is not blocked.
+		}
+	}
+	s.mu.RUnlock()
+
+	return result, nil
+}
+
+func (s *LocationGPSService) Subscribe() (<-chan GPSLocationResult, func()) {
+	ch := make(chan GPSLocationResult, 1)
+
+	s.mu.Lock()
+	s.subscribers[ch] = struct{}{}
+	s.mu.Unlock()
+
+	unsubscribe := func() {
+		s.mu.Lock()
+		delete(s.subscribers, ch)
+		s.mu.Unlock()
+		close(ch)
+	}
+
+	return ch, unsubscribe
+}
+
+func (s *LocationGPSService) GetGPSLocations(ctx context.Context, identity support.Identity) ([]GPSLocationResult, error) {
+	ctx, span := s.tracer.Start(ctx, "application.GetGPSLocations")
+	var err error
+	defer func() { support.EndSpan(span, err) }()
+
+	if identity.SubjectID == uuid.Nil {
+		err = ErrUnauthorized
+		return nil, err
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	results := make([]GPSLocationResult, 0, len(s.current))
+	for _, location := range s.current {
+		results = append(results, GPSLocationResult{
+			UserID:       location.UserID,
+			Latitude:     location.Latitude,
+			Longitude:    location.Longitude,
+			UpdatedAtUTC: location.UpdatedAtUTC,
+		})
+	}
+	return results, nil
 }
