@@ -29,6 +29,33 @@ type Handler struct {
 	metrics           *support.HTTPMetrics
 }
 
+type responseRecorder struct {
+	http.ResponseWriter
+	status int
+	route  string
+}
+
+func (w *responseRecorder) WriteHeader(status int) {
+	if w.status == 0 {
+		w.status = status
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *responseRecorder) Write(data []byte) (int, error) {
+	if w.status == 0 {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(data)
+}
+
+func (w *responseRecorder) finalStatus() int {
+	if w.status == 0 {
+		return http.StatusOK
+	}
+	return w.status
+}
+
 func NewHandler(
 	assignmentHandler *AssignmentHandler,
 	incidentHandler *IncidentHandler,
