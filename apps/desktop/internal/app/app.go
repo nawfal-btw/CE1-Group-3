@@ -28,7 +28,7 @@ func New(cfg config.Config, manager *auth.Manager) *App { return &App{cfg: cfg, 
 func (a *App) Startup(ctx context.Context) {
 	a.ctx = ctx
 	if token, err := a.auth.StoredToken(context.Background()); err == nil && token != nil {
-		a.client = api.New(a.cfg.APIURL, a.auth.AccessToken)
+		a.client = api.New(a.cfg.APIURL, a.auth.AccessToken, a.cfg.TerminalSecret)
 	}
 }
 func (a *App) Login() error {
@@ -36,7 +36,7 @@ func (a *App) Login() error {
 		return err
 	}
 	a.mu.Lock()
-	a.client = api.New(a.cfg.APIURL, a.auth.AccessToken)
+	a.client = api.New(a.cfg.APIURL, a.auth.AccessToken, a.cfg.TerminalSecret)
 	a.mu.Unlock()
 	return nil
 }

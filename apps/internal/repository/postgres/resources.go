@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"gorm.io/gorm"
 )
 
@@ -39,6 +41,7 @@ type resourceRow struct {
 	IsOperational  bool            `gorm:"column:is_operational"`
 	MannedByUserID *uuid.UUID      `gorm:"column:manned_by_user_id"`
 	Attributes     json.RawMessage `gorm:"column:attributes"`
+	TerminalSecret *string         `gorm:"column:terminal_secret"`
 	CreatedAtUTC   time.Time       `gorm:"column:created_at_utc"`
 	UpdatedAtUTC   time.Time       `gorm:"column:updated_at_utc"`
 	ArchivedAtUTC  *time.Time      `gorm:"column:archived_at_utc"`
@@ -96,14 +99,17 @@ func (s *Repo) ListResourceCatalogue(ctx context.Context, agencyID *uuid.UUID, t
 	return result, nil
 }
 
-func (s *Repo) SetResourceManning(ctx context.Context, id uuid.UUID, userID uuid.UUID) (*Resource, error) {
+func (s *Repo) SetResourceManning(ctx context.Context, id, agencyID, userID uuid.UUID, terminalSecret string) (*Resource, error) {
 	var row resourceRow
 	err := dbFromContext(ctx, s.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("id = ? AND (manned_by_user_id IS NULL OR manned_by_user_id = ?)", uuid.UUID(id), userID).First(&row).Error; err != nil {
+		if err := tx.Where("id = ? AND agency_id = ? AND archived_at_utc IS NULL AND (manned_by_user_id IS NULL OR manned_by_user_id = ?)", id, agencyID, userID).First(&row).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrNotFound
 			}
 			return err
+		}
+		if !matchesTerminalSecret(row.TerminalSecret, terminalSecret) {
+			return support.ErrUnauthorized
 		}
 		return tx.Model(&resourceRow{}).Where("id = ?", uuid.UUID(id)).Updates(map[string]any{"manned_by_user_id": userID, "updated_at_utc": time.Now().UTC()}).Error
 	})
@@ -114,14 +120,17 @@ func (s *Repo) SetResourceManning(ctx context.Context, id uuid.UUID, userID uuid
 	return rowToResource(row), nil
 }
 
-func (s *Repo) ClearResourceManning(ctx context.Context, id uuid.UUID, userID uuid.UUID) (*Resource, error) {
+func (s *Repo) ClearResourceManning(ctx context.Context, id, agencyID, userID uuid.UUID, terminalSecret string) (*Resource, error) {
 	var row resourceRow
 	err := dbFromContext(ctx, s.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("id = ? AND manned_by_user_id = ?", uuid.UUID(id), userID).First(&row).Error; err != nil {
+		if err := tx.Where("id = ? AND agency_id = ? AND archived_at_utc IS NULL AND manned_by_user_id = ?", id, agencyID, userID).First(&row).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrNotFound
 			}
 			return err
+		}
+		if !matchesTerminalSecret(row.TerminalSecret, terminalSecret) {
+			return support.ErrUnauthorized
 		}
 		return tx.Model(&resourceRow{}).Where("id = ?", uuid.UUID(id)).Updates(map[string]any{"manned_by_user_id": nil, "updated_at_utc": time.Now().UTC()}).Error
 	})
@@ -130,6 +139,23 @@ func (s *Repo) ClearResourceManning(ctx context.Context, id uuid.UUID, userID uu
 	}
 	row.MannedByUserID = nil
 	return rowToResource(row), nil
+}
+
+// VerifyResourceTerminalSecret checks a resource-local terminal credential without exposing it
+// through the public Resource model or transport responses.
+func (s *Repo) VerifyResourceTerminalSecret(ctx context.Context, id, agencyID uuid.UUID, terminalSecret string) error {
+	var row resourceRow
+	err := dbFromContext(ctx, s.orm).WithContext(ctx).Select("terminal_secret").Where("id = ? AND agency_id = ? AND archived_at_utc IS NULL", id, agencyID).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if !matchesTerminalSecret(row.TerminalSecret, terminalSecret) {
+		return support.ErrUnauthorized
+	}
+	return nil
 }
 
 func (s *Repo) ListSiteResources(ctx context.Context, agencyID uuid.UUID, includeArchived bool) (_ []*Resource, err error) {
@@ -248,6 +274,10 @@ func catalogueRowToDomain(row resourceCatalogueRow) *ResourceCatalogueEntry {
 }
 func rowToResource(row resourceRow) *Resource {
 	return &Resource{ID: uuid.UUID(row.ID), AgencyID: row.AgencyID, DisplayName: row.DisplayName, CanonicalType: row.CanonicalType, IsAvailable: row.IsAvailable, IsOperational: row.IsOperational, MannedByUserID: row.MannedByUserID, Attributes: row.Attributes, CreatedAtUTC: row.CreatedAtUTC, UpdatedAtUTC: row.UpdatedAtUTC, ArchivedAtUTC: row.ArchivedAtUTC}
+}
+
+func matchesTerminalSecret(stored *string, supplied string) bool {
+	return stored != nil && supplied != "" && subtle.ConstantTimeCompare([]byte(*stored), []byte(supplied)) == 1
 }
 func validateSiteResource(displayName, canonicalType string, attributes json.RawMessage) error {
 	if strings.TrimSpace(displayName) == "" || strings.TrimSpace(canonicalType) == "" {

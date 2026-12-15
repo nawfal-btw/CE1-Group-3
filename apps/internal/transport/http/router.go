@@ -111,13 +111,13 @@ func operationRoutes(mux *http.ServeMux, h Handler) {
 	mux.HandleFunc("GET /api/v1/ops/assignments/owned", h.assignmentHandler.listOwnedAssignments)
 	mux.HandleFunc("GET /api/v1/ops/assignments/{assignmentId}", h.assignmentHandler.getAssignment)
 
-	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/transition", h.assignmentHandler.transitionAssignment)
+	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/transition", h.vehicleRequest(h.assignmentHandler.transitionAssignment))
 
 	// Dispatcher catalogue and responder manning are intentionally distinct.
 	mux.HandleFunc("GET /api/v1/ops/resources", h.resourceHandler.listResourceCatalogue)
 	mux.HandleFunc("GET /api/v1/ops/resources/{resourceId}", h.resourceHandler.getResourceCatalogue)
-	mux.HandleFunc("PUT /api/v1/ops/resources/{resourceId}/manning", h.resourceHandler.manResource)
-	mux.HandleFunc("DELETE /api/v1/ops/resources/{resourceId}/manning", h.resourceHandler.unmanResource)
+	mux.HandleFunc("PUT /api/v1/ops/resources/{resourceId}/manning", h.vehicleRequest(h.resourceHandler.manResource))
+	mux.HandleFunc("DELETE /api/v1/ops/resources/{resourceId}/manning", h.vehicleRequest(h.resourceHandler.unmanResource))
 
 	// Call takers select an incident owner from this redacted global directory.
 	mux.HandleFunc("GET /api/v1/ops/dispatchers", h.operatorHandler.listDispatcherDirectory)
@@ -180,6 +180,12 @@ func (h Handler) getUserProfile(w http.ResponseWriter, r *http.Request) {
 
 func (h Handler) middleware(next http.Handler) http.Handler {
 	return h.observabilityMiddleware(h.authMiddleware(next))
+}
+
+func (h Handler) vehicleRequest(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		next(w, r.WithContext(support.WithTerminalSecret(r.Context(), r.Header.Get(support.TerminalSecretHeader))))
+	}
 }
 
 func (h Handler) observabilityMiddleware(next http.Handler) http.Handler {

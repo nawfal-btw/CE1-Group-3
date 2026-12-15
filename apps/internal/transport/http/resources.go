@@ -127,16 +127,11 @@ func (h ResourceHandler) setManning(w http.ResponseWriter, r *http.Request, man 
 		writeError(w, status, err)
 		return
 	}
-	if _, err = h.repo.GetResource(r.Context(), uuid.UUID(resourceID), user.AgencyID); err != nil {
-		status, err := mapError(err)
-		writeError(w, status, err)
-		return
-	}
 	var resource *postgres.Resource
 	if man {
-		resource, err = h.repo.SetResourceManning(r.Context(), uuid.UUID(resourceID), user.ID)
+		resource, err = h.repo.SetResourceManning(r.Context(), uuid.UUID(resourceID), user.AgencyID, user.ID, support.TerminalSecret(r.Context()))
 	} else {
-		resource, err = h.repo.ClearResourceManning(r.Context(), uuid.UUID(resourceID), user.ID)
+		resource, err = h.repo.ClearResourceManning(r.Context(), uuid.UUID(resourceID), user.AgencyID, user.ID, support.TerminalSecret(r.Context()))
 	}
 	if err != nil {
 		status, err := mapError(err)

@@ -10,16 +10,18 @@ type Config struct {
 	APIURL       string
 	IssuerURL    string
 	OIDCClientID string
-	// TerminalResourceID binds this installation to one vehicle terminal.
+	// TerminalResourceID and TerminalSecret bind this installation to one vehicle terminal.
 	TerminalResourceID string
+	TerminalSecret     string
 }
 
 func Load() Config {
 	return Config{
-		APIURL:       value("EMERGENCY_API_URL", "http://localhost:4000/api/v1"),
-		IssuerURL:    strings.TrimRight(value("EMERGENCY_OIDC_ISSUER_URL", "http://localhost:8080/realms/emergency"), "/"),
-		OIDCClientID: value("EMERGENCY_OIDC_CLIENT_ID", "emergency-desktop"),
+		APIURL:             value("EMERGENCY_API_URL", "http://localhost:4000/api/v1"),
+		IssuerURL:          strings.TrimRight(value("EMERGENCY_OIDC_ISSUER_URL", "http://localhost:8080/realms/emergency"), "/"),
+		OIDCClientID:       value("EMERGENCY_OIDC_CLIENT_ID", "emergency-desktop"),
 		TerminalResourceID: value("EMERGENCY_TERMINAL_RESOURCE_ID", ""),
+		TerminalSecret:     value("EMERGENCY_TERMINAL_SECRET", ""),
 	}
 }
 

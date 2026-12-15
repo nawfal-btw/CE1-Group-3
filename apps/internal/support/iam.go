@@ -16,6 +16,8 @@ import (
 
 var ErrUnauthorized = errors.New("unauthorized")
 
+const TerminalSecretHeader = "X-Emergency-Terminal-Secret"
+
 type Role string
 
 const (
@@ -269,6 +271,8 @@ func (a *keycloakAuthenticator) Authenticate(ctx context.Context, authorization 
 
 type identityContextKey struct{}
 
+type terminalSecretContextKey struct{}
+
 func WithIdentity(ctx context.Context, identity Identity) context.Context {
 	return context.WithValue(ctx, identityContextKey{}, identity)
 }
@@ -276,4 +280,13 @@ func WithIdentity(ctx context.Context, identity Identity) context.Context {
 func IdentityFromContext(ctx context.Context) Identity {
 	identity, _ := ctx.Value(identityContextKey{}).(Identity)
 	return identity
+}
+
+func WithTerminalSecret(ctx context.Context, secret string) context.Context {
+	return context.WithValue(ctx, terminalSecretContextKey{}, secret)
+}
+
+func TerminalSecret(ctx context.Context) string {
+	secret, _ := ctx.Value(terminalSecretContextKey{}).(string)
+	return secret
 }

@@ -69,6 +69,11 @@ func (service AssignmentService) TransitionAssignment(ctx context.Context, ident
 		if err != nil {
 			return err
 		}
+		if user.Role == string(support.RoleResponder) {
+			if err := service.repo.VerifyResourceTerminalSecret(transactionContext, assignment.ResourceID, user.AgencyID, support.TerminalSecret(transactionContext)); err != nil {
+				return err
+			}
+		}
 		if err := applyAssignmentTransition(assignment, action, user.ID); err != nil {
 			return err
 		}

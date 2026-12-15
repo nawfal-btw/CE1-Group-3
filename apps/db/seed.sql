@@ -37,9 +37,12 @@ CREATE TABLE resources (
     is_operational boolean NOT NULL DEFAULT true,
     manned_by_user_id uuid REFERENCES users (id),
     attributes jsonb,
+    terminal_secret text,
     archived_at_utc timestamptz,
     created_at_utc timestamptz NOT NULL DEFAULT now(),
-    updated_at_utc timestamptz NOT NULL DEFAULT now()
+    updated_at_utc timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT resources_terminal_secret_nonblank
+        CHECK (terminal_secret IS NULL OR terminal_secret ~ '[^[:space:]]')
 );
 
 CREATE INDEX resources_agency_id_idx ON resources (agency_id);
@@ -118,10 +121,6 @@ CREATE INDEX assignments_incident_status_requested_idx
 CREATE INDEX assignments_resource_requested_idx
     ON assignments (resource_id, requested_at_utc DESC);
 
--- Keycloak uses a separate database and login on the same PostgreSQL server.
-CREATE ROLE keycloak LOGIN PASSWORD 'keycloak';
-CREATE DATABASE keycloak OWNER keycloak;
-
 INSERT INTO agencies (id, name, description, agency_type, created_at_utc, updated_at_utc) VALUES
     ('a0000000-0000-0000-0000-000000000001', 'Fire Aalborg', 'Urban fire and rescue service', 'fire', '2026-01-01 09:00:00+00', '2026-01-01 09:00:00+00'),
     ('a0000000-0000-0000-0000-000000000002', 'Region Nord EMS', 'Regional emergency medical service', 'ems', '2026-01-01 09:05:00+00', '2026-01-01 09:05:00+00'),
@@ -168,15 +167,15 @@ INSERT INTO incident_options (incident_type, priority) VALUES
 ON CONFLICT DO NOTHING;
 
 -- Resources cover available, unavailable, unmanned, nonoperational, and archived records.
-INSERT INTO resources (id, agency_id, display_name, canonical_type, is_available, is_operational, manned_by_user_id, attributes, archived_at_utc, created_at_utc, updated_at_utc) VALUES
-    ('b0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', 'Engine A1', 'fire_engine', false, true, 'e0000000-0000-0000-0000-000000000003', '{"radioCallsign":"ENGINE-A1","waterLitres":3000}', NULL, '2026-01-03 08:00:00+00', '2026-03-01 10:00:00+00'),
-    ('b0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'Ladder A2', 'ladder_truck', true, true, NULL, '{"radioCallsign":"LADDER-A2","ladderMetres":32}', NULL, '2026-01-03 08:05:00+00', '2026-01-03 08:05:00+00'),
-    ('b0000000-0000-0000-0000-000000000003', 'a0000000-0000-0000-0000-000000000002', 'Ambulance 12', 'ambulance', false, true, 'e0000000-0000-0000-0000-000000000001', '{"radioCallsign":"AMB-12","advancedLifeSupport":true}', NULL, '2026-01-03 08:10:00+00', '2026-03-01 10:05:00+00'),
-    ('b0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000002', 'Ambulance 14', 'ambulance', true, false, NULL, '{"radioCallsign":"AMB-14","maintenanceReason":"oxygen system inspection"}', NULL, '2026-01-03 08:15:00+00', '2026-02-20 09:00:00+00'),
-    ('b0000000-0000-0000-0000-000000000005', 'a0000000-0000-0000-0000-000000000003', 'Patrol Car 7', 'police_car', true, true, NULL, '{"radioCallsign":"PATROL-7"}', NULL, '2026-01-03 08:20:00+00', '2026-01-03 08:20:00+00'),
-    ('b0000000-0000-0000-0000-000000000006', 'a0000000-0000-0000-0000-000000000001', 'Retired Tanker 3', 'water_tanker', true, false, NULL, NULL, '2026-02-15 12:00:00+00', '2026-01-03 08:25:00+00', '2026-02-15 12:00:00+00'),
-    ('b0000000-0000-0000-0000-000000000007', 'a0000000-0000-0000-0000-000000000002', 'Rapid Response 2', 'rapid_response', true, true, 'e0000000-0000-0000-0000-000000000002', '{"radioCallsign":"RR-2","doctorOnBoard":true}', NULL, '2026-01-03 08:30:00+00', '2026-01-03 08:30:00+00'),
-    ('b0000000-0000-0000-0000-000000000008', 'a0000000-0000-0000-0000-000000000005', 'Skagen Rescue Boat', 'rescue_boat', true, true, NULL, '{"radioCallsign":"SKAGEN-BOAT","capacity":8}', NULL, '2026-01-03 08:35:00+00', '2026-01-03 08:35:00+00')
+INSERT INTO resources (id, agency_id, display_name, canonical_type, is_available, is_operational, manned_by_user_id, attributes, terminal_secret, archived_at_utc, created_at_utc, updated_at_utc) VALUES
+    ('b0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', 'Engine A1', 'fire_engine', false, true, 'e0000000-0000-0000-0000-000000000003', '{"radioCallsign":"ENGINE-A1","waterLitres":3000}', 'engine-a1-demo-secret', NULL, '2026-01-03 08:00:00+00', '2026-03-01 10:00:00+00'),
+    ('b0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'Ladder A2', 'ladder_truck', true, true, NULL, '{"radioCallsign":"LADDER-A2","ladderMetres":32}', 'ladder-a2-demo-secret', NULL, '2026-01-03 08:05:00+00', '2026-01-03 08:05:00+00'),
+    ('b0000000-0000-0000-0000-000000000003', 'a0000000-0000-0000-0000-000000000002', 'Ambulance 12', 'ambulance', false, true, 'e0000000-0000-0000-0000-000000000001', '{"radioCallsign":"AMB-12","advancedLifeSupport":true}', 'ambulance-12-demo-secret', NULL, '2026-01-03 08:10:00+00', '2026-03-01 10:05:00+00'),
+    ('b0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000002', 'Ambulance 14', 'ambulance', true, false, NULL, '{"radioCallsign":"AMB-14","maintenanceReason":"oxygen system inspection"}', 'ambulance-14-demo-secret', NULL, '2026-01-03 08:15:00+00', '2026-02-20 09:00:00+00'),
+    ('b0000000-0000-0000-0000-000000000005', 'a0000000-0000-0000-0000-000000000003', 'Patrol Car 7', 'police_car', true, true, NULL, '{"radioCallsign":"PATROL-7"}', 'patrol-7-demo-secret', NULL, '2026-01-03 08:20:00+00', '2026-01-03 08:20:00+00'),
+    ('b0000000-0000-0000-0000-000000000006', 'a0000000-0000-0000-0000-000000000001', 'Retired Tanker 3', 'water_tanker', true, false, NULL, NULL, 'tanker-3-demo-secret', '2026-02-15 12:00:00+00', '2026-01-03 08:25:00+00', '2026-02-15 12:00:00+00'),
+    ('b0000000-0000-0000-0000-000000000007', 'a0000000-0000-0000-0000-000000000002', 'Rapid Response 2', 'rapid_response', true, true, 'e0000000-0000-0000-0000-000000000002', '{"radioCallsign":"RR-2","doctorOnBoard":true}', 'rapid-response-2-demo-secret', NULL, '2026-01-03 08:30:00+00', '2026-01-03 08:30:00+00'),
+    ('b0000000-0000-0000-0000-000000000008', 'a0000000-0000-0000-0000-000000000005', 'Skagen Rescue Boat', 'rescue_boat', true, true, NULL, '{"radioCallsign":"SKAGEN-BOAT","capacity":8}', 'skagen-boat-demo-secret', NULL, '2026-01-03 08:35:00+00', '2026-01-03 08:35:00+00')
 ON CONFLICT (id) DO UPDATE SET
     agency_id = EXCLUDED.agency_id,
     display_name = EXCLUDED.display_name,
@@ -185,6 +184,7 @@ ON CONFLICT (id) DO UPDATE SET
     is_operational = EXCLUDED.is_operational,
     manned_by_user_id = EXCLUDED.manned_by_user_id,
     attributes = EXCLUDED.attributes,
+    terminal_secret = EXCLUDED.terminal_secret,
     archived_at_utc = EXCLUDED.archived_at_utc,
     updated_at_utc = EXCLUDED.updated_at_utc;
 

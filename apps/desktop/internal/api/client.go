@@ -15,9 +15,10 @@ import (
 
 type TokenSource func(context.Context) (string, error)
 type Client struct {
-	baseURL string
-	http    *http.Client
-	token   TokenSource
+	baseURL        string
+	http           *http.Client
+	token          TokenSource
+	terminalSecret string
 }
 
 type IncidentEvent struct {
@@ -38,8 +39,8 @@ func (c *Client) Request(ctx context.Context, method, path string, query url.Val
 	return result, nil
 }
 
-func New(baseURL string, token TokenSource) *Client {
-	return &Client{strings.TrimRight(baseURL, "/"), http.DefaultClient, token}
+func New(baseURL string, token TokenSource, terminalSecret string) *Client {
+	return &Client{baseURL: strings.TrimRight(baseURL, "/"), http: http.DefaultClient, token: token, terminalSecret: terminalSecret}
 }
 func (c *Client) Profile(x context.Context) (domain.Profile, error) {
 	var v domain.Profile
@@ -212,6 +213,9 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 		return e
 	}
 	r.Header.Set("Authorization", "Bearer "+t)
+	if c.vehicleRequest(method, path) && c.terminalSecret != "" {
+		r.Header.Set("X-Emergency-Terminal-Secret", c.terminalSecret)
+	}
 	res, e := c.http.Do(r)
 	if e != nil {
 		return e
@@ -233,4 +237,11 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 		}
 	}
 	return nil
+}
+
+func (c *Client) vehicleRequest(method, path string) bool {
+	if (method == http.MethodPut || method == http.MethodDelete) && strings.HasPrefix(path, "/ops/resources/") && strings.HasSuffix(path, "/manning") {
+		return true
+	}
+	return method == http.MethodPost && strings.HasPrefix(path, "/ops/assignments/") && strings.HasSuffix(path, "/transition")
 }
