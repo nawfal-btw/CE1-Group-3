@@ -1,5 +1,125 @@
--- Local development fixtures. IDs and timestamps are deterministic so requests can refer to
--- records directly. Every statement is rerunnable.
+-- PoC database bootstrap and local development fixtures. The file is intended
+-- to run once when the PostgreSQL data volume is initialized.
+
+-- This file is the complete fresh-database bootstrap for the PoC. PostgreSQL
+-- executes it once when the data volume is initialized.
+CREATE TYPE incident_status AS ENUM ('open', 'in_progress', 'resolved', 'cancelled', 'closed');
+CREATE TYPE assignment_status AS ENUM ('requested', 'accepted', 'rejected', 'cancelled', 'completed', 'freed');
+
+CREATE TABLE agencies (
+    id uuid PRIMARY KEY,
+    name text NOT NULL,
+    description text,
+    agency_type text NOT NULL,
+    created_at_utc timestamptz NOT NULL DEFAULT now(),
+    updated_at_utc timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE users (
+    id uuid PRIMARY KEY,
+    agency_id uuid NOT NULL REFERENCES agencies (id),
+    name text NOT NULL,
+    role text NOT NULL CHECK (role IN ('dispatcher', 'responder', 'call_taker', 'site_administrator')),
+    archived_at_utc timestamptz,
+    created_at_utc timestamptz NOT NULL DEFAULT now(),
+    updated_at_utc timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX users_agency_id_idx ON users (agency_id);
+
+CREATE TABLE resources (
+    id uuid PRIMARY KEY,
+    agency_id uuid NOT NULL REFERENCES agencies (id),
+    display_name text NOT NULL,
+    canonical_type text NOT NULL,
+    is_available boolean NOT NULL DEFAULT true,
+    is_operational boolean NOT NULL DEFAULT true,
+    manned_by_user_id uuid REFERENCES users (id),
+    attributes jsonb,
+    archived_at_utc timestamptz,
+    created_at_utc timestamptz NOT NULL DEFAULT now(),
+    updated_at_utc timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX resources_agency_id_idx ON resources (agency_id);
+CREATE UNIQUE INDEX resources_one_manned_terminal_per_user_idx
+    ON resources (manned_by_user_id) WHERE manned_by_user_id IS NOT NULL;
+
+CREATE TABLE resource_locations (
+    resource_id uuid PRIMARY KEY REFERENCES resources (id) ON DELETE CASCADE,
+    latitude double precision NOT NULL,
+    longitude double precision NOT NULL,
+    recorded_at_utc timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT resource_locations_latitude_valid CHECK (latitude BETWEEN -90 AND 90),
+    CONSTRAINT resource_locations_longitude_valid CHECK (longitude BETWEEN -180 AND 180)
+);
+
+CREATE TABLE incidents (
+    id uuid PRIMARY KEY,
+    owner_user_id uuid NOT NULL REFERENCES users (id),
+    owner_agency_id uuid NOT NULL REFERENCES agencies (id),
+    created_by_user_id uuid NOT NULL REFERENCES users (id),
+    status incident_status NOT NULL DEFAULT 'open',
+    incident_type text NOT NULL,
+    priority text NOT NULL,
+    description text,
+    latitude double precision,
+    longitude double precision,
+    address text,
+    location_description text,
+    created_at_utc timestamptz NOT NULL DEFAULT now(),
+    updated_at_utc timestamptz NOT NULL DEFAULT now(),
+    resolved_at_utc timestamptz,
+    cancelled_at_utc timestamptz,
+    closed_at_utc timestamptz,
+    version bigint NOT NULL DEFAULT 1,
+    CONSTRAINT incidents_gis_pair CHECK ((latitude IS NULL) = (longitude IS NULL))
+);
+
+CREATE TABLE incident_options (
+    incident_type text,
+    priority text,
+    CONSTRAINT incident_options_one_value CHECK ((incident_type IS NULL) <> (priority IS NULL))
+);
+
+CREATE UNIQUE INDEX incident_options_type_unique_idx
+    ON incident_options (incident_type) WHERE incident_type IS NOT NULL;
+CREATE UNIQUE INDEX incident_options_priority_unique_idx
+    ON incident_options (priority) WHERE priority IS NOT NULL;
+CREATE INDEX incidents_owner_status_created_idx
+    ON incidents (owner_agency_id, status, created_at_utc DESC);
+
+CREATE TABLE assignments (
+    id uuid PRIMARY KEY,
+    incident_id uuid NOT NULL REFERENCES incidents (id),
+    resource_id uuid NOT NULL REFERENCES resources (id),
+    requested_by_user_id uuid NOT NULL REFERENCES users (id),
+    status assignment_status NOT NULL DEFAULT 'requested',
+    requested_at_utc timestamptz NOT NULL DEFAULT now(),
+    accepted_by_user_id uuid REFERENCES users (id),
+    accepted_at_utc timestamptz,
+    rejected_by_user_id uuid REFERENCES users (id),
+    rejected_at_utc timestamptz,
+    cancelled_by_user_id uuid REFERENCES users (id),
+    cancelled_at_utc timestamptz,
+    completed_by_user_id uuid REFERENCES users (id),
+    completed_at_utc timestamptz,
+    freed_by_user_id uuid REFERENCES users (id),
+    freed_at_utc timestamptz,
+    request_note text
+);
+
+CREATE UNIQUE INDEX assignments_one_active_resource_idx
+    ON assignments (resource_id)
+    WHERE status IN ('requested'::assignment_status, 'accepted'::assignment_status);
+CREATE INDEX assignments_incident_status_requested_idx
+    ON assignments (incident_id, status, requested_at_utc DESC);
+CREATE INDEX assignments_resource_requested_idx
+    ON assignments (resource_id, requested_at_utc DESC);
+
+-- Keycloak uses a separate database and login on the same PostgreSQL server.
+CREATE ROLE keycloak LOGIN PASSWORD 'keycloak';
+CREATE DATABASE keycloak OWNER keycloak;
 
 INSERT INTO agencies (id, name, description, agency_type, created_at_utc, updated_at_utc) VALUES
     ('a0000000-0000-0000-0000-000000000001', 'Fire Aalborg', 'Urban fire and rescue service', 'fire', '2026-01-01 09:00:00+00', '2026-01-01 09:00:00+00'),

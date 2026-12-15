@@ -12,10 +12,10 @@ import (
 )
 
 type Location struct {
-	Latitude            *float64 `json:"Latitude"`
-	Longitude           *float64 `json:"Longitude"`
-	Address             *string  `json:"Address"`
-	LocationDescription *string  `json:"LocationDescription"`
+	Latitude            *float64 `json:"latitude"`
+	Longitude           *float64 `json:"longitude"`
+	Address             *string  `json:"address"`
+	LocationDescription *string  `json:"locationDescription"`
 }
 
 type PatchLocation struct {
@@ -24,21 +24,21 @@ type PatchLocation struct {
 }
 
 type Incident struct {
-	ID              uuid.UUID  `json:"ID"`
-	OwnerUserID     uuid.UUID  `json:"OwnerUserID"`
-	OwnerAgencyID   uuid.UUID  `json:"OwnerAgencyID"`
-	CreatedByUserID uuid.UUID  `json:"CreatedByUserID"`
+	ID              uuid.UUID  `json:"id"`
+	OwnerUserID     uuid.UUID  `json:"ownerUserId"`
+	OwnerAgencyID   uuid.UUID  `json:"ownerAgencyId"`
+	CreatedByUserID uuid.UUID  `json:"createdByUserId"`
 	Status          string     `json:"status"`
 	Type            string     `json:"type"`
 	Priority        string     `json:"priority"`
 	Description     *string    `json:"description"`
 	Location        Location   `json:"location"`
-	CreatedAtUTC    time.Time  `json:"CreatedAtUTC"`
-	UpdatedAtUTC    time.Time  `json:"UpdatedAtUTC"`
-	ResolvedAtUTC   *time.Time `json:"ResolvedAtUTC"`
-	CancelledAtUTC  *time.Time `json:"CancelledAtUTC"`
-	ClosedAtUTC     *time.Time `json:"ClosedAtUTC"`
-	Version         int64      `json:"Version"`
+	CreatedAtUTC    time.Time  `json:"createdAtUtc"`
+	UpdatedAtUTC    time.Time  `json:"updatedAtUtc"`
+	ResolvedAtUTC   *time.Time `json:"resolvedAtUtc"`
+	CancelledAtUTC  *time.Time `json:"cancelledAtUtc"`
+	ClosedAtUTC     *time.Time `json:"closedAtUtc"`
+	Version         int64      `json:"version"`
 }
 
 type CreateIncident struct {

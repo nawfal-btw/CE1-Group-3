@@ -220,7 +220,7 @@ func (h SiteAdminHandler) setResourceOperationalStatus(w http.ResponseWriter, r 
 func (h SiteAdminHandler) archiveResource(w http.ResponseWriter, r *http.Request) {
 	h.setResourceArchived(w, r, true)
 }
-func (h SiteAdminHandler) rerepoResource(w http.ResponseWriter, r *http.Request) {
+func (h SiteAdminHandler) restoreResource(w http.ResponseWriter, r *http.Request) {
 	h.setResourceArchived(w, r, false)
 }
 func (h SiteAdminHandler) setResourceArchived(w http.ResponseWriter, r *http.Request, archived bool) {
@@ -344,7 +344,7 @@ func (h SiteAdminHandler) patchOperator(w http.ResponseWriter, r *http.Request) 
 func (h SiteAdminHandler) archiveOperator(w http.ResponseWriter, r *http.Request) {
 	h.setOperatorArchived(w, r, true)
 }
-func (h SiteAdminHandler) rerepoOperator(w http.ResponseWriter, r *http.Request) {
+func (h SiteAdminHandler) restoreOperator(w http.ResponseWriter, r *http.Request) {
 	h.setOperatorArchived(w, r, false)
 }
 func (h SiteAdminHandler) setOperatorArchived(w http.ResponseWriter, r *http.Request, archived bool) {

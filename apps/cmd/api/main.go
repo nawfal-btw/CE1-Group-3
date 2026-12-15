@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -12,7 +13,6 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/metric/noop"
 	"go.opentelemetry.io/otel/trace"
 
 	application "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
@@ -63,7 +63,6 @@ func main() {
 
 	// should use real attributes not `nil`
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	tracer := otel.Tracer("incident-api")
 	// Concrete persistence and authorization adapters are composed here once
 	// their infrastructure configuration is available.
 	db, err := setupDB(config)
@@ -78,10 +77,20 @@ func main() {
 	}
 	defer sqlDB.Close()
 
-	// The global provider can be replaced with any SDK/exporter during deployment;
-	// handlers and services depend only on the OpenTelemetry API.
-	otel.SetMeterProvider(noop.NewMeterProvider())
-	handler, err := setupHandler(db, logger, tracer, config)
+	observability, err := support.InitObservability(context.Background(), logger)
+	if err != nil {
+		logger.Warn("observability initialization failed", "error", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := observability.Shutdown(ctx); err != nil {
+			logger.Warn("observability shutdown failed", "error", err)
+		}
+	}()
+
+	tracer := otel.Tracer("incident-api")
+	handler, err := setupHandler(db, logger, tracer, observability.Metrics(), config)
 	if err != nil {
 		logger.Error(err.Error())
 		os.Exit(1)
@@ -100,17 +109,13 @@ func main() {
 		ErrorLog:     slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
 	logger.Info("server starting...", "addr", server.Addr, "env", config.env)
-	err = server.ListenAndServe()
-	logger.Error("server stopped", "error", err)
-	os.Exit(1)
+	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		logger.Error("server stopped", "error", err)
+	}
 
 }
 
-func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, config config) (*transport.Handler, error) {
-	metrics, err := support.NewMetrics(otel.Meter("incident-api/http"))
-	if err != nil {
-		return nil, fmt.Errorf("initialize HTTP metrics: %w", err)
-	}
+func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, metrics *support.HTTPMetrics, config config) (*transport.Handler, error) {
 	authenticator, err := support.NewKeycloakAuthenticator(context.Background(), support.KeycloakConfig{
 		IssuerURL: config.keycloak.issuerURL,
 		JWKSURL:   config.keycloak.jwksURL,

@@ -11,23 +11,23 @@ import (
 )
 
 type Assignment struct {
-	ID                uuid.UUID  `json:"ID"`
-	IncidentID        uuid.UUID  `json:"IncidentID"`
-	ResourceID        uuid.UUID  `json:"ResourceID"`
-	ResourceAgencyID  uuid.UUID  `json:"ResourceAgencyID"`
+	ID                uuid.UUID  `json:"id"`
+	IncidentID        uuid.UUID  `json:"incidentId"`
+	ResourceID        uuid.UUID  `json:"resourceId"`
+	ResourceAgencyID  uuid.UUID  `json:"resourceAgencyId"`
 	Status            string     `json:"status"`
-	RequestedByUserID uuid.UUID  `json:"RequestedByUserID"`
-	RequestedAtUTC    time.Time  `json:"RequestedAtUTC"`
-	AcceptedByUserID  *uuid.UUID `json:"AcceptedByUserID"`
-	AcceptedAtUTC     *time.Time `json:"AcceptedAtUTC"`
-	RejectedByUserID  *uuid.UUID `json:"RejectedByUserID"`
-	RejectedAtUTC     *time.Time `json:"RejectedAtUTC"`
-	CancelledByUserID *uuid.UUID `json:"CancelledByUserID"`
-	CancelledAtUTC    *time.Time `json:"CancelledAtUTC"`
-	CompletedByUserID *uuid.UUID `json:"CompletedByUserID"`
-	CompletedAtUTC    *time.Time `json:"CompletedAtUTC"`
-	FreedByUserID     *uuid.UUID `json:"FreedByUserID"`
-	FreedAtUTC        *time.Time `json:"FreedAtUTC"`
+	RequestedByUserID uuid.UUID  `json:"requestedByUserId"`
+	RequestedAtUTC    time.Time  `json:"requestedAtUtc"`
+	AcceptedByUserID  *uuid.UUID `json:"acceptedByUserId"`
+	AcceptedAtUTC     *time.Time `json:"acceptedAtUtc"`
+	RejectedByUserID  *uuid.UUID `json:"rejectedByUserId"`
+	RejectedAtUTC     *time.Time `json:"rejectedAtUtc"`
+	CancelledByUserID *uuid.UUID `json:"cancelledByUserId"`
+	CancelledAtUTC    *time.Time `json:"cancelledAtUtc"`
+	CompletedByUserID *uuid.UUID `json:"completedByUserId"`
+	CompletedAtUTC    *time.Time `json:"completedAtUtc"`
+	FreedByUserID     *uuid.UUID `json:"freedByUserId"`
+	FreedAtUTC        *time.Time `json:"freedAtUtc"`
 	RequestNote       *string    `json:"requestNote"`
 }
 

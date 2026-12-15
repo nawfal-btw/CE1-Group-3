@@ -11,6 +11,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -38,8 +40,8 @@ type responseRecorder struct {
 func (w *responseRecorder) WriteHeader(status int) {
 	if w.status == 0 {
 		w.status = status
+		w.ResponseWriter.WriteHeader(status)
 	}
-	w.ResponseWriter.WriteHeader(status)
 }
 
 func (w *responseRecorder) Write(data []byte) (int, error) {
@@ -54,6 +56,10 @@ func (w *responseRecorder) finalStatus() int {
 		return http.StatusOK
 	}
 	return w.status
+}
+
+func (w *responseRecorder) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
 
 func NewHandler(
@@ -138,7 +144,7 @@ func siteAdminRoutes(mux *http.ServeMux, h Handler) {
 	mux.HandleFunc("PATCH /api/v1/site-admin/agency/resources/{resourceId}", h.siteAdminHandler.patchResource)
 	mux.HandleFunc("POST /api/v1/site-admin/agency/resources/{resourceId}/operational-status", h.siteAdminHandler.setResourceOperationalStatus)
 	mux.HandleFunc("POST /api/v1/site-admin/agency/resources/{resourceId}/archive", h.siteAdminHandler.archiveResource)
-	mux.HandleFunc("POST /api/v1/site-admin/agency/resources/{resourceId}/rerepo", h.siteAdminHandler.rerepoResource)
+	mux.HandleFunc("POST /api/v1/site-admin/agency/resources/{resourceId}/restore", h.siteAdminHandler.restoreResource)
 
 	// Agency operators
 	mux.HandleFunc("GET /api/v1/site-admin/agency/operators", h.siteAdminHandler.listOperators)
@@ -147,7 +153,7 @@ func siteAdminRoutes(mux *http.ServeMux, h Handler) {
 	mux.HandleFunc("GET /api/v1/site-admin/agency/operators/{operatorId}", h.siteAdminHandler.getOperator)
 	mux.HandleFunc("PATCH /api/v1/site-admin/agency/operators/{operatorId}", h.siteAdminHandler.patchOperator)
 	mux.HandleFunc("POST /api/v1/site-admin/agency/operators/{operatorId}/archive", h.siteAdminHandler.archiveOperator)
-	mux.HandleFunc("POST /api/v1/site-admin/agency/operators/{operatorId}/rerepo", h.siteAdminHandler.rerepoOperator)
+	mux.HandleFunc("POST /api/v1/site-admin/agency/operators/{operatorId}/restore", h.siteAdminHandler.restoreOperator)
 }
 
 // meResponse is GET /api/v1/me: identity claims plus the current user and agency profile.
@@ -192,10 +198,22 @@ func (h Handler) observabilityMiddleware(next http.Handler) http.Handler {
 		}
 		status := recorder.finalStatus()
 		duration := time.Since(start)
+		span.SetName(r.Method + " " + route)
+		span.SetAttributes(
+			attribute.String("http.route", route),
+			attribute.Int("http.response.status_code", status),
+		)
+		if status >= http.StatusInternalServerError {
+			span.SetStatus(codes.Error, "request failed")
+		}
 		span.End()
 		h.metrics.Complete(ctx, route, status, duration)
 		if status >= http.StatusBadRequest {
-			h.logger.WarnContext(ctx, "HTTP request failed", "status", status, "duration_ms", duration.Milliseconds(), "route", route)
+			attributes := []any{"status", status, "duration_ms", duration.Milliseconds(), "route", route}
+			if spanContext := span.SpanContext(); spanContext.IsValid() {
+				attributes = append(attributes, "trace_id", spanContext.TraceID().String())
+			}
+			h.logger.WarnContext(ctx, "HTTP request failed", attributes...)
 		}
 	})
 }
