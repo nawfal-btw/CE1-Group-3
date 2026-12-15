@@ -72,6 +72,8 @@ func operationRoutes(mux *http.ServeMux, h Handler) {
 	mux.HandleFunc("GET /api/v1/ops/incidents", h.incidentHandler.listIncidents)
 	mux.HandleFunc("POST /api/v1/ops/incidents", h.incidentHandler.createIncident)
 
+	// SSE before {incidentID} so "stream" is not parsed as an incident UUID.
+	mux.HandleFunc("GET /api/v1/ops/incidents/stream", h.incidentHandler.streamIncidents)
 	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentID}", h.incidentHandler.getIncident)
 	mux.HandleFunc("PATCH /api/v1/ops/incidents/{incidentID}", h.incidentHandler.patchIncident)
 

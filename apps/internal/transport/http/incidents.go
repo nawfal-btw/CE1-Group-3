@@ -2,7 +2,9 @@ package http
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -395,5 +397,52 @@ func toIncidentResponse(incident *application.IncidentResult) incidentResponse {
 			Address:             incident.Location.Address.Value,
 			LocationDescription: incident.Location.LocationDescription.Value,
 		},
+	}
+}
+
+func (h IncidentHandler) streamIncidents(w http.ResponseWriter, r *http.Request) {
+	ctx, span := support.AddMetadataToReq(r, h.tracer, "transport.StreamIncidents")
+	var err error
+	defer func() { support.EndSpan(span, err) }()
+	r = r.WithContext(ctx)
+
+	identity, ok := support.IdentityFromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "authentication required"})
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "streaming unsupported"})
+		return
+	}
+
+	ch, unsubscribe, err := h.incidentService.SubscribeIncident(r.Context(), identity)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	defer unsubscribe()
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	flusher.Flush()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case incident, open := <-ch:
+			if !open {
+				return
+			}
+			payload, err := json.Marshal(toIncidentResponse(&incident))
+			if err != nil {
+				return
+			}
+			fmt.Fprintf(w, "data: %s\n\n", payload)
+			flusher.Flush()
+		}
 	}
 }

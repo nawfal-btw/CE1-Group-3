@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -93,12 +94,22 @@ type Location struct {
 	LocationDescription Option[string]
 }
 
+type incidentSubscriber struct {
+	ch       chan IncidentResult
+	userID   uuid.UUID
+	agencyID uuid.UUID
+	role     support.Role
+}
+
 type IncidentService struct {
+	mu                 sync.RWMutex
+	subscribers        map[chan IncidentResult]*incidentSubscriber
 	incidentRepository IncidentRepository
 	userRepository     UserRepository
 	logger             *slog.Logger
 	tracer             trace.Tracer
 }
+
 type IncidentRepository interface {
 	GetIncident(context.Context, domain.IncidentID, domain.IncidentVisibilityScope) (*domain.Incident, error)
 	ListIncidents(context.Context, domain.ListIncidentsDom) ([]*domain.Incident, *domain.IncidentCursor, error)
@@ -137,11 +148,12 @@ func NewIncidentService(incidentRepository IncidentRepository, userRepository Us
 	return &IncidentService{
 		incidentRepository: incidentRepository,
 		userRepository:     userRepository,
+		subscribers:        make(map[chan IncidentResult]*incidentSubscriber),
 		logger:             logger.With("layer", "application"),
 		tracer:             tracer}
 }
 
-func (s IncidentService) CreateIncident(ctx context.Context, identity support.Identity, createIncidentCmd CreateIncidentCommand) (_ *IncidentResult, err error) {
+func (s *IncidentService) CreateIncident(ctx context.Context, identity support.Identity, createIncidentCmd CreateIncidentCommand) (_ *IncidentResult, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.CreateIncident")
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
@@ -189,11 +201,12 @@ func (s IncidentService) CreateIncident(ctx context.Context, identity support.Id
 		return nil, err
 	}
 	incidentResponse := fromDomainIncident(incidentDom)
+	s.publish(*incidentResponse)
 	return incidentResponse, nil
 
 }
 
-func (s IncidentService) PatchIncident(ctx context.Context, identity support.Identity, patchIncidentCmd PatchIncidentCommand) (_ *IncidentResult, err error) {
+func (s *IncidentService) PatchIncident(ctx context.Context, identity support.Identity, patchIncidentCmd PatchIncidentCommand) (_ *IncidentResult, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.PatchIncident")
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
@@ -240,7 +253,9 @@ func (s IncidentService) PatchIncident(ctx context.Context, identity support.Ide
 		s.logger.ErrorContext(ctx, "incident not found", "incident_id", patchIncidentCmd.ID, "error", err)
 		return nil, err
 	}
-	return fromDomainIncident(incidentDom), nil
+	result := fromDomainIncident(incidentDom)
+	s.publish(*result)
+	return result, nil
 }
 
 func (s IncidentService) GetIncident(ctx context.Context, identity support.Identity, id uuid.UUID) (result *IncidentResult, err error) {
@@ -262,19 +277,19 @@ func (s IncidentService) GetIncident(ctx context.Context, identity support.Ident
 	return fromDomainIncident(incident), nil
 }
 
-func (s IncidentService) ResolveIncident(ctx context.Context, identity support.Identity, command ResolveIncidentCommand) (*IncidentResult, error) {
+func (s *IncidentService) ResolveIncident(ctx context.Context, identity support.Identity, command ResolveIncidentCommand) (*IncidentResult, error) {
 	return s.transitionIncident(ctx, identity, command.ID, support.ActionResolveIncident, domain.IncidentActionResolve)
 }
 
-func (s IncidentService) CancelIncident(ctx context.Context, identity support.Identity, command CancelIncidentCommand) (*IncidentResult, error) {
+func (s *IncidentService) CancelIncident(ctx context.Context, identity support.Identity, command CancelIncidentCommand) (*IncidentResult, error) {
 	return s.transitionIncident(ctx, identity, command.ID, support.ActionCancelIncident, domain.IncidentActionCancel)
 }
 
-func (s IncidentService) CloseIncident(ctx context.Context, identity support.Identity, command CloseIncidentCommand) (*IncidentResult, error) {
+func (s *IncidentService) CloseIncident(ctx context.Context, identity support.Identity, command CloseIncidentCommand) (*IncidentResult, error) {
 	return s.transitionIncident(ctx, identity, command.ID, support.ActionCloseIncident, domain.IncidentActionClose)
 }
 
-func (s IncidentService) transitionIncident(ctx context.Context, identity support.Identity, id uuid.UUID, authorizationAction support.Action, transitionAction domain.IncidentAction) (_ *IncidentResult, err error) {
+func (s *IncidentService) transitionIncident(ctx context.Context, identity support.Identity, id uuid.UUID, authorizationAction support.Action, transitionAction domain.IncidentAction) (_ *IncidentResult, err error) {
 	ctx, span := s.tracer.Start(ctx, "application.TransitionIncident")
 	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
 
@@ -296,7 +311,9 @@ func (s IncidentService) transitionIncident(ctx context.Context, identity suppor
 	if err != nil {
 		return nil, err
 	}
-	return fromDomainIncident(transitioned), nil
+	result := fromDomainIncident(transitioned)
+	s.publish(*result)
+	return result, nil
 }
 
 func (s IncidentService) ListIncidents(ctx context.Context, identity support.Identity, input ListIncidentsCommand) (_ *ListIncidentsResult, err error) {
@@ -504,4 +521,62 @@ func fromDomainOption[Domain, Output any](option domain.Option[Domain], convert 
 		result.Value = &value
 	}
 	return result
+}
+
+func (s *IncidentService) SubscribeIncident(ctx context.Context, identity support.Identity) (<-chan IncidentResult, func(), error) {
+	user, err := loadUser(ctx, s.userRepository, identity)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	ch := make(chan IncidentResult, 16)
+	sub := &incidentSubscriber{
+		ch:       ch,
+		userID:   user.ID,
+		agencyID: user.AgencyID,
+		role:     support.Role(user.Role),
+	}
+
+	s.mu.Lock()
+	s.subscribers[ch] = sub
+	s.mu.Unlock()
+
+	unsubscribe := func() {
+		s.mu.Lock()
+		delete(s.subscribers, ch)
+		s.mu.Unlock()
+		// Do not close(ch): publish may still race a send; stream exits via request context.
+	}
+
+	return ch, unsubscribe, nil
+}
+
+func incidentVisibleToSubscriber(result IncidentResult, sub *incidentSubscriber) bool {
+	switch sub.role {
+	case support.RoleDispatcher, support.RoleCallTaker:
+		return result.OwnerAgencyID == sub.agencyID
+	case support.RoleResponder:
+		return result.OwnerUserID == sub.userID
+	default:
+		return false
+	}
+}
+
+func (s *IncidentService) publish(result IncidentResult) {
+	s.mu.RLock()
+	subs := make([]*incidentSubscriber, 0, len(s.subscribers))
+	for _, sub := range s.subscribers {
+		if incidentVisibleToSubscriber(result, sub) {
+			subs = append(subs, sub)
+		}
+	}
+	s.mu.RUnlock()
+
+	for _, sub := range subs {
+		select {
+		case sub.ch <- result:
+		default:
+			// Slow subscriber: skip so writes are not blocked.
+		}
+	}
 }
