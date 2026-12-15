@@ -35,8 +35,6 @@ const (
 	ActionCreateIncident          Action = "create_incident"
 	ActionEditIncident            Action = "edit_incident"
 	ActionRequestAssignment       Action = "request_assignment"
-	ActionReadIncidents           Action = "read_incidents"
-	ActionReadAssignments         Action = "read_assignments"
 	ActionReadResourceCatalogue   Action = "read_resource_catalogue"
 	ActionReadDispatcherDirectory Action = "read_dispatcher_directory"
 	ActionManResource             Action = "man_resource"
@@ -50,14 +48,6 @@ func Authorize(role Role, action Action) error {
 		}
 	case ActionEditIncident, ActionRequestAssignment:
 		if role == RoleDispatcher {
-			return nil
-		}
-	case ActionReadIncidents:
-		if role == RoleDispatcher || role == RoleCallTaker || role == RoleResponder {
-			return nil
-		}
-	case ActionReadAssignments:
-		if role == RoleDispatcher || role == RoleResponder {
 			return nil
 		}
 	case ActionReadResourceCatalogue:

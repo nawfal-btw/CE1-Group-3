@@ -14,6 +14,7 @@ import (
 
 type AssignmentHandler struct {
 	assignmentService *application.AssignmentService
+	repo              *postgres.Repo
 }
 type requestAssignmentRequest struct {
 	ResourceID  uuid.UUID      `json:"resourceId"`
@@ -23,8 +24,8 @@ type assignmentTransitionRequest struct {
 	Action string `json:"action"`
 }
 
-func NewAssignmentHandler(assignmentService *application.AssignmentService) *AssignmentHandler {
-	return &AssignmentHandler{assignmentService: assignmentService}
+func NewAssignmentHandler(assignmentService *application.AssignmentService, repo *postgres.Repo) *AssignmentHandler {
+	return &AssignmentHandler{assignmentService: assignmentService, repo: repo}
 }
 
 func (h AssignmentHandler) requestAssignment(w http.ResponseWriter, r *http.Request) {
@@ -51,13 +52,12 @@ func (h AssignmentHandler) requestAssignment(w http.ResponseWriter, r *http.Requ
 
 func (h AssignmentHandler) getAssignment(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	identity := support.IdentityFromContext(r.Context())
 	id, err := pathUUID(r, "assignmentId")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	assignment, err := h.assignmentService.GetAssignment(ctx, identity, id)
+	assignment, err := h.repo.GetAssignment(ctx, id)
 	if err != nil {
 		status, err := mapError(err)
 		writeError(w, status, err)
@@ -87,13 +87,18 @@ func (h AssignmentHandler) transitionAssignment(w http.ResponseWriter, r *http.R
 	writeJSON(w, http.StatusOK, assignment)
 }
 
-func (h AssignmentHandler) listAssignments(w http.ResponseWriter, r *http.Request) {
-	incidentID, resourceID, agencyID, statuses, err := assignmentListCommand(r)
+func (h AssignmentHandler) listOwnedAssignments(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	identity := support.IdentityFromContext(ctx)
+	assignments, err := h.repo.ListOwnedAssignments(ctx, identity.SubjectID)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
-	h.writeAssignments(w, r, incidentID, resourceID, agencyID, statuses)
+	writeJSON(w, http.StatusOK, struct {
+		Assignments []*postgres.Assignment `json:"assignments"`
+	}{assignments})
 }
 
 func (h AssignmentHandler) listIncidentAssignments(w http.ResponseWriter, r *http.Request) {
@@ -111,7 +116,8 @@ func (h AssignmentHandler) listIncidentAssignments(w http.ResponseWriter, r *htt
 }
 
 func (h AssignmentHandler) writeAssignments(w http.ResponseWriter, r *http.Request, incidentID, resourceID, agencyID *uuid.UUID, statuses []string) {
-	assignments, err := h.assignmentService.ListAssignments(r.Context(), support.IdentityFromContext(r.Context()), incidentID, resourceID, agencyID, statuses)
+	filter := postgres.ListAssignmentsFilter{IncidentID: incidentID, ResourceID: resourceID, AgencyID: agencyID, Statuses: statuses}
+	assignments, err := h.repo.ListAssignments(r.Context(), filter)
 	if err != nil {
 		status, err := mapError(err)
 		writeError(w, status, err)

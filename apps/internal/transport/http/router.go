@@ -94,7 +94,8 @@ func (h Handler) Routes() http.Handler {
 
 func operationRoutes(mux *http.ServeMux, h Handler) {
 	// Incidents
-	mux.HandleFunc("GET /api/v1/ops/incidents", h.incidentHandler.listIncidents)
+	mux.HandleFunc("GET /api/v1/ops/incidents/owned", h.incidentHandler.listOwnedIncidents)
+	mux.HandleFunc("GET /api/v1/ops/incidents/assigned", h.incidentHandler.listAssignedIncidents)
 	mux.HandleFunc("POST /api/v1/ops/incidents", h.incidentHandler.createIncident)
 	mux.HandleFunc("GET /api/v1/ops/incidents/stream", h.incidentHandler.streamOwnedIncidents)
 
@@ -107,7 +108,7 @@ func operationRoutes(mux *http.ServeMux, h Handler) {
 	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/assignments", h.assignmentHandler.requestAssignment)
 
 	// Assignments
-	mux.HandleFunc("GET /api/v1/ops/assignments", h.assignmentHandler.listAssignments)
+	mux.HandleFunc("GET /api/v1/ops/assignments/owned", h.assignmentHandler.listOwnedAssignments)
 	mux.HandleFunc("GET /api/v1/ops/assignments/{assignmentId}", h.assignmentHandler.getAssignment)
 
 	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/transition", h.assignmentHandler.transitionAssignment)

@@ -70,7 +70,7 @@ func main() {
 	}
 	defer sqlDB.Close()
 
-	observability, err := support.InitObservability(context.Background(), logger)
+	observability, err := support.InitObservability(context.Background(), logger, config.metricsPort)
 	if err != nil {
 		logger.Warn("observability initialization failed", "error", err)
 	}
@@ -115,9 +115,9 @@ func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, metrics
 	}
 	repository := repository.NewRepository(db, logger, tracer)
 	incidentService := application.NewIncidentService(repository)
-	incidentHandler := transport.NewIncidentHandler(incidentService)
+	incidentHandler := transport.NewIncidentHandler(incidentService, repository)
 	assignmentService := application.NewAssignmentService(repository, incidentService)
-	assignmentHandler := transport.NewAssignmentHandler(assignmentService)
+	assignmentHandler := transport.NewAssignmentHandler(assignmentService, repository)
 
 	operatorHandler := transport.NewOperatorHandler(repository)
 	resourceHandler := transport.NewResourceHandler(repository)

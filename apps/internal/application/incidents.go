@@ -2,7 +2,6 @@ package application
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -19,14 +18,10 @@ type IncidentService struct {
 
 type IncidentNotification struct {
 	IncidentID uuid.UUID
-	Revoked    bool
 }
 
 type incidentSubscriber struct {
 	ch         chan IncidentNotification
-	userID     uuid.UUID
-	agencyID   uuid.UUID
-	role       support.Role
 	incidentID uuid.UUID
 }
 
@@ -91,7 +86,7 @@ func (service IncidentService) PatchIncident(ctx context.Context, identity suppo
 	if err = support.Authorize(support.Role(user.Role), support.ActionEditIncident); err != nil {
 		return nil, err
 	}
-	incident, err := service.repo.GetIncident(ctx, patch.ID, incidentVisibilityScope(user))
+	incident, err := service.repo.GetIncident(ctx, patch.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -124,17 +119,6 @@ func (service IncidentService) PatchIncident(ctx context.Context, identity suppo
 	}
 	return storedIncident, err
 }
-func (service IncidentService) GetIncident(ctx context.Context, identity support.Identity, incidentID uuid.UUID) (*postgres.Incident, error) {
-	user, err := loadUser(ctx, service.repo, identity)
-	if err != nil {
-		return nil, err
-	}
-	if err = support.Authorize(support.Role(user.Role), support.ActionReadIncidents); err != nil {
-		return nil, err
-	}
-	storedIncident, err := service.repo.GetIncident(ctx, incidentID, incidentVisibilityScope(user))
-	return storedIncident, err
-}
 func (service IncidentService) TransitionIncident(ctx context.Context, identity support.Identity, incidentID uuid.UUID, action string) (*postgres.Incident, error) {
 	if action == incidentActionStart {
 		return nil, fmt.Errorf("%w: incident action %q is internal", ErrInvalidEntry, action)
@@ -146,7 +130,7 @@ func (service IncidentService) TransitionIncident(ctx context.Context, identity 
 	if support.Role(user.Role) != support.RoleDispatcher || (action != incidentActionResolve && action != incidentActionCancel && action != incidentActionClose) {
 		return nil, support.ErrUnauthorized
 	}
-	visibleIncident, err := service.repo.GetIncident(ctx, incidentID, incidentVisibilityScope(user))
+	visibleIncident, err := service.repo.GetIncident(ctx, incidentID)
 	if err != nil {
 		return nil, err
 	}
@@ -174,33 +158,6 @@ func (service IncidentService) TransitionIncident(ctx context.Context, identity 
 	}
 	return result, err
 }
-func (service IncidentService) ListIncidents(ctx context.Context, identity support.Identity, statuses []string, ownerAgencyID *uuid.UUID, priorities, incidentTypes []string) ([]*postgres.Incident, error) {
-	user, err := loadUser(ctx, service.repo, identity)
-	if err != nil {
-		return nil, err
-	}
-	if err = support.Authorize(support.Role(user.Role), support.ActionReadIncidents); err != nil {
-		return nil, err
-	}
-	for _, status := range statuses {
-		if !incidentStatus(status) {
-			return nil, fmt.Errorf("%w: invalid incident status %q", ErrInvalidEntry, status)
-		}
-	}
-	storedIncidents, err := service.repo.ListIncidents(ctx, postgres.ListIncidentsFilter{Scope: incidentVisibilityScope(user), Statuses: statuses, OwnerAgencyID: ownerAgencyID, Priorities: priorities, Types: incidentTypes})
-	if err != nil {
-		return nil, err
-	}
-	return storedIncidents, nil
-}
-func incidentStatus(status string) bool {
-	switch status {
-	case incidentStatusOpen, incidentStatusInProgress, incidentStatusResolved, incidentStatusCancelled, incidentStatusClosed:
-		return true
-	}
-	return false
-}
-
 func nextIncidentStatus(current, action string) (string, error) {
 	switch action {
 	case incidentActionStart:
@@ -250,37 +207,15 @@ func contains(values []string, value string) bool {
 	}
 	return false
 }
-func incidentVisibilityScope(user *postgres.User) postgres.IncidentVisibilityScope {
-	switch support.Role(user.Role) {
-	case support.RoleDispatcher, support.RoleCallTaker:
-		return postgres.IncidentVisibilityScope{AgencyID: user.AgencyID}
-	case support.RoleResponder:
-		return postgres.IncidentVisibilityScope{UserID: user.ID, IncludeInvolvement: true}
-	}
-	return postgres.IncidentVisibilityScope{}
-}
 
-// SubscribeIncidents creates either the dispatcher's owned-incident stream or a
-// responder's stream for one currently assigned incident.
+// SubscribeIncidents creates an all-incident stream or one for a specific incident.
 func (service IncidentService) SubscribeIncidents(ctx context.Context, identity support.Identity, incidentID uuid.UUID) (<-chan IncidentNotification, func(), error) {
-	user, err := loadUser(ctx, service.repo, identity)
-	if err != nil {
-		return nil, nil, err
-	}
-	role := support.Role(user.Role)
-	if role == support.RoleResponder {
-		if incidentID == uuid.Nil {
-			return nil, nil, support.ErrUnauthorized
-		}
-		if _, err := service.repo.GetIncident(ctx, incidentID, incidentVisibilityScope(user)); err != nil {
-			return nil, nil, err
-		}
-	} else if role != support.RoleDispatcher || incidentID != uuid.Nil {
+	if identity.SubjectID == uuid.Nil {
 		return nil, nil, support.ErrUnauthorized
 	}
 
 	ch := make(chan IncidentNotification, 16)
-	sub := &incidentSubscriber{ch: ch, userID: user.ID, agencyID: user.AgencyID, role: role, incidentID: incidentID}
+	sub := &incidentSubscriber{ch: ch, incidentID: incidentID}
 	service.subscriptions.mu.Lock()
 	service.subscriptions.subscribers[ch] = sub
 	service.subscriptions.mu.Unlock()
@@ -304,28 +239,11 @@ func (service IncidentService) NotifyIncident(ctx context.Context, incidentID uu
 	service.subscriptions.mu.RUnlock()
 
 	for _, subscriber := range subscribers {
-		notification := IncidentNotification{IncidentID: incidentID}
-		switch subscriber.role {
-		case support.RoleDispatcher:
-			incident, err := service.repo.GetIncident(ctx, incidentID, postgres.IncidentVisibilityScope{AgencyID: subscriber.agencyID})
-			if err != nil || incident.OwnerUserID != subscriber.userID {
-				continue
-			}
-		case support.RoleResponder:
-			if subscriber.incidentID != incidentID {
-				continue
-			}
-			_, err := service.repo.GetIncident(ctx, incidentID, postgres.IncidentVisibilityScope{UserID: subscriber.userID, IncludeInvolvement: true})
-			if errors.Is(err, postgres.ErrNotFound) {
-				notification.Revoked = true
-			} else if err != nil {
-				continue
-			}
-		default:
+		if subscriber.incidentID != uuid.Nil && subscriber.incidentID != incidentID {
 			continue
 		}
 		select {
-		case subscriber.ch <- notification:
+		case subscriber.ch <- IncidentNotification{IncidentID: incidentID}:
 		default:
 		}
 	}

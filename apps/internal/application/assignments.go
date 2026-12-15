@@ -33,40 +33,12 @@ func NewAssignmentService(repo *postgres.Repo, incidents *IncidentService) *Assi
 	return &AssignmentService{repo: repo, incidents: incidents}
 }
 
-func (service AssignmentService) GetAssignment(ctx context.Context, identity support.Identity, assignmentID uuid.UUID) (*postgres.Assignment, error) {
-	user, err := service.assignmentUser(ctx, identity, support.ActionReadAssignments)
-	if err != nil {
-		return nil, err
-	}
-	assignment, err := service.repo.GetAssignment(ctx, assignmentID, user.ID, support.Role(user.Role) == support.RoleDispatcher)
-	return assignment, err
-}
-
-func (service AssignmentService) ListAssignments(ctx context.Context, identity support.Identity, incidentID, resourceID, agencyID *uuid.UUID, statuses []string) ([]*postgres.Assignment, error) {
-	user, err := service.assignmentUser(ctx, identity, support.ActionReadAssignments)
-	if err != nil {
-		return nil, err
-	}
-	for _, status := range statuses {
-		if !assignmentStatus(status) {
-			return nil, ErrInvalidEntry
-		}
-	}
-	assignments, err := service.repo.ListAssignments(ctx, user.ID, support.Role(user.Role) == support.RoleDispatcher, postgres.ListAssignmentsFilter{
-		IncidentID: incidentID, ResourceID: resourceID, AgencyID: agencyID, Statuses: statuses,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return assignments, nil
-}
-
 func (service AssignmentService) RequestAssignment(ctx context.Context, identity support.Identity, incidentID, resourceID uuid.UUID, requestNote *string) (*postgres.Assignment, error) {
 	user, err := service.assignmentUser(ctx, identity, support.ActionRequestAssignment)
 	if err != nil {
 		return nil, err
 	}
-	incident, err := service.repo.GetIncident(ctx, incidentID, incidentVisibilityScope(user))
+	incident, err := service.repo.GetIncident(ctx, incidentID)
 	if err != nil {
 		return nil, err
 	}
@@ -108,12 +80,8 @@ func (service AssignmentService) TransitionAssignment(ctx context.Context, ident
 			return nil
 		}
 
-		incident, err := service.repo.GetIncident(transactionContext, assignment.IncidentID, incidentVisibilityScope(user))
+		incident, err := service.repo.LockIncident(transactionContext, assignment.IncidentID)
 		if err != nil || incident.Status != incidentStatusOpen {
-			return err
-		}
-		incident, err = service.repo.LockIncident(transactionContext, incident.ID)
-		if err != nil {
 			return err
 		}
 		if err := applyIncidentTransition(incident, incidentActionStart); err != nil {
@@ -136,14 +104,6 @@ func (service AssignmentService) assignmentUser(ctx context.Context, identity su
 		return nil, err
 	}
 	return user, nil
-}
-
-func assignmentStatus(status string) bool {
-	switch status {
-	case assignmentStatusRequested, assignmentStatusAccepted, assignmentStatusRejected, assignmentStatusCancelled, assignmentStatusCompleted, assignmentStatusFreed:
-		return true
-	}
-	return false
 }
 
 func authorizeAssignment(role support.Role, action string) bool {
