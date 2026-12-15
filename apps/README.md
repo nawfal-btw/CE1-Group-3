@@ -1,5 +1,8 @@
 # Emergency Coordination API
 
+For the verified native K3s deployment and fresh database setup, see
+[`k8s/README.md`](../k8s/README.md). Kubernetes telemetry is documented there separately.
+
 Start the local API, Keycloak, and PostgreSQL stack:
 
 ```sh
@@ -12,11 +15,12 @@ The services are available at:
 - Keycloak: `http://localhost:8080` (`admin` / `admin`)
 - PostgreSQL: `localhost:5432` (`emergency` / `emergency`)
 
-The Keycloak realm and client configuration is imported from `keycloak/config`. Users are not
-seeded and must be provisioned through Keycloak.
+The Keycloak realm and four matching demo accounts are imported from `keycloak/config`.
+Configure their private password variables from `.env.example` before fresh initialization.
 
-Database migrations and development seed data are applied automatically. To recreate the stack
-and all local data, run `docker compose down -v` before starting it again.
+The existing Compose configuration applies migrations and demonstration data on startup.
+The canonical seed ignores conflicts rather than overwriting existing operational records.
+The verified K3s procedure runs initialization Jobs explicitly; preserve existing volumes.
 
 ## Tailscale vehicle authentication PoC
 
@@ -109,3 +113,8 @@ SSE nor its reconnects update human activity. Lock/revocation ends native subscr
 Notifications remain process-local: cross-replica delivery is deferred to deployment work.
 Compose observability config files referenced upstream are absent; completing those
 files is deferred to Kubernetes/K3s integration, not required for API instrumentation.
+
+Fresh installations: copy `.env.example` to an ignored `.env` and set all six private
+credential values before startup. `db/seed.sql` now contains only demonstration
+data; migrations create the schema. Keycloak imports four matching demo accounts
+using the configured password variables. Existing databases/realms are not reset.

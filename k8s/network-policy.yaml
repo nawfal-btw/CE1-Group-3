@@ -13,6 +13,8 @@ spec:
             matchLabels: {app: api}
         - podSelector:
             matchLabels: {app: app-migrate}
+        - podSelector:
+            matchLabels: {app: app-seed}
       ports:
         - {protocol: TCP, port: 5432}
   egress: []

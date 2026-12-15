@@ -14,7 +14,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: api
-          image: ce1-native-api:bd8cabd
+          image: ce1-native-api:2121aee-obs1
           imagePullPolicy: IfNotPresent
           # Use the image's /app/api entrypoint; the runtime has no shell.
           ports:

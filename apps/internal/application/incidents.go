@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel"
+
 	"github.com/google/uuid"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
@@ -175,6 +177,8 @@ func (service IncidentService) TransitionIncident(ctx context.Context, identity 
 	return result, err
 }
 func (service IncidentService) ListIncidents(ctx context.Context, identity support.Identity, statuses []string, ownerAgencyID *uuid.UUID, priorities, incidentTypes []string) ([]*postgres.Incident, error) {
+	ctx, span := otel.Tracer("incident-api").Start(ctx, "application.list_incidents")
+	defer span.End()
 	user, err := loadUser(ctx, service.repo, identity)
 	if err != nil {
 		return nil, err

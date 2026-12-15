@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel"
+
 	"github.com/google/uuid"
 	application "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
@@ -131,7 +133,8 @@ func (h IncidentHandler) getIncident(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h IncidentHandler) listIncidents(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
+	ctx, span := otel.Tracer("incident-api").Start(r.Context(), "http.list_incidents")
+	defer span.End()
 	identity := support.IdentityFromContext(r.Context())
 	request, err := toListIncidentsRequest(r)
 	if err != nil {

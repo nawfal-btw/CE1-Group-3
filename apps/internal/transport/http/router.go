@@ -237,7 +237,7 @@ func (h Handler) vehicleRequest(next http.HandlerFunc) http.HandlerFunc {
 
 func (h Handler) observabilityMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, span := h.tracer.Start(h.traceContext.Extract(r.Context(), propagation.HeaderCarrier(r.Header)), "http")
+		ctx, span := h.tracer.Start(h.traceContext.Extract(r.Context(), propagation.HeaderCarrier(r.Header)), "http", trace.WithSpanKind(trace.SpanKindServer))
 		recorder := &responseRecorder{ResponseWriter: w}
 		start := time.Now()
 		next.ServeHTTP(recorder, r.WithContext(ctx))
@@ -257,23 +257,27 @@ func (h Handler) observabilityMiddleware(next http.Handler) http.Handler {
 		}
 		span.End()
 		h.metrics.Complete(ctx, route, status, duration)
+		attributes := []any{"method", r.Method, "status", status, "duration_ms", duration.Milliseconds(), "route", route}
+		if spanContext := span.SpanContext(); spanContext.IsValid() {
+			attributes = append(attributes, "trace_id", spanContext.TraceID().String())
+		}
 		if status >= http.StatusBadRequest {
-			attributes := []any{"status", status, "duration_ms", duration.Milliseconds(), "route", route}
-			if spanContext := span.SpanContext(); spanContext.IsValid() {
-				attributes = append(attributes, "trace_id", spanContext.TraceID().String())
-			}
 			h.logger.WarnContext(ctx, "HTTP request failed", attributes...)
+		} else {
+			h.logger.InfoContext(ctx, "HTTP request completed", attributes...)
 		}
 	})
 }
 
 func (h Handler) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if mux, ok := next.(*http.ServeMux); ok {
+			if recorder, ok := w.(*responseRecorder); ok {
+				_, recorder.route = mux.Handler(r)
+			}
+		}
 		identity, err := h.authenticator.Authenticate(r.Context(), r.Header.Get("Authorization"))
 		if err != nil {
-			if recorder, ok := w.(*responseRecorder); ok {
-				recorder.route = "authentication"
-			}
 			writeError(w, http.StatusUnauthorized, errors.New("authentication required"))
 			return
 		}

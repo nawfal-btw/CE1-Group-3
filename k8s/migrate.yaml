@@ -10,6 +10,11 @@ spec:
       labels: {app: app-migrate}
     spec:
       restartPolicy: Never
+      initContainers:
+        - name: wait-postgres
+          image: busybox:1.37.0
+          command: [sh, -ec]
+          args: ['for i in $(seq 1 60); do nc -z -w 1 postgres-service 5432 && exit 0; sleep 1; done; exit 1']
       containers:
         - name: migrate
           image: migrate/migrate:v4.18.3

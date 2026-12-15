@@ -1,0 +1,30 @@
+# Run once after app-migrate completes, before starting the API.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: app-seed
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels: {app: app-seed}
+    spec:
+      restartPolicy: Never
+      initContainers:
+        - name: wait-postgres
+          image: busybox:1.37.0
+          command: [sh, -ec]
+          args: ['for i in $(seq 1 60); do nc -z -w 1 postgres-service 5432 && exit 0; sleep 1; done; exit 1']
+      containers:
+        - name: seed
+          image: postgres:17.11-bookworm
+          envFrom:
+            - secretRef: {name: app-database}
+          command: [sh, -ec]
+          args:
+            - 'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -h postgres-service -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -f /seed/seed.sql'
+          volumeMounts:
+            - {name: seed, mountPath: /seed, readOnly: true}
+      volumes:
+        - name: seed
+          configMap: {name: app-seed}

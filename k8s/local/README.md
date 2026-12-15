@@ -8,7 +8,7 @@ Verified local versions: k3d v5.9.0, K3s v1.36.4-k3s1. Download k3d from its off
 GitHub release and verify the release checksums before running it.
 
 ```sh
-k3d cluster create ce1-native-poc-20261215 --servers 1 --agents 0 --no-lb --api-port 127.0.0.1:26543 --servers-memory 2g --image rancher/k3s:v1.36.4-k3s1 --k3s-arg "--disable=traefik,servicelb,metrics-server@server:0" --kubeconfig-update-default=false --kubeconfig-switch-context=false --wait --timeout 180s
+k3d cluster create ce1-native-poc-20261215 --servers 1 --agents 0 --no-lb --api-port 127.0.0.1:26543 --servers-memory 3g --image rancher/k3s:v1.36.4-k3s1 --k3s-arg "--disable=traefik,servicelb,metrics-server@server:0" --kubeconfig-update-default=false --kubeconfig-switch-context=false --wait --timeout 180s
 k3d kubeconfig get ce1-native-poc-20261215 > PRIVATE_KUBECONFIG
 ```
 
@@ -33,4 +33,4 @@ No k3d-specific setting is present in the application manifests.
 Before creating this cluster, check Windows/Docker VM memory and disk. Stop if
 unsafe; never stop or remove unrelated environments to make room without approval.
 The existing kind cluster is separate and preserved. The local control-plane
-container is capped at2GiB; this does not establish production sizing.
+container is capped at3GiB when telemetry is enabled; this does not establish production sizing.
