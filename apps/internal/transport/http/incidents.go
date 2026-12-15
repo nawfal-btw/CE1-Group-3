@@ -1,9 +1,12 @@
 package http
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	application "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
@@ -163,6 +166,73 @@ func (h IncidentHandler) transitionIncident(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writeJSON(w, http.StatusOK, incident)
+}
+
+func (h IncidentHandler) streamOwnedIncidents(w http.ResponseWriter, r *http.Request) {
+	h.streamIncidents(w, r, uuid.Nil)
+}
+
+func (h IncidentHandler) streamAssignedIncident(w http.ResponseWriter, r *http.Request) {
+	incidentID, err := pathUUID(r, "incidentId")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	h.streamIncidents(w, r, incidentID)
+}
+
+func (h IncidentHandler) streamIncidents(w http.ResponseWriter, r *http.Request, incidentID uuid.UUID) {
+	notifications, unsubscribe, err := h.incidentService.SubscribeIncidents(r.Context(), support.IdentityFromContext(r.Context()), incidentID)
+	if err != nil {
+		status, mapped := mapError(err)
+		writeError(w, status, mapped)
+		return
+	}
+	defer unsubscribe()
+
+	controller := http.NewResponseController(w)
+	_ = controller.SetWriteDeadline(time.Time{})
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	_, _ = fmt.Fprint(w, "event: ready\ndata: {}\n\n")
+	if err := controller.Flush(); err != nil {
+		return
+	}
+
+	heartbeat := time.NewTicker(15 * time.Second)
+	defer heartbeat.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-heartbeat.C:
+			if _, err := fmt.Fprint(w, ": heartbeat\n\n"); err != nil {
+				return
+			}
+			if err := controller.Flush(); err != nil {
+				return
+			}
+		case notification := <-notifications:
+			payload, err := json.Marshal(struct {
+				IncidentID uuid.UUID `json:"incidentId"`
+			}{IncidentID: notification.IncidentID})
+			if err != nil {
+				return
+			}
+			event := "incident-invalidated"
+			if notification.Revoked {
+				event = "access-revoked"
+			}
+			if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, payload); err != nil {
+				return
+			}
+			if err := controller.Flush(); err != nil || notification.Revoked {
+				return
+			}
+		}
+	}
 }
 
 // Helpers

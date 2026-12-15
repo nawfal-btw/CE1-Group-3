@@ -2,7 +2,9 @@ package application
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -11,7 +13,26 @@ import (
 )
 
 type IncidentService struct {
-	repo *postgres.Repo
+	repo          *postgres.Repo
+	subscriptions *incidentSubscriptions
+}
+
+type IncidentNotification struct {
+	IncidentID uuid.UUID
+	Revoked    bool
+}
+
+type incidentSubscriber struct {
+	ch         chan IncidentNotification
+	userID     uuid.UUID
+	agencyID   uuid.UUID
+	role       support.Role
+	incidentID uuid.UUID
+}
+
+type incidentSubscriptions struct {
+	mu          sync.RWMutex
+	subscribers map[chan IncidentNotification]*incidentSubscriber
 }
 
 const (
@@ -28,7 +49,7 @@ const (
 )
 
 func NewIncidentService(repo *postgres.Repo) *IncidentService {
-	return &IncidentService{repo: repo}
+	return &IncidentService{repo: repo, subscriptions: &incidentSubscriptions{subscribers: make(map[chan IncidentNotification]*incidentSubscriber)}}
 }
 func (service IncidentService) GetIncidentOptions(ctx context.Context, identity support.Identity) (postgres.IncidentOptions, error) {
 	if identity.SubjectID == uuid.Nil {
@@ -57,6 +78,9 @@ func (service IncidentService) CreateIncident(ctx context.Context, identity supp
 		return nil, ErrInvalidEntry
 	}
 	storedIncident, err := service.repo.CreateIncident(ctx, &createIncident, options)
+	if err == nil {
+		service.NotifyIncident(ctx, storedIncident.ID)
+	}
 	return storedIncident, err
 }
 func (service IncidentService) PatchIncident(ctx context.Context, identity support.Identity, patch postgres.PatchIncident) (*postgres.Incident, error) {
@@ -95,6 +119,9 @@ func (service IncidentService) PatchIncident(ctx context.Context, identity suppo
 		return nil, ErrInvalidEntry
 	}
 	storedIncident, err := service.repo.PatchIncident(ctx, &patch, options)
+	if err == nil {
+		service.NotifyIncident(ctx, storedIncident.ID)
+	}
 	return storedIncident, err
 }
 func (service IncidentService) GetIncident(ctx context.Context, identity support.Identity, incidentID uuid.UUID) (*postgres.Incident, error) {
@@ -142,6 +169,9 @@ func (service IncidentService) TransitionIncident(ctx context.Context, identity 
 		result = incident
 		return nil
 	})
+	if err == nil {
+		service.NotifyIncident(ctx, incidentID)
+	}
 	return result, err
 }
 func (service IncidentService) ListIncidents(ctx context.Context, identity support.Identity, statuses []string, ownerAgencyID *uuid.UUID, priorities, incidentTypes []string) ([]*postgres.Incident, error) {
@@ -228,4 +258,75 @@ func incidentVisibilityScope(user *postgres.User) postgres.IncidentVisibilitySco
 		return postgres.IncidentVisibilityScope{UserID: user.ID, IncludeInvolvement: true}
 	}
 	return postgres.IncidentVisibilityScope{}
+}
+
+// SubscribeIncidents creates either the dispatcher's owned-incident stream or a
+// responder's stream for one currently assigned incident.
+func (service IncidentService) SubscribeIncidents(ctx context.Context, identity support.Identity, incidentID uuid.UUID) (<-chan IncidentNotification, func(), error) {
+	user, err := loadUser(ctx, service.repo, identity)
+	if err != nil {
+		return nil, nil, err
+	}
+	role := support.Role(user.Role)
+	if role == support.RoleResponder {
+		if incidentID == uuid.Nil {
+			return nil, nil, support.ErrUnauthorized
+		}
+		if _, err := service.repo.GetIncident(ctx, incidentID, incidentVisibilityScope(user)); err != nil {
+			return nil, nil, err
+		}
+	} else if role != support.RoleDispatcher || incidentID != uuid.Nil {
+		return nil, nil, support.ErrUnauthorized
+	}
+
+	ch := make(chan IncidentNotification, 16)
+	sub := &incidentSubscriber{ch: ch, userID: user.ID, agencyID: user.AgencyID, role: role, incidentID: incidentID}
+	service.subscriptions.mu.Lock()
+	service.subscriptions.subscribers[ch] = sub
+	service.subscriptions.mu.Unlock()
+
+	unsubscribe := func() {
+		service.subscriptions.mu.Lock()
+		delete(service.subscriptions.subscribers, ch)
+		service.subscriptions.mu.Unlock()
+	}
+	return ch, unsubscribe, nil
+}
+
+// NotifyIncident invalidates subscribed clients after an incident or one of
+// its assignments changes. It is intentionally process-local for the PoC.
+func (service IncidentService) NotifyIncident(ctx context.Context, incidentID uuid.UUID) {
+	service.subscriptions.mu.RLock()
+	subscribers := make([]*incidentSubscriber, 0, len(service.subscriptions.subscribers))
+	for _, subscriber := range service.subscriptions.subscribers {
+		subscribers = append(subscribers, subscriber)
+	}
+	service.subscriptions.mu.RUnlock()
+
+	for _, subscriber := range subscribers {
+		notification := IncidentNotification{IncidentID: incidentID}
+		switch subscriber.role {
+		case support.RoleDispatcher:
+			incident, err := service.repo.GetIncident(ctx, incidentID, postgres.IncidentVisibilityScope{AgencyID: subscriber.agencyID})
+			if err != nil || incident.OwnerUserID != subscriber.userID {
+				continue
+			}
+		case support.RoleResponder:
+			if subscriber.incidentID != incidentID {
+				continue
+			}
+			_, err := service.repo.GetIncident(ctx, incidentID, postgres.IncidentVisibilityScope{UserID: subscriber.userID, IncludeInvolvement: true})
+			if errors.Is(err, postgres.ErrNotFound) {
+				notification.Revoked = true
+			} else if err != nil {
+				continue
+			}
+		default:
+			continue
+		}
+		select {
+		case subscriber.ch <- notification:
+		default:
+		}
+	}
 }

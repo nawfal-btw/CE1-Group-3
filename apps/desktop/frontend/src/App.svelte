@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte'
+  import { EventsOn } from '../wailsjs/runtime/runtime'
 
   const bridge = () => window.go?.app?.App
   const activeStatuses = ['open', 'in_progress', 'cancelled']
@@ -18,6 +19,7 @@
   let requestForm = { agencyId: '', types: [], resourceId: '', note: '' }
   let resourceForm = { displayName: '', canonicalType: '', isOperational: true, attributes: '{}' }
   let operatorForm = { username: '', pin: '', name: '', role: 'responder' }, agencyForm = { name: '', description: '', agencyType: '' }
+  let incidentStream = null, streamRefreshTimer = null
 
   function query(values) {
     const out = {}
@@ -51,6 +53,31 @@
   }
   function nullable(value) { return String(value ?? '').trim() || null }
   function updateIncident(local) { if (!local) return; selected = local; incidents = incidents.map(x => x.id === local.id ? local : x) }
+  async function startIncidentStream(incidentId = '') {
+    const key = incidentId || 'dispatcher'
+    if (incidentStream === key || !bridge()?.StartIncidentStream) return
+    await bridge().StartIncidentStream(incidentId)
+    incidentStream = key
+  }
+  async function stopIncidentStream() {
+    if (bridge()?.StopIncidentStream) await bridge().StopIncidentStream()
+    incidentStream = null
+  }
+  function handleIncidentStream(event) {
+    if (!event) return
+    if (event.type === 'access-revoked') {
+      if (selected?.id === event.incidentId) { selected = null; assignments = []; history = [] }
+      stopIncidentStream(); loadQueue()
+      return
+    }
+    const refreshIncidentId = event.incidentId || selected?.id
+    clearTimeout(streamRefreshTimer)
+    streamRefreshTimer = setTimeout(async () => {
+      await loadIncidents()
+      if (refreshIncidentId && selected?.id === refreshIncidentId) await selectIncident({ id: refreshIncidentId })
+      if (profile?.role === 'responder') await loadQueue()
+    }, 150)
+  }
 
   async function start() {
     const me = await perform(() => api('GET', '/me'))
@@ -61,6 +88,7 @@
     if (profile.role === 'site-admin') await loadAdmin()
     else {
       await loadIncidents()
+      if (profile.role === 'dispatcher') await startIncidentStream()
       if (profile.role === 'responder') {
         terminalResourceId = await bridge().TerminalResourceID?.() || ''
         if (terminalResourceId) await claimConfiguredTerminal()
@@ -69,7 +97,7 @@
     }
   }
   async function login() { await perform(async () => { await bridge().Login(); await start() }) }
-  async function logout() { await perform(() => bridge().Logout()); profile = null; selected = null; view = 'operations' }
+  async function logout() { await stopIncidentStream(); await perform(() => bridge().Logout()); profile = null; selected = null; view = 'operations' }
 
   async function loadIncidents() {
     const result = await perform(() => api('GET', '/ops/incidents', incidentFilters))
@@ -148,7 +176,12 @@
 
   async function loadQueue() {
     const result = await perform(() => api('GET', '/ops/assignments', { ...queueFilters, status: ['requested', 'accepted'] }))
-    if (result) queue = result.assignments
+    if (result) {
+      queue = result.assignments
+      const accepted = queue.find(item => item.status === 'accepted')
+      if (accepted) await startIncidentStream(accepted.incidentId)
+      else if (incidentStream && incidentStream !== 'dispatcher') await stopIncidentStream()
+    }
   }
   async function claimConfiguredTerminal() {
     const item = await perform(() => api('PUT', `/ops/resources/${terminalResourceId}/manning`), 'Vehicle terminal session started.')
@@ -179,7 +212,11 @@
   function fieldLabel(key) { return ({ id: 'Incident ID', ownerUserId: 'Owner', ownerAgencyId: 'Owner agency', createdAtUtc: 'Created', updatedAtUtc: 'Updated', resolvedAtUtc: 'Resolved', cancelledAtUtc: 'Cancelled', closedAtUtc: 'Closed', locationDescription: 'Location description', latitude: 'Latitude', longitude: 'Longitude' })[key] || key.replace(/([A-Z])/g, ' $1').replace(/^./, x => x.toUpperCase()) }
   function fieldValue(key, value) { if (value == null) return '—'; if (key.endsWith('AtUtc')) return fmt(value); if (key === 'ownerUserId') return value === profile?.userID ? `${profile.userName} (you)` : operatorNames[value] || 'Dispatcher name unavailable'; if (key === 'ownerAgencyId') return value === profile?.agencyID ? profile.agencyName : agencyNames[value] || 'Assigned agency'; return value }
   $: ownsSelected = selected && profile && selected.ownerUserId === profile.userID
-  onMount(async () => { await start(); ready = true })
+  onMount(() => {
+    const unsubscribe = EventsOn('incident-stream', handleIncidentStream)
+    start().finally(() => { ready = true })
+    return () => { unsubscribe(); clearTimeout(streamRefreshTimer); stopIncidentStream() }
+  })
 </script>
 
 {#if !ready}<main class="signin"><h1>Emergency Coordination</h1><p>Opening secure desktop workspace…</p></main>

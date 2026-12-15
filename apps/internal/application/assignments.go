@@ -11,7 +11,8 @@ import (
 )
 
 type AssignmentService struct {
-	repo *postgres.Repo
+	repo      *postgres.Repo
+	incidents *IncidentService
 }
 
 const (
@@ -28,8 +29,8 @@ const (
 	assignmentActionComplete = "complete"
 )
 
-func NewAssignmentService(repo *postgres.Repo) *AssignmentService {
-	return &AssignmentService{repo: repo}
+func NewAssignmentService(repo *postgres.Repo, incidents *IncidentService) *AssignmentService {
+	return &AssignmentService{repo: repo, incidents: incidents}
 }
 
 func (service AssignmentService) GetAssignment(ctx context.Context, identity support.Identity, assignmentID uuid.UUID) (*postgres.Assignment, error) {
@@ -75,6 +76,9 @@ func (service AssignmentService) RequestAssignment(ctx context.Context, identity
 	assignment, err := service.repo.RequestAssignment(ctx, &postgres.RequestAssignment{
 		IncidentID: incidentID, ResourceID: resourceID, RequestedByUserID: user.ID, RequestNote: requestNote,
 	})
+	if err == nil {
+		service.incidents.NotifyIncident(ctx, incidentID)
+	}
 	return assignment, err
 }
 
@@ -117,6 +121,9 @@ func (service AssignmentService) TransitionAssignment(ctx context.Context, ident
 		}
 		return service.repo.SaveIncidentTransition(transactionContext, incident, user.ID, false)
 	})
+	if err == nil {
+		service.incidents.NotifyIncident(ctx, result.IncidentID)
+	}
 	return result, err
 }
 

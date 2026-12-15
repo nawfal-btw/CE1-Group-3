@@ -127,7 +127,7 @@ func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, metrics
 	repository := repository.NewRepository(db, logger, tracer)
 	incidentService := application.NewIncidentService(repository)
 	incidentHandler := transport.NewIncidentHandler(incidentService)
-	assignmentService := application.NewAssignmentService(repository)
+	assignmentService := application.NewAssignmentService(repository, incidentService)
 	assignmentHandler := transport.NewAssignmentHandler(assignmentService)
 
 	operatorHandler := transport.NewOperatorHandler(repository)

@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"net/url"
 	"sync"
+	"time"
 
 	"github.com/nawfal-btw/CE1-Group-3/apps/desktop/internal/api"
 	"github.com/nawfal-btw/CE1-Group-3/apps/desktop/internal/auth"
 	"github.com/nawfal-btw/CE1-Group-3/apps/desktop/internal/config"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 type App struct {
@@ -18,10 +20,13 @@ type App struct {
 	auth   *auth.Manager
 	mu     sync.RWMutex
 	client *api.Client
+	ctx    context.Context
+	stream context.CancelFunc
 }
 
 func New(cfg config.Config, manager *auth.Manager) *App { return &App{cfg: cfg, auth: manager} }
-func (a *App) Startup(context.Context) {
+func (a *App) Startup(ctx context.Context) {
+	a.ctx = ctx
 	if token, err := a.auth.StoredToken(context.Background()); err == nil && token != nil {
 		a.client = api.New(a.cfg.APIURL, a.auth.AccessToken)
 	}
@@ -35,9 +40,57 @@ func (a *App) Login() error {
 	a.mu.Unlock()
 	return nil
 }
-func (a *App) Logout() error                     { a.mu.Lock(); a.client = nil; a.mu.Unlock(); return a.auth.Clear() }
+func (a *App) Logout() error {
+	a.StopIncidentStream()
+	a.mu.Lock()
+	a.client = nil
+	a.mu.Unlock()
+	return a.auth.Clear()
+}
 func (a *App) Profile() (json.RawMessage, error) { return a.Request("GET", "/me", nil, nil) }
 func (a *App) TerminalResourceID() string        { return a.cfg.TerminalResourceID }
+
+func (a *App) StartIncidentStream(incidentID string) error {
+	a.mu.Lock()
+	if a.client == nil {
+		a.mu.Unlock()
+		return authRequired{}
+	}
+	if a.stream != nil {
+		a.stream()
+	}
+	ctx, cancel := context.WithCancel(a.ctx)
+	a.stream = cancel
+	client := a.client
+	a.mu.Unlock()
+
+	go func() {
+		for ctx.Err() == nil {
+			_ = client.StreamIncidents(ctx, incidentID, func(event api.IncidentEvent) {
+				runtime.EventsEmit(a.ctx, "incident-stream", event)
+			})
+			if ctx.Err() != nil {
+				return
+			}
+			runtime.EventsEmit(a.ctx, "incident-stream", api.IncidentEvent{Type: "disconnected"})
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}()
+	return nil
+}
+
+func (a *App) StopIncidentStream() {
+	a.mu.Lock()
+	if a.stream != nil {
+		a.stream()
+		a.stream = nil
+	}
+	a.mu.Unlock()
+}
 
 // Request mirrors api-contract.md and keeps bearer tokens out of JavaScript.
 func (a *App) Request(method, path string, query map[string][]string, body json.RawMessage) (json.RawMessage, error) {

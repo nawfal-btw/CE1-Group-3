@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -17,6 +18,11 @@ type Client struct {
 	baseURL string
 	http    *http.Client
 	token   TokenSource
+}
+
+type IncidentEvent struct {
+	Type       string `json:"type"`
+	IncidentID string `json:"incidentId,omitempty"`
 }
 
 // Request is the generic authenticated bridge used by the Wails frontend.
@@ -46,6 +52,60 @@ func (c *Client) IncidentOptions(x context.Context) (domain.IncidentOptions, err
 func (c *Client) Incidents(x context.Context, q url.Values) (domain.IncidentPage, error) {
 	var v domain.IncidentPage
 	return v, c.do(x, "GET", "/ops/incidents", q, nil, &v)
+}
+
+// StreamIncidents keeps the bearer token in Go and forwards only invalidation events.
+func (c *Client) StreamIncidents(ctx context.Context, incidentID string, receive func(IncidentEvent)) error {
+	path := "/ops/incidents/stream"
+	if incidentID != "" {
+		path = "/ops/incidents/" + url.PathEscape(incidentID) + "/stream"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
+	if err != nil {
+		return err
+	}
+	token, err := c.token(ctx)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "text/event-stream")
+	res, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode > 299 {
+		return fmt.Errorf("incident stream failed: %s", res.Status)
+	}
+
+	scanner := bufio.NewScanner(res.Body)
+	scanner.Buffer(make([]byte, 1024), 64*1024)
+	var eventType string
+	var data string
+	for scanner.Scan() {
+		line := scanner.Text()
+		if line == "" {
+			if eventType == "ready" {
+				receive(IncidentEvent{Type: eventType})
+			} else if eventType != "" && data != "" {
+				var payload struct {
+					IncidentID string `json:"incidentId"`
+				}
+				if json.Unmarshal([]byte(data), &payload) == nil {
+					receive(IncidentEvent{Type: eventType, IncidentID: payload.IncidentID})
+				}
+			}
+			eventType, data = "", ""
+			continue
+		}
+		if strings.HasPrefix(line, "event:") {
+			eventType = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
+		} else if strings.HasPrefix(line, "data:") {
+			data = strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		}
+	}
+	return scanner.Err()
 }
 func (c *Client) Incident(x context.Context, id string) (domain.Incident, error) {
 	var v domain.Incident
