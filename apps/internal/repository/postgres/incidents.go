@@ -218,6 +218,17 @@ func releaseActiveAssignments(tx *gorm.DB, incidentID uuid.UUID, actorUserID uui
 	if err := tx.Table("assignments").Where("incident_id = ? AND status IN ?", uuid.UUID(incidentID), []string{"requested", "accepted"}).Pluck("resource_id", &resourceIDs).Error; err != nil {
 		return err
 	}
+	// Match responder mutations: incident first, then ordered resources, assignments.
+	var resources []resourceRow
+	if len(resourceIDs) > 0 {
+		if err := tx.Where("id IN ?", resourceIDs).Order("id").Clauses(clause.Locking{Strength: "UPDATE"}).Find(&resources).Error; err != nil {
+			return err
+		}
+	}
+	var assignments []assignmentRow
+	if err := tx.Where("incident_id = ? AND status IN ?", incidentID, []string{"requested", "accepted"}).Order("id").Clauses(clause.Locking{Strength: "UPDATE"}).Find(&assignments).Error; err != nil {
+		return err
+	}
 	if err := tx.Table("assignments").Where("incident_id = ? AND status IN ?", uuid.UUID(incidentID), []string{"requested", "accepted"}).Updates(map[string]any{"status": "freed", "freed_by_user_id": actorUserID, "freed_at_utc": now}).Error; err != nil {
 		return err
 	}

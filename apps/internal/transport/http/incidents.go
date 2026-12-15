@@ -16,6 +16,7 @@ import (
 
 type IncidentHandler struct {
 	incidentService *application.IncidentService
+	sessions        *postgres.Repo
 }
 
 type createIncidentRequest struct {
@@ -182,6 +183,11 @@ func (h IncidentHandler) streamAssignedIncident(w http.ResponseWriter, r *http.R
 }
 
 func (h IncidentHandler) streamIncidents(w http.ResponseWriter, r *http.Request, incidentID uuid.UUID) {
+	identity := support.IdentityFromContext(r.Context())
+	// Recheck before every event and heartbeat; an open connection is not a session.
+	validSession := func() bool {
+		return time.Now().Before(identity.TokenExpiresAt) && h.sessions.Session(r.Context(), identity, "check", "") == nil
+	}
 	notifications, unsubscribe, err := h.incidentService.SubscribeIncidents(r.Context(), support.IdentityFromContext(r.Context()), incidentID)
 	if err != nil {
 		status, mapped := mapError(err)
@@ -208,6 +214,9 @@ func (h IncidentHandler) streamIncidents(w http.ResponseWriter, r *http.Request,
 		case <-r.Context().Done():
 			return
 		case <-heartbeat.C:
+			if !validSession() {
+				return
+			}
 			if _, err := fmt.Fprint(w, ": heartbeat\n\n"); err != nil {
 				return
 			}
@@ -215,6 +224,9 @@ func (h IncidentHandler) streamIncidents(w http.ResponseWriter, r *http.Request,
 				return
 			}
 		case notification := <-notifications:
+			if !validSession() {
+				return
+			}
 			payload, err := json.Marshal(struct {
 				IncidentID uuid.UUID `json:"incidentId"`
 			}{IncidentID: notification.IncidentID})

@@ -76,6 +76,17 @@ func (c *Client) StreamIncidents(ctx context.Context, incidentID string, receive
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode > 299 {
+		if res.StatusCode == http.StatusUnauthorized {
+			var failure struct {
+				Error string `json:"error"`
+			}
+			_ = json.NewDecoder(res.Body).Decode(&failure)
+			kind := "session-ended"
+			if failure.Error == "session_locked" {
+				kind = "session-locked"
+			}
+			receive(IncidentEvent{Type: kind})
+		}
 		return fmt.Errorf("incident stream failed: %s", res.Status)
 	}
 
@@ -231,7 +242,7 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 		}
 		return fmt.Errorf("API request failed: %s", x.Error)
 	}
-	if target != nil {
+	if target != nil && res.StatusCode != http.StatusNoContent {
 		if e = json.NewDecoder(res.Body).Decode(target); e != nil {
 			return fmt.Errorf("decode API response: %w", e)
 		}

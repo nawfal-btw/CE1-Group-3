@@ -18,6 +18,9 @@ services:
       KEYCLOAK_ADMIN_URL: http://keycloak:8080
       KEYCLOAK_ADMIN_CLIENT_ID: emergency-api-admin
       KEYCLOAK_ADMIN_CLIENT_SECRET: local-admin-secret
+      TAILSCALE_LOCALAPI_SOCKET: ${TAILSCALE_LOCALAPI_SOCKET:-}
+      TAILSCALE_TRUSTED_PROXIES: ${TAILSCALE_TRUSTED_PROXIES:-}
+      TAILSCALE_INGRESS_HOST: ${TAILSCALE_INGRESS_HOST:-}
       OBSERVABILITY_ENABLED: "true"
       # Prometheus is a separate container, so this listener must be reachable
       # on the private Compose network rather than only inside the API container.
@@ -81,9 +84,9 @@ services:
       - "8080:8080"
     environment:
       KC_DB: postgres
-      KC_DB_URL: jdbc:postgresql://postgres:5432/emergency
-      KC_DB_USERNAME: emergency
-      KC_DB_PASSWORD: emergency
+      KC_DB_URL: jdbc:postgresql://keycloak-postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?Set a separate Keycloak database password}
       KC_HOSTNAME: http://localhost:8080
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
       KC_HEALTH_ENABLED: "true"
@@ -92,7 +95,7 @@ services:
     volumes:
       - ./keycloak/config/emergency-realm.json:/opt/keycloak/data/import/emergency-realm.json:ro
     depends_on:
-      postgres:
+      keycloak-postgres:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9000; printf \"GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n\" >&3; read -r status <&3; [[ $$status == *\"200\"* ]]'"]
@@ -100,6 +103,21 @@ services:
       timeout: 5s
       retries: 18
       start_period: 20s
+    restart: unless-stopped
+
+  keycloak-postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?Set a separate Keycloak database password}
+    volumes:
+      - keycloak_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
     restart: unless-stopped
 
   prometheus:
@@ -171,6 +189,7 @@ services:
     restart: unless-stopped
 
 volumes:
+  keycloak_data:
   postgres_data:
   prometheus_data:
   tempo_data:

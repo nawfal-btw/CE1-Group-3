@@ -97,6 +97,15 @@ func (service AssignmentService) TransitionAssignment(ctx context.Context, ident
 		if err != nil {
 			return err
 		}
+		if user.Role == string(support.RoleResponder) {
+			resource, err := service.repo.GetResource(transactionContext, assignment.ResourceID, user.AgencyID)
+			if err != nil {
+				return err
+			}
+			if node := support.DeviceNode(transactionContext); node == "" || resource.TailscaleNodeID == nil || *resource.TailscaleNodeID != node {
+				return support.ErrUnauthorized
+			}
+		}
 		if err := applyAssignmentTransition(assignment, action, user.ID); err != nil {
 			return err
 		}
