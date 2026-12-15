@@ -1,2 +1,21 @@
 # Local Kubernetes secrets
 k8s/postgres-secret.yaml
+# Publication excludes local/generated material; required runtime assets remain tracked.
+node_modules/
+dist/
+**/build/bin/
+package.json.md5
+__pycache__/
+*.exe
+*.log
+*.diff
+*.patch
+*.private.*
+.env
+.env.*
+!.env.example
+*_test.go
+*.test.*
+*.spec.*
+AGENTS.md
+CODEX_HANDOFF.md

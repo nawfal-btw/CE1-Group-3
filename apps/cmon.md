@@ -36,13 +36,13 @@ The API command is the composition root. It selects concrete infrastructure, wir
 Keycloak is the sole authentication authority. PostgreSQL is the sole authority for application roles, agency membership, account status, and operational authorization facts.
 
 - Clients send `Authorization: Bearer <access-token>` on every protected request.
-- The Fyne client runs on vehicle terminals. A terminal lists its registered responders; a responder selects themselves and enters a 4-digit PIN, which Keycloak validates as part of authentication. A responder not registered on that terminal supplies their username and PIN instead.
+- The native Wails/Svelte client uses Keycloak Authorization Code with PKCE and individual username/password login. Vehicle operations additionally verify Tailscale identity and agency/resource association.
 - Middleware validates issuer, signing key, expiry, audience, and subject.
 - Invalid or malformed tokens return `401 Unauthorized`.
-- The token subject identifies the PostgreSQL user record used when issuing the token. The API does not load that record to validate an otherwise valid token.
+- The signed subject identifies the PostgreSQL user. Protected requests also pass PostgreSQL application-session eligibility and lifecycle checks.
 - Keycloak authenticates users and issues a signed subject claim. PostgreSQL stores the user's role and agency membership, which the application loads for each protected operational use case.
-- The request identity contains only the validated subject ID. Clients must not supply identity fields separately.
-- A token with valid signature, issuer, audience, expiry, and subject is authenticated. Application services load the caller's PostgreSQL user record before operational authorization. Authenticated identity and options endpoints may not require a user record.
+- Request identity contains the verified subject, session identifier and authentication timestamps. Device identity is resolved separately through trusted ingress and LocalAPI, never accepted from client identity fields.
+- Middleware validates the token and application session; application services load PostgreSQL role and agency facts for operational authorization. Identity/options requests also require a valid session and eligible user.
 - Role and agency changes take effect as soon as they commit in PostgreSQL. Logout must invalidate the user's authentication so a logged-out token cannot authorize another request.
 - Ownership, assignment state, and other authorization facts are loaded from PostgreSQL as needed.
 

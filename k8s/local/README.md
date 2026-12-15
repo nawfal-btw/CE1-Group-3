@@ -8,8 +8,8 @@ Verified local versions: k3d v5.9.0, K3s v1.36.4-k3s1. Download k3d from its off
 GitHub release and verify the release checksums before running it.
 
 ```sh
-k3d cluster create ce1-native-poc-20261215 --servers 1 --agents 0 --no-lb --api-port 127.0.0.1:26543 --servers-memory 3g --image rancher/k3s:v1.36.4-k3s1 --k3s-arg "--disable=traefik,servicelb,metrics-server@server:0" --kubeconfig-update-default=false --kubeconfig-switch-context=false --wait --timeout 180s
-k3d kubeconfig get ce1-native-poc-20261215 > PRIVATE_KUBECONFIG
+k3d cluster create ce1-native-local --servers 1 --agents 0 --no-lb --api-port 127.0.0.1:26543 --servers-memory 3g --image rancher/k3s:v1.36.4-k3s1 --k3s-arg "--disable=traefik,servicelb,metrics-server@server:0" --kubeconfig-update-default=false --kubeconfig-switch-context=false --wait --timeout 180s
+k3d kubeconfig get ce1-native-local > PRIVATE_KUBECONFIG
 ```
 
 Use a unique cluster name and unused local API port. Set KUBECONFIG to the private
@@ -20,8 +20,8 @@ Local-path PVC data persists in the node container; preserve the cluster/contain
 This storage is local testing storage, not a backup or HA solution.
 
 ```sh
-docker build --provenance=false -t ce1-native-api:bd8cabd apps
-k3d image import ce1-native-api:bd8cabd -c ce1-native-poc-20261215
+docker build --provenance=false -t ce1-native-api:poc apps
+k3d image import ce1-native-api:poc -c ce1-native-local
 ```
 
 Single-platform image export avoids the observed Docker Desktop multi-platform

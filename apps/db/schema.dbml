@@ -1,7 +1,8 @@
 // Emergency Resource Coordination — data model
 //
 // Paste this file into https://dbdiagram.io to see the diagram.
-// The real database is created by the SQL files in db/migrations; this model must match them.
+// Historical design sketch; db/migrations is the authoritative implemented schema.
+// Later Tailscale/session columns may not be represented in this diagram.
 // Tables or columns marked [PROPOSED] do not exist in the migrations yet.
 //
 // Conventions (same as the migrations and the Go code):

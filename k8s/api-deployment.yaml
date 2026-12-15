@@ -14,7 +14,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: api
-          image: ce1-native-api:2121aee-obs1
+          image: registry.example.com/ce1/ems-api:poc
           imagePullPolicy: IfNotPresent
           # Use the image's /app/api entrypoint; the runtime has no shell.
           ports:
