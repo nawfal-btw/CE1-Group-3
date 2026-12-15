@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -24,12 +23,10 @@ import (
 )
 
 type config struct {
-	port int
-	env  string
-	db   struct {
-		dsn string
-	}
-	keycloak struct {
+	apiPort     string
+	metricsPort string
+	db          string
+	keycloak    struct {
 		issuerURL         string
 		jwksURL           string
 		audience          string
@@ -47,24 +44,20 @@ type app struct {
 
 func main() {
 	var config config
-	flag.IntVar(&config.port, "port", 4000, "API server port")
-	flag.StringVar(&config.env, "environment", "development", "Environment[dev, staging, prod]")
-	// Both flags fill the same field: -db-dsn for local use, -pgsock because the Kubernetes
-	// deployment (k8s/api-deployment.yaml) passes it. Without flags, the environment is used.
-	flag.StringVar(&config.db.dsn, "db-dsn", defaultDSN(), "PostgreSQL DSN")
-	flag.StringVar(&config.db.dsn, "pgsock", defaultDSN(), "PostgreSQL DSN (same as -db-dsn)")
-	flag.StringVar(&config.keycloak.issuerURL, "keycloak-issuer-url", os.Getenv("KEYCLOAK_ISSUER_URL"), "Keycloak issuer URL")
-	flag.StringVar(&config.keycloak.jwksURL, "keycloak-jwks-url", os.Getenv("KEYCLOAK_JWKS_URL"), "Keycloak JWKS URL")
-	flag.StringVar(&config.keycloak.audience, "keycloak-audience", os.Getenv("KEYCLOAK_AUDIENCE"), "Keycloak API audience")
-	flag.StringVar(&config.keycloak.adminURL, "keycloak-admin-url", os.Getenv("KEYCLOAK_ADMIN_URL"), "Keycloak base URL used by the admin client")
-	flag.StringVar(&config.keycloak.adminClientID, "keycloak-admin-client-id", os.Getenv("KEYCLOAK_ADMIN_CLIENT_ID"), "Keycloak admin client ID")
-	flag.StringVar(&config.keycloak.adminClientSecret, "keycloak-admin-client-secret", os.Getenv("KEYCLOAK_ADMIN_CLIENT_SECRET"), "Keycloak admin client secret")
-	flag.Parse()
 
-	// should use real attributes not `nil`
+	config.apiPort = os.Getenv("API_PORT")
+	config.metricsPort = os.Getenv("METRICS_PORT")
+	config.db = os.Getenv("DATABASE_URL")
+
+	config.keycloak.issuerURL = os.Getenv("KEYCLOAK_ISSUER_URL")
+	config.keycloak.jwksURL = os.Getenv("KEYCLOAK_JWKS_URL")
+	config.keycloak.audience = os.Getenv("KEYCLOAK_AUDIENCE")
+	config.keycloak.adminURL = os.Getenv("KEYCLOAK_ADMIN_URL")
+	config.keycloak.adminClientID = os.Getenv("KEYCLOAK_ADMIN_CLIENT_ID")
+	config.keycloak.adminClientSecret = os.Getenv("KEYCLOAK_ADMIN_CLIENT_SECRET")
+
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	// Concrete persistence and authorization adapters are composed here once
-	// their infrastructure configuration is available.
+
 	db, err := setupDB(config)
 	if err != nil {
 		logger.Error(err.Error())
@@ -96,19 +89,15 @@ func main() {
 		os.Exit(1)
 	}
 
-	app := &app{
-		handler: handler,
-		config:  config,
-	}
 	server := &http.Server{
-		Addr:         fmt.Sprintf(":%d", config.port),
-		Handler:      app.handler.Routes(),
+		Addr:         fmt.Sprintf(":%d", config.apiPort),
+		Handler:      handler.Routes(),
 		IdleTimeout:  time.Minute,
 		ReadTimeout:  5 * time.Second,
 		WriteTimeout: 10 * time.Second,
 		ErrorLog:     slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
-	logger.Info("server starting...", "addr", server.Addr, "env", config.env)
+	logger.Info("server starting...", "addr", server.Addr)
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Error("server stopped", "error", err)
 	}
@@ -156,22 +145,11 @@ func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, metrics
 	return handler, nil
 }
 
-// defaultDSN reads the database address from the environment.
-// DEATHSTAR_DB_DSN wins; DATABASE_URL is what compose.yaml sets.
-func defaultDSN() string {
-	if dsn := os.Getenv("DEATHSTAR_DB_DSN"); dsn != "" {
-		return dsn
-	}
-	return os.Getenv("DATABASE_URL")
-}
-
-// setupDB opens the ONE database connection of the application. Every repository receives this
-// same *gorm.DB (see setupHandler), so they all share one connection pool and one configuration.
 func setupDB(cfg config) (*gorm.DB, error) {
-	if cfg.db.dsn == "" {
-		return nil, fmt.Errorf("no database address: set DEATHSTAR_DB_DSN or DATABASE_URL, or pass -db-dsn")
+	if cfg.db == "" {
+		return nil, fmt.Errorf("no database address")
 	}
-	db, err := gorm.Open(gormpostgres.Open(cfg.db.dsn), &gorm.Config{})
+	db, err := gorm.Open(gormpostgres.Open(cfg.db), &gorm.Config{})
 	if err != nil {
 		return nil, err
 	}

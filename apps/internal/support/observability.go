@@ -3,6 +3,7 @@ package support
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -68,11 +69,7 @@ func (o *Observability) Metrics() *HTTPMetrics {
 // InitObservability enables bounded OTLP trace export and a loopback-only Prometheus endpoint
 // when OBSERVABILITY_ENABLED is true. It otherwise leaves OpenTelemetry at its default no-op
 // provider and returns nil.
-func InitObservability(ctx context.Context, logger *slog.Logger) (*Observability, error) {
-	if os.Getenv("OBSERVABILITY_ENABLED") != "true" {
-		return nil, nil
-	}
-
+func InitObservability(ctx context.Context, logger *slog.Logger, port string) (*Observability, error) {
 	exporter, err := otlptracehttp.New(ctx,
 		otlptracehttp.WithTimeout(2*time.Second),
 		otlptracehttp.WithRetry(otlptracehttp.RetryConfig{Enabled: false}),
@@ -80,12 +77,7 @@ func InitObservability(ctx context.Context, logger *slog.Logger) (*Observability
 	if err != nil {
 		return nil, fmt.Errorf("create OTLP trace exporter: %w", err)
 	}
-	ratio := 0.1
-	if raw := os.Getenv("OTEL_TRACES_SAMPLER_ARG"); raw != "" {
-		if parsed, err := strconv.ParseFloat(raw, 64); err == nil && parsed >= 0 && parsed <= 1 {
-			ratio = parsed
-		}
-	}
+	ratio := 1.0
 	provider := sdktrace.NewTracerProvider(
 		sdktrace.WithResource(resource.NewSchemaless(attribute.String("service.name", "ce1-api"))),
 		sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.TraceIDRatioBased(ratio))),
@@ -99,11 +91,10 @@ func InitObservability(ctx context.Context, logger *slog.Logger) (*Observability
 	otel.SetTextMapPropagator(propagation.TraceContext{})
 
 	metrics, registry := newHTTPMetrics()
-	address := os.Getenv("OBSERVABILITY_METRICS_ADDR")
-	if address == "" {
-		address = "127.0.0.1:9091"
+	if port == "" {
+		return nil, errors.New("metrics ADDR not provided")
 	}
-	listener, err := net.Listen("tcp", address)
+	listener, err := net.Listen("tcp", port)
 	if err != nil {
 		logger.Warn("metrics listener unavailable", "error", err)
 		return &Observability{metrics: metrics, tracerProvider: provider}, nil

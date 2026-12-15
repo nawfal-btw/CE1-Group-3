@@ -44,13 +44,6 @@ func (w *responseRecorder) WriteHeader(status int) {
 	}
 }
 
-func (w *responseRecorder) Write(data []byte) (int, error) {
-	if w.status == 0 {
-		w.WriteHeader(http.StatusOK)
-	}
-	return w.ResponseWriter.Write(data)
-}
-
 func (w *responseRecorder) finalStatus() int {
 	if w.status == 0 {
 		return http.StatusOK
