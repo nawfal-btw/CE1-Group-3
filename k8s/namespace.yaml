@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ce1-native-poc
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ce1-native-system

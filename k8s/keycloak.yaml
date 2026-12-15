@@ -1,0 +1,106 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak-postgres
+spec:
+  clusterIP: None
+  selector: {app: keycloak-postgres}
+  ports:
+    - {name: postgres, port: 5432, targetPort: postgres}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: keycloak-postgres
+spec:
+  serviceName: keycloak-postgres
+  replicas: 1
+  selector:
+    matchLabels: {app: keycloak-postgres}
+  template:
+    metadata:
+      labels: {app: keycloak-postgres}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17.11-bookworm
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 300m, memory: 192Mi}
+          ports:
+            - {name: postgres, containerPort: 5432}
+          envFrom:
+            - secretRef: {name: keycloak-database}
+          readinessProbe:
+            exec:
+              command: [sh, -c, 'pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 1Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+spec:
+  type: ClusterIP
+  selector: {app: keycloak}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: keycloak}
+  template:
+    metadata:
+      labels: {app: keycloak}
+    spec:
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.3.3
+          args: [start, --import-realm, --http-pool-max-threads=20]
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: management, containerPort: 9000}
+          resources:
+            requests: {cpu: 100m, memory: 384Mi}
+            limits: {cpu: 1000m, memory: 768Mi}
+          envFrom:
+            - configMapRef: {name: ce1-auth-config}
+            - secretRef: {name: keycloak-bootstrap}
+            - secretRef: {name: keycloak-client}
+          env:
+            - {name: JAVA_OPTS_KC_HEAP, value: "-Xms128m -Xmx384m"}
+            - {name: KC_DB, value: postgres}
+            - {name: KC_DB_URL, value: 'jdbc:postgresql://keycloak-postgres:5432/ce1_keycloak'}
+            - name: KC_DB_USERNAME
+              valueFrom:
+                secretKeyRef: {name: keycloak-database, key: POSTGRES_USER}
+            - name: KC_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: keycloak-database, key: POSTGRES_PASSWORD}
+            - {name: KC_HOSTNAME_STRICT, value: 'true'}
+            - {name: KC_HTTP_ENABLED, value: 'true'}
+            - {name: KC_PROXY_HEADERS, value: xforwarded}
+            - {name: KC_HEALTH_ENABLED, value: 'true'}
+          startupProbe:
+            httpGet: {path: /health/ready, port: management}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /health/ready, port: management}
+          volumeMounts:
+            - {name: realm, mountPath: /opt/keycloak/data/import, readOnly: true}
+      volumes:
+        - name: realm
+          secret: {secretName: keycloak-realm}

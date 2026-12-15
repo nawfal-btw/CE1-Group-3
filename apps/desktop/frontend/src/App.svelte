@@ -93,7 +93,7 @@
     if (!me) return
     profile = { ...me, role: normalizeRole(me.role) }
     const opt = await perform(() => api('GET', '/opt/incident'))
-    if (opt) options = opt
+    if (opt) options = { types: opt.Types, priorities: opt.Priorities }
     if (profile.role === 'site-admin') await loadAdmin()
     else {
       await loadIncidents()
