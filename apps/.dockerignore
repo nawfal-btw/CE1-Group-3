@@ -4,14 +4,3 @@ keycloak
 ui
 compose.yaml
 *.md
-
-# Keep private/local material out of build contexts.
-.env
-.env.*
-**/node_modules
-**/dist
-**/build/bin
-**/*_test.go
-**/*.log
-**/AGENTS.md
-**/CODEX_HANDOFF.md

@@ -29,7 +29,6 @@ type Handler struct {
 	tracer            trace.Tracer
 	traceContext      propagation.TextMapPropagator
 	metrics           *support.HTTPMetrics
-	terminal          *support.TerminalVerifier
 }
 
 type responseRecorder struct {
@@ -43,13 +42,6 @@ func (w *responseRecorder) WriteHeader(status int) {
 		w.status = status
 		w.ResponseWriter.WriteHeader(status)
 	}
-}
-
-func (w *responseRecorder) Write(data []byte) (int, error) {
-	if w.status == 0 {
-		w.WriteHeader(http.StatusOK)
-	}
-	return w.ResponseWriter.Write(data)
 }
 
 func (w *responseRecorder) finalStatus() int {
@@ -75,7 +67,6 @@ func NewHandler(
 	tracer trace.Tracer,
 	traceContext propagation.TextMapPropagator,
 	metrics *support.HTTPMetrics) *Handler {
-	incidentHandler.sessions = repo
 	return &Handler{
 		assignmentHandler: assignmentHandler,
 		incidentHandler:   incidentHandler,
@@ -94,25 +85,6 @@ func (h Handler) Routes() http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/v1/me", h.getUserProfile)
-	for _, action := range []string{"session", "activity", "unlock", "logout"} {
-		mux.HandleFunc("POST /api/v1/auth/"+action, func(w http.ResponseWriter, r *http.Request) {
-			previous := ""
-			if action == "unlock" {
-				body, err := decodeJSON[struct {
-					PreviousSID string `json:"previousSid"`
-				}](r)
-				if err != nil {
-					writeError(w, http.StatusBadRequest, errBadRequest)
-					return
-				}
-				previous = body.PreviousSID
-			}
-			if !h.session(w, r, action, previous) {
-				return
-			}
-			w.WriteHeader(http.StatusNoContent)
-		})
-	}
 	optionRoutes(mux, h)
 	operationRoutes(mux, h)
 	siteAdminRoutes(mux, h)
@@ -122,7 +94,8 @@ func (h Handler) Routes() http.Handler {
 
 func operationRoutes(mux *http.ServeMux, h Handler) {
 	// Incidents
-	mux.HandleFunc("GET /api/v1/ops/incidents", h.incidentHandler.listIncidents)
+	mux.HandleFunc("GET /api/v1/ops/incidents/owned", h.incidentHandler.listOwnedIncidents)
+	mux.HandleFunc("GET /api/v1/ops/incidents/assigned", h.incidentHandler.listAssignedIncidents)
 	mux.HandleFunc("POST /api/v1/ops/incidents", h.incidentHandler.createIncident)
 	mux.HandleFunc("GET /api/v1/ops/incidents/stream", h.incidentHandler.streamOwnedIncidents)
 
@@ -135,7 +108,7 @@ func operationRoutes(mux *http.ServeMux, h Handler) {
 	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/assignments", h.assignmentHandler.requestAssignment)
 
 	// Assignments
-	mux.HandleFunc("GET /api/v1/ops/assignments", h.assignmentHandler.listAssignments)
+	mux.HandleFunc("GET /api/v1/ops/assignments/owned", h.assignmentHandler.listOwnedAssignments)
 	mux.HandleFunc("GET /api/v1/ops/assignments/{assignmentId}", h.assignmentHandler.getAssignment)
 
 	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/transition", h.vehicleRequest(h.assignmentHandler.transitionAssignment))
@@ -143,7 +116,6 @@ func operationRoutes(mux *http.ServeMux, h Handler) {
 	// Dispatcher catalogue and responder manning are intentionally distinct.
 	mux.HandleFunc("GET /api/v1/ops/resources", h.resourceHandler.listResourceCatalogue)
 	mux.HandleFunc("GET /api/v1/ops/resources/{resourceId}", h.resourceHandler.getResourceCatalogue)
-	mux.HandleFunc("GET /api/v1/ops/resources/terminal", h.vehicleRequest(h.resourceHandler.terminal))
 	mux.HandleFunc("PUT /api/v1/ops/resources/{resourceId}/manning", h.vehicleRequest(h.resourceHandler.manResource))
 	mux.HandleFunc("DELETE /api/v1/ops/resources/{resourceId}/manning", h.vehicleRequest(h.resourceHandler.unmanResource))
 
@@ -210,34 +182,15 @@ func (h Handler) middleware(next http.Handler) http.Handler {
 	return h.observabilityMiddleware(h.authMiddleware(next))
 }
 
-func (h *Handler) SetTerminalVerifier(verifier *support.TerminalVerifier) { h.terminal = verifier }
-
-// Bearer authentication runs first. Dispatcher cancellation and ordinary reads
-// never depend on the daemon. Current eligibility is rechecked in each mutation.
 func (h Handler) vehicleRequest(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		user, err := h.repo.GetUser(r.Context(), support.IdentityFromContext(r.Context()).SubjectID)
-		if err != nil {
-			status, failure := mapError(err)
-			writeError(w, status, failure)
-			return
-		}
-		if user.Role == string(support.RoleResponder) {
-			ctx, err := h.terminal.Verify(r)
-			if err != nil {
-				status, failure := mapError(err)
-				writeError(w, status, failure)
-				return
-			}
-			r = r.WithContext(ctx)
-		}
-		next(w, r)
+		next(w, r.WithContext(support.WithTerminalSecret(r.Context(), r.Header.Get(support.TerminalSecretHeader))))
 	}
 }
 
 func (h Handler) observabilityMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, span := h.tracer.Start(h.traceContext.Extract(r.Context(), propagation.HeaderCarrier(r.Header)), "http", trace.WithSpanKind(trace.SpanKindServer))
+		ctx, span := h.tracer.Start(h.traceContext.Extract(r.Context(), propagation.HeaderCarrier(r.Header)), "http")
 		recorder := &responseRecorder{ResponseWriter: w}
 		start := time.Now()
 		next.ServeHTTP(recorder, r.WithContext(ctx))
@@ -257,57 +210,30 @@ func (h Handler) observabilityMiddleware(next http.Handler) http.Handler {
 		}
 		span.End()
 		h.metrics.Complete(ctx, route, status, duration)
-		attributes := []any{"method", r.Method, "status", status, "duration_ms", duration.Milliseconds(), "route", route}
-		if spanContext := span.SpanContext(); spanContext.IsValid() {
-			attributes = append(attributes, "trace_id", spanContext.TraceID().String())
-		}
 		if status >= http.StatusBadRequest {
+			attributes := []any{"status", status, "duration_ms", duration.Milliseconds(), "route", route}
+			if spanContext := span.SpanContext(); spanContext.IsValid() {
+				attributes = append(attributes, "trace_id", spanContext.TraceID().String())
+			}
 			h.logger.WarnContext(ctx, "HTTP request failed", attributes...)
-		} else {
-			h.logger.InfoContext(ctx, "HTTP request completed", attributes...)
 		}
 	})
 }
 
 func (h Handler) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if mux, ok := next.(*http.ServeMux); ok {
-			if recorder, ok := w.(*responseRecorder); ok {
-				_, recorder.route = mux.Handler(r)
-			}
-		}
 		identity, err := h.authenticator.Authenticate(r.Context(), r.Header.Get("Authorization"))
 		if err != nil {
+			if recorder, ok := w.(*responseRecorder); ok {
+				recorder.route = "authentication"
+			}
 			writeError(w, http.StatusUnauthorized, errors.New("authentication required"))
 			return
 		}
 		r = r.WithContext(support.WithIdentity(r.Context(), identity))
-		// Only explicit admission, fresh-auth unlock and logout bypass the active
-		// session gate. Activity never bypasses it or creates a missing session.
-		lifecycle := r.Method == http.MethodPost && (r.URL.Path == "/api/v1/auth/session" || r.URL.Path == "/api/v1/auth/unlock" || r.URL.Path == "/api/v1/auth/logout")
-		if !lifecycle && !h.session(w, r, "check", "") {
-			return
-		}
 		next.ServeHTTP(w, r)
 		if recorder, ok := w.(*responseRecorder); ok && r.Pattern != "" {
 			recorder.route = r.Pattern
 		}
 	})
-}
-
-func (h Handler) session(w http.ResponseWriter, r *http.Request, action, previous string) bool {
-	err := h.repo.Session(r.Context(), support.IdentityFromContext(r.Context()), action, previous)
-	if err == nil {
-		return true
-	}
-	status := http.StatusServiceUnavailable
-	if errors.Is(err, support.ErrUnauthorized) {
-		status = http.StatusUnauthorized
-		err = errors.New("authentication required")
-	}
-	if errors.Is(err, support.ErrSessionLocked) {
-		status = http.StatusUnauthorized
-	}
-	writeError(w, status, err)
-	return false
 }

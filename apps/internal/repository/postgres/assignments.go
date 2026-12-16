@@ -68,15 +68,34 @@ type resourceAvailabilityRow struct {
 	ID uuid.UUID `gorm:"column:id;type:uuid;primaryKey"`
 }
 
-func (s *Repo) GetAssignment(ctx context.Context, id, userID uuid.UUID, dispatcher bool) (*Assignment, error) {
-	return s.getVisibleAssignment(s.assignmentQuery(ctx, userID, dispatcher), id)
+func (s *Repo) GetAssignment(ctx context.Context, id uuid.UUID) (*Assignment, error) {
+	var row assignmentRow
+
+	err := s.assignmentQuery(ctx).
+		Select("a.*, r.agency_id AS resource_agency_id").
+		Where("a.id = ?", id).
+		Take(&row).Error
+
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	return rowToAssignment(row), nil
 }
 
-func (s *Repo) ListAssignments(ctx context.Context, userID uuid.UUID, dispatcher bool, filter ListAssignmentsFilter) ([]*Assignment, error) {
-	return s.listVisibleAssignments(s.assignmentQuery(ctx, userID, dispatcher), filter)
+func (s *Repo) ListAssignments(ctx context.Context, filter ListAssignmentsFilter) ([]*Assignment, error) {
+	return s.listAssignments(s.assignmentQuery(ctx), filter)
 }
 
-func (s *Repo) listVisibleAssignments(query *gorm.DB, filter ListAssignmentsFilter) ([]*Assignment, error) {
+func (s *Repo) ListOwnedAssignments(ctx context.Context, userID uuid.UUID) ([]*Assignment, error) {
+	query := s.assignmentQuery(ctx).Where("r.manned_by_user_id = ? OR a.accepted_by_user_id = ?", userID, userID)
+	return s.listAssignments(query, ListAssignmentsFilter{Statuses: []string{"requested", "accepted"}})
+}
+
+func (s *Repo) listAssignments(query *gorm.DB, filter ListAssignmentsFilter) ([]*Assignment, error) {
 	if filter.IncidentID != nil {
 		query = query.Where("a.incident_id = ?", *filter.IncidentID)
 	}
@@ -121,21 +140,6 @@ func (s *Repo) RequestAssignment(ctx context.Context, request *RequestAssignment
 
 func (s *Repo) LockAssignmentForTransition(ctx context.Context, id, actorID uuid.UUID, actorIsDispatcher bool, action string) (*Assignment, error) {
 	db := dbFromContext(ctx, s.orm).WithContext(ctx)
-	// Keep the device association stable until the transition commits. Match the
-	// incident -> resource -> assignment order used when incidents release vehicles.
-	var discovered assignmentRow
-	if err := db.Take(&discovered, "id = ?", id).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrNotFound
-		}
-		return nil, err
-	}
-	if _, err := s.LockIncident(ctx, discovered.IncidentID); err != nil {
-		return nil, err
-	}
-	if _, err := s.LockResource(ctx, discovered.ResourceID); err != nil {
-		return nil, err
-	}
 	var row *assignmentRow
 	var err error
 	switch action {
@@ -166,24 +170,8 @@ func (resourceAvailabilityRow) TableName() string {
 	return "resources"
 }
 
-func (s *Repo) assignmentQuery(ctx context.Context, userID uuid.UUID, dispatcher bool) *gorm.DB {
-	query := dbFromContext(ctx, s.orm).WithContext(ctx).Table("assignments AS a").Joins("JOIN resources AS r ON r.id = a.resource_id")
-	if dispatcher {
-		return query.Joins("JOIN incidents AS i ON i.id = a.incident_id").Where("i.owner_user_id = ?", userID)
-	}
-	return query.Where("r.manned_by_user_id = ? OR a.accepted_by_user_id = ?", userID, userID)
-}
-
-func (s *Repo) getVisibleAssignment(query *gorm.DB, id uuid.UUID) (*Assignment, error) {
-	var row assignmentRow
-	err := query.Select("a.*, r.agency_id AS resource_agency_id").Where("a.id = ?", uuid.UUID(id)).Take(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	return rowToAssignment(row), nil
+func (s *Repo) assignmentQuery(ctx context.Context) *gorm.DB {
+	return dbFromContext(ctx, s.orm).WithContext(ctx).Table("assignments AS a").Joins("JOIN resources AS r ON r.id = a.resource_id")
 }
 
 func lockMannedAssignment(tx *gorm.DB, id, responderID uuid.UUID) (*assignmentRow, error) {

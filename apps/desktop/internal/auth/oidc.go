@@ -5,12 +5,10 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
-	"strings"
 	"sync"
 	"time"
 
@@ -19,11 +17,10 @@ import (
 )
 
 type Manager struct {
-	config            oauth2.Config
-	store             TokenStore
-	mu                sync.Mutex
-	token             *oauth2.Token
-	providerLoggedOut bool
+	config oauth2.Config
+	store  TokenStore
+	mu     sync.Mutex
+	token  *oauth2.Token
 }
 
 func NewManager(cfg config.Config) *Manager {
@@ -88,63 +85,10 @@ func (m *Manager) Clear() error {
 	return m.store.Clear()
 }
 
-// Metadata only: the API independently verifies this token and both subjects.
-func (m *Manager) SessionID() string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.token == nil {
-		return ""
-	}
-	parts := strings.Split(m.token.AccessToken, ".")
-	if len(parts) != 3 {
-		return ""
-	}
-	data, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return ""
-	}
-	var claims struct {
-		SID string `json:"sid"`
-	}
-	if json.Unmarshal(data, &claims) != nil {
-		return ""
-	}
-	return claims.SID
-}
-
 func (m *Manager) setToken(token *oauth2.Token) {
 	m.mu.Lock()
 	m.token = token
-	m.providerLoggedOut = false
 	m.mu.Unlock()
-}
-
-// Keycloak's refresh-token logout ends this SSO session, not every user session.
-func (m *Manager) EndSession(ctx context.Context) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.providerLoggedOut {
-		return nil
-	} // Retry after cancelled login.
-	if m.token == nil || m.token.RefreshToken == "" {
-		return fmt.Errorf("no refresh credential for provider logout")
-	}
-	form := url.Values{"client_id": {m.config.ClientID}, "refresh_token": {m.token.RefreshToken}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(m.config.Endpoint.TokenURL, "/token")+"/logout", strings.NewReader(form.Encode()))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	response, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("provider logout unavailable: %w", err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusNoContent {
-		return fmt.Errorf("provider logout failed: HTTP %d", response.StatusCode)
-	}
-	m.providerLoggedOut = true
-	return nil
 }
 
 // Login performs Authorization Code with PKCE through a loopback callback.

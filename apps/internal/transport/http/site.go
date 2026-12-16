@@ -35,18 +35,16 @@ func toOperatorResponse(operator *postgres.Operator) operatorResponse {
 }
 
 type createResourceRequest struct {
-	Name            string          `json:"displayName"`
-	Type            string          `json:"canonicalType"`
-	IsOperational   bool            `json:"isOperational"`
-	Attributes      json.RawMessage `json:"attributes"`
-	TailscaleNodeID *string         `json:"tailscaleNodeId"`
+	Name          string          `json:"displayName"`
+	Type          string          `json:"canonicalType"`
+	IsOperational bool            `json:"isOperational"`
+	Attributes    json.RawMessage `json:"attributes"`
 }
 type patchResourceRequest struct {
-	Name            Option[string]          `json:"displayName"`
-	Type            Option[string]          `json:"canonicalType"`
-	IsOperational   Option[bool]            `json:"isOperational"`
-	Attributes      Option[json.RawMessage] `json:"attributes"`
-	TailscaleNodeID Option[string]          `json:"tailscaleNodeId"`
+	Name          Option[string]          `json:"displayName"`
+	Type          Option[string]          `json:"canonicalType"`
+	IsOperational Option[bool]            `json:"isOperational"`
+	Attributes    Option[json.RawMessage] `json:"attributes"`
 }
 type setResourceOperationalStatusRequest struct {
 	IsOperational bool `json:"isOperational"`
@@ -141,7 +139,7 @@ func (h SiteAdminHandler) createResource(w http.ResponseWriter, r *http.Request)
 		writeError(w, status, err)
 		return
 	}
-	resource, err := h.repo.CreateSiteResource(r.Context(), user.AgencyID, request.Name, request.Type, request.IsOperational, request.Attributes, request.TailscaleNodeID)
+	resource, err := h.repo.CreateSiteResource(r.Context(), user.AgencyID, request.Name, request.Type, request.IsOperational, request.Attributes)
 	if err != nil {
 		status, err := mapError(err)
 		writeError(w, status, err)
@@ -186,7 +184,7 @@ func (h SiteAdminHandler) patchResource(w http.ResponseWriter, r *http.Request) 
 		writeError(w, status, err)
 		return
 	}
-	resource, err := h.repo.PatchSiteResource(r.Context(), uuid.UUID(id), user.AgencyID, toDomainPatch(request.Name), toDomainPatch(request.Type), toDomainPatch(request.IsOperational), toDomainPatch(request.Attributes), toDomainPatch(request.TailscaleNodeID))
+	resource, err := h.repo.PatchSiteResource(r.Context(), uuid.UUID(id), user.AgencyID, toDomainPatch(request.Name), toDomainPatch(request.Type), toDomainPatch(request.IsOperational), toDomainPatch(request.Attributes))
 	if err != nil {
 		status, err := mapError(err)
 		writeError(w, status, err)
@@ -211,7 +209,7 @@ func (h SiteAdminHandler) setResourceOperationalStatus(w http.ResponseWriter, r 
 		writeError(w, status, err)
 		return
 	}
-	resource, err := h.repo.PatchSiteResource(r.Context(), uuid.UUID(id), user.AgencyID, postgres.Patch[string]{}, postgres.Patch[string]{}, postgres.Patch[bool]{Value: &request.IsOperational, Set: true}, postgres.Patch[json.RawMessage]{}, postgres.Patch[string]{})
+	resource, err := h.repo.PatchSiteResource(r.Context(), uuid.UUID(id), user.AgencyID, postgres.Patch[string]{}, postgres.Patch[string]{}, postgres.Patch[bool]{Value: &request.IsOperational, Set: true}, postgres.Patch[json.RawMessage]{})
 	if err != nil {
 		status, err := mapError(err)
 		writeError(w, status, err)

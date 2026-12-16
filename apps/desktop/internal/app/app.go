@@ -16,74 +16,32 @@ import (
 )
 
 type App struct {
-	cfg       config.Config
-	auth      *auth.Manager
-	mu        sync.RWMutex
-	client    *api.Client
-	unlockSID string
-	ctx       context.Context
-	stream    context.CancelFunc
+	cfg    config.Config
+	auth   *auth.Manager
+	mu     sync.RWMutex
+	client *api.Client
+	ctx    context.Context
+	stream context.CancelFunc
 }
 
 func New(cfg config.Config, manager *auth.Manager) *App { return &App{cfg: cfg, auth: manager} }
 func (a *App) Startup(ctx context.Context) {
 	a.ctx = ctx
 	if token, err := a.auth.StoredToken(context.Background()); err == nil && token != nil {
-		a.client = api.New(a.cfg.APIURL, a.auth.AccessToken)
+		a.client = api.New(a.cfg.APIURL, a.auth.AccessToken, a.cfg.TerminalSecret)
 	}
 }
 func (a *App) Login() error {
-	if a.auth.SessionID() != "" {
-		if err := a.auth.EndSession(context.Background()); err != nil {
-			return err
-		}
-	}
-	return a.login("")
-}
-func (a *App) Unlock() error {
-	a.StopIncidentStream()
-	a.mu.Lock()
-	if a.unlockSID == "" {
-		a.unlockSID = a.auth.SessionID()
-	}
-	previous := a.unlockSID
-	a.mu.Unlock()
-	if previous == "" {
-		return authRequired{}
-	}
-	if err := a.auth.EndSession(context.Background()); err != nil {
-		return err
-	}
-	return a.login(previous)
-}
-func (a *App) login(previous string) error {
 	if _, err := a.auth.Login(context.Background(), auth.OpenBrowser); err != nil {
 		return err
 	}
-	client := api.New(a.cfg.APIURL, a.auth.AccessToken)
-	path := "/auth/session"
-	var body json.RawMessage
-	if previous != "" {
-		path = "/auth/unlock"
-		body, _ = json.Marshal(map[string]string{"previousSid": previous})
-	}
-	if _, err := client.Request(context.Background(), "POST", path, nil, body); err != nil {
-		return err
-	}
 	a.mu.Lock()
-	a.client = client
-	a.unlockSID = ""
+	a.client = api.New(a.cfg.APIURL, a.auth.AccessToken, a.cfg.TerminalSecret)
 	a.mu.Unlock()
 	return nil
 }
 func (a *App) Logout() error {
 	a.StopIncidentStream()
-	if _, err := a.Request("POST", "/auth/logout", nil, nil); err != nil {
-		return err
-	}
-	if err := a.auth.EndSession(context.Background()); err != nil {
-		return err
-	}
 	a.mu.Lock()
 	a.client = nil
 	a.mu.Unlock()
@@ -109,9 +67,6 @@ func (a *App) StartIncidentStream(incidentID string) error {
 	go func() {
 		for ctx.Err() == nil {
 			_ = client.StreamIncidents(ctx, incidentID, func(event api.IncidentEvent) {
-				if event.Type == "session-locked" || event.Type == "session-ended" {
-					cancel()
-				}
 				runtime.EventsEmit(a.ctx, "incident-stream", event)
 			})
 			if ctx.Err() != nil {

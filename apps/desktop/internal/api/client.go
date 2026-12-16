@@ -15,9 +15,10 @@ import (
 
 type TokenSource func(context.Context) (string, error)
 type Client struct {
-	baseURL string
-	http    *http.Client
-	token   TokenSource
+	baseURL        string
+	http           *http.Client
+	token          TokenSource
+	terminalSecret string
 }
 
 type IncidentEvent struct {
@@ -38,8 +39,8 @@ func (c *Client) Request(ctx context.Context, method, path string, query url.Val
 	return result, nil
 }
 
-func New(baseURL string, token TokenSource) *Client {
-	return &Client{strings.TrimRight(baseURL, "/"), http.DefaultClient, token}
+func New(baseURL string, token TokenSource, terminalSecret string) *Client {
+	return &Client{baseURL: strings.TrimRight(baseURL, "/"), http: http.DefaultClient, token: token, terminalSecret: terminalSecret}
 }
 func (c *Client) Profile(x context.Context) (domain.Profile, error) {
 	var v domain.Profile
@@ -48,10 +49,6 @@ func (c *Client) Profile(x context.Context) (domain.Profile, error) {
 func (c *Client) IncidentOptions(x context.Context) (domain.IncidentOptions, error) {
 	var v domain.IncidentOptions
 	return v, c.do(x, "GET", "/opt/incident", nil, nil, &v)
-}
-func (c *Client) Incidents(x context.Context, q url.Values) (domain.IncidentPage, error) {
-	var v domain.IncidentPage
-	return v, c.do(x, "GET", "/ops/incidents", q, nil, &v)
 }
 
 // StreamIncidents keeps the bearer token in Go and forwards only invalidation events.
@@ -76,17 +73,6 @@ func (c *Client) StreamIncidents(ctx context.Context, incidentID string, receive
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		if res.StatusCode == http.StatusUnauthorized {
-			var failure struct {
-				Error string `json:"error"`
-			}
-			_ = json.NewDecoder(res.Body).Decode(&failure)
-			kind := "session-ended"
-			if failure.Error == "session_locked" {
-				kind = "session-locked"
-			}
-			receive(IncidentEvent{Type: kind})
-		}
 		return fmt.Errorf("incident stream failed: %s", res.Status)
 	}
 
@@ -227,6 +213,9 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 		return e
 	}
 	r.Header.Set("Authorization", "Bearer "+t)
+	if c.vehicleRequest(method, path) && c.terminalSecret != "" {
+		r.Header.Set("X-Emergency-Terminal-Secret", c.terminalSecret)
+	}
 	res, e := c.http.Do(r)
 	if e != nil {
 		return e
@@ -242,10 +231,17 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 		}
 		return fmt.Errorf("API request failed: %s", x.Error)
 	}
-	if target != nil && res.StatusCode != http.StatusNoContent {
+	if target != nil {
 		if e = json.NewDecoder(res.Body).Decode(target); e != nil {
 			return fmt.Errorf("decode API response: %w", e)
 		}
 	}
 	return nil
+}
+
+func (c *Client) vehicleRequest(method, path string) bool {
+	if (method == http.MethodPut || method == http.MethodDelete) && strings.HasPrefix(path, "/ops/resources/") && strings.HasSuffix(path, "/manning") {
+		return true
+	}
+	return method == http.MethodPost && strings.HasPrefix(path, "/ops/assignments/") && strings.HasSuffix(path, "/transition")
 }

@@ -2,13 +2,10 @@ package http
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
-
-	"go.opentelemetry.io/otel"
 
 	"github.com/google/uuid"
 	application "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
@@ -18,7 +15,7 @@ import (
 
 type IncidentHandler struct {
 	incidentService *application.IncidentService
-	sessions        *postgres.Repo
+	repo            *postgres.Repo
 }
 
 type createIncidentRequest struct {
@@ -38,13 +35,6 @@ type incidentTransitionRequest struct {
 	Action string `json:"action"`
 }
 
-type listIncidentsRequest struct {
-	Status   []string   `json:"status"`
-	AgencyID *uuid.UUID `json:"agencyId"`
-	Priority []string   `json:"priority"`
-	Type     []string   `json:"type"`
-}
-
 type incidentListResponse struct {
 	Incidents []*postgres.Incident `json:"incidents"`
 }
@@ -56,8 +46,8 @@ type locationRequest struct {
 	LocationDescription Option[string]  `json:"locationDescription"`
 }
 
-func NewIncidentHandler(incidentService *application.IncidentService) *IncidentHandler {
-	return &IncidentHandler{incidentService: incidentService}
+func NewIncidentHandler(incidentService *application.IncidentService, repo *postgres.Repo) *IncidentHandler {
+	return &IncidentHandler{incidentService: incidentService, repo: repo}
 }
 
 func (h IncidentHandler) createIncident(w http.ResponseWriter, r *http.Request) {
@@ -117,13 +107,12 @@ func (h IncidentHandler) patchIncident(w http.ResponseWriter, r *http.Request) {
 
 func (h IncidentHandler) getIncident(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	identity := support.IdentityFromContext(r.Context())
 	id, err := pathUUID(r, "incidentId")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	incidentResponse, err := h.incidentService.GetIncident(ctx, identity, id)
+	incidentResponse, err := h.repo.GetIncident(ctx, id)
 	if err != nil {
 		status, err := mapError(err)
 		writeError(w, status, err)
@@ -132,16 +121,24 @@ func (h IncidentHandler) getIncident(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, incidentResponse)
 }
 
-func (h IncidentHandler) listIncidents(w http.ResponseWriter, r *http.Request) {
-	ctx, span := otel.Tracer("incident-api").Start(r.Context(), "http.list_incidents")
-	defer span.End()
-	identity := support.IdentityFromContext(r.Context())
-	request, err := toListIncidentsRequest(r)
+func (h IncidentHandler) listOwnedIncidents(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	identity := support.IdentityFromContext(ctx)
+	filter := postgres.ListIncidentsFilter{OwnerUserID: &identity.SubjectID}
+	incidents, err := h.repo.ListIncidents(ctx, filter)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
-	incidents, err := h.incidentService.ListIncidents(ctx, identity, request.Status, request.AgencyID, request.Priority, request.Type)
+	writeJSON(w, http.StatusOK, incidentListResponse{Incidents: incidents})
+}
+
+func (h IncidentHandler) listAssignedIncidents(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	identity := support.IdentityFromContext(ctx)
+	filter := postgres.ListIncidentsFilter{AcceptedByUserID: &identity.SubjectID}
+	incidents, err := h.repo.ListIncidents(ctx, filter)
 	if err != nil {
 		status, err := mapError(err)
 		writeError(w, status, err)
@@ -186,11 +183,6 @@ func (h IncidentHandler) streamAssignedIncident(w http.ResponseWriter, r *http.R
 }
 
 func (h IncidentHandler) streamIncidents(w http.ResponseWriter, r *http.Request, incidentID uuid.UUID) {
-	identity := support.IdentityFromContext(r.Context())
-	// Recheck before every event and heartbeat; an open connection is not a session.
-	validSession := func() bool {
-		return time.Now().Before(identity.TokenExpiresAt) && h.sessions.Session(r.Context(), identity, "check", "") == nil
-	}
 	notifications, unsubscribe, err := h.incidentService.SubscribeIncidents(r.Context(), support.IdentityFromContext(r.Context()), incidentID)
 	if err != nil {
 		status, mapped := mapError(err)
@@ -217,9 +209,6 @@ func (h IncidentHandler) streamIncidents(w http.ResponseWriter, r *http.Request,
 		case <-r.Context().Done():
 			return
 		case <-heartbeat.C:
-			if !validSession() {
-				return
-			}
 			if _, err := fmt.Fprint(w, ": heartbeat\n\n"); err != nil {
 				return
 			}
@@ -227,9 +216,6 @@ func (h IncidentHandler) streamIncidents(w http.ResponseWriter, r *http.Request,
 				return
 			}
 		case notification := <-notifications:
-			if !validSession() {
-				return
-			}
 			payload, err := json.Marshal(struct {
 				IncidentID uuid.UUID `json:"incidentId"`
 			}{IncidentID: notification.IncidentID})
@@ -237,13 +223,10 @@ func (h IncidentHandler) streamIncidents(w http.ResponseWriter, r *http.Request,
 				return
 			}
 			event := "incident-invalidated"
-			if notification.Revoked {
-				event = "access-revoked"
-			}
 			if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, payload); err != nil {
 				return
 			}
-			if err := controller.Flush(); err != nil || notification.Revoked {
+			if err := controller.Flush(); err != nil {
 				return
 			}
 		}
@@ -279,26 +262,6 @@ func toPatchIncidentInput(id uuid.UUID, request patchIncidentRequest) postgres.P
 			LocationDescription: toDomainPatch(request.Location.LocationDescription),
 		},
 	}
-}
-
-func toListIncidentsRequest(r *http.Request) (listIncidentsRequest, error) {
-	query := r.URL.Query()
-	request := listIncidentsRequest{
-		Status:   queryValues(query["status"]),
-		Priority: queryValues(query["priority"]),
-		Type:     queryValues(query["type"]),
-	}
-	if len(request.Status) == 0 {
-		request.Status = []string{"open", "in_progress", "cancelled"}
-	}
-	if agencyID := query.Get("agencyId"); agencyID != "" {
-		parsed, err := uuid.Parse(agencyID)
-		if err != nil {
-			return listIncidentsRequest{}, errors.New("agencyId must be a UUID")
-		}
-		request.AgencyID = &parsed
-	}
-	return request, nil
 }
 
 func queryValues(values []string) []string {

@@ -34,7 +34,7 @@ func (s *Repo) ListDispatcherDirectory(ctx context.Context) (_ []*DispatcherDire
 	ctx, span := s.tracer.Start(ctx, "repository.list_dispatcher_directory")
 	defer span.End()
 	var entries []*DispatcherDirectoryEntry
-	err = s.orm.WithContext(ctx).Table("users AS u").Select("u.id, u.name, u.agency_id, a.name AS agency_name").Joins("JOIN agencies AS a ON a.id = u.agency_id").Where("u.role = ? AND u.archived_at_utc IS NULL", "dispatcher").Order("u.name ASC, u.id ASC").Find(&entries).Error
+	err = s.orm.WithContext(ctx).Table("users").Select("id, name, agency_id, agency_name").Where("role = ? AND archived_at_utc IS NULL", "dispatcher").Order("name ASC, id ASC").Find(&entries).Error
 	return entries, err
 }
 
@@ -73,8 +73,13 @@ func (s *Repo) CreateSiteOperator(ctx context.Context, id, agencyID uuid.UUID, n
 	if role != "dispatcher" && role != "responder" && role != "call_taker" && role != "site_administrator" {
 		return nil, fmt.Errorf("%w: unknown operator role %q", ErrInvalid, role)
 	}
-	if err = dbFromContext(ctx, s.orm).WithContext(ctx).Table("users").Create(map[string]any{"id": id, "agency_id": agencyID, "name": name, "role": role}).Error; err != nil {
-		return nil, err
+	db := dbFromContext(ctx, s.orm).WithContext(ctx)
+	result := db.Exec("INSERT INTO users (id, agency_id, agency_name, name, role) SELECT ?, id, name, ?, ? FROM agencies WHERE id = ?", id, name, role, agencyID)
+	if result.Error != nil {
+		return nil, result.Error
+	}
+	if result.RowsAffected == 0 {
+		return nil, ErrNotFound
 	}
 	return s.GetSiteOperator(ctx, id, agencyID)
 }

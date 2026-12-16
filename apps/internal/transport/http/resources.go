@@ -26,7 +26,6 @@ type resourceResponse struct {
 	Availability      string          `json:"availability"`
 	OperationalStatus string          `json:"operationalStatus"`
 	MannedByUserID    *uuid.UUID      `json:"mannedByUserId"`
-	TailscaleNodeID   *string         `json:"tailscaleNodeId,omitempty"`
 	Attributes        json.RawMessage `json:"attributes"`
 	CreatedAtUTC      time.Time       `json:"createdAtUtc"`
 	UpdatedAtUTC      time.Time       `json:"updatedAtUtc"`
@@ -128,40 +127,15 @@ func (h ResourceHandler) setManning(w http.ResponseWriter, r *http.Request, man 
 		writeError(w, status, err)
 		return
 	}
-	resource, err := h.repo.GetResource(r.Context(), uuid.UUID(resourceID), user.AgencyID)
-	if err != nil {
-		status, err := mapError(err)
-		writeError(w, status, err)
-		return
-	}
-	if node := support.DeviceNode(r.Context()); node == "" || resource.TailscaleNodeID == nil || *resource.TailscaleNodeID != node {
-		writeError(w, http.StatusForbidden, support.ErrUnauthorized)
-		return
-	}
+	var resource *postgres.Resource
 	if man {
-		resource, err = h.repo.SetResourceManning(r.Context(), uuid.UUID(resourceID), user.ID)
+		resource, err = h.repo.SetResourceManning(r.Context(), uuid.UUID(resourceID), user.AgencyID, user.ID, support.TerminalSecret(r.Context()))
 	} else {
-		resource, err = h.repo.ClearResourceManning(r.Context(), uuid.UUID(resourceID), user.ID)
+		resource, err = h.repo.ClearResourceManning(r.Context(), uuid.UUID(resourceID), user.AgencyID, user.ID, support.TerminalSecret(r.Context()))
 	}
 	if err != nil {
 		status, err := mapError(err)
 		writeError(w, status, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, toResourceResponse(resource))
-}
-
-func (h ResourceHandler) terminal(w http.ResponseWriter, r *http.Request) {
-	user, err := h.authorize(r.Context(), support.IdentityFromContext(r.Context()), support.ActionManResource)
-	if err != nil {
-		status, failure := mapError(err)
-		writeError(w, status, failure)
-		return
-	}
-	resource, err := h.repo.TerminalResource(r.Context(), support.DeviceNode(r.Context()), user.AgencyID)
-	if err != nil {
-		status, failure := mapError(err)
-		writeError(w, status, failure)
 		return
 	}
 	writeJSON(w, http.StatusOK, toResourceResponse(resource))
@@ -199,7 +173,6 @@ func toResourceResponse(resource *postgres.Resource) resourceResponse {
 		Availability:      availability,
 		OperationalStatus: operationalStatus,
 		MannedByUserID:    resource.MannedByUserID,
-		TailscaleNodeID:   resource.TailscaleNodeID,
 		Attributes:        attributes,
 		CreatedAtUTC:      resource.CreatedAtUTC,
 		UpdatedAtUTC:      resource.UpdatedAtUTC,

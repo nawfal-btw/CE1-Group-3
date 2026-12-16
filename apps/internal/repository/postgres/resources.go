@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,10 +12,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 type Resource struct {
@@ -22,7 +21,6 @@ type Resource struct {
 	DisplayName, CanonicalType string
 	IsAvailable, IsOperational bool
 	MannedByUserID             *uuid.UUID
-	TailscaleNodeID            *string
 	Attributes                 json.RawMessage
 	ArchivedAtUTC              *time.Time
 	CreatedAtUTC, UpdatedAtUTC time.Time
@@ -35,18 +33,18 @@ type ResourceCatalogueEntry struct {
 }
 
 type resourceRow struct {
-	ID              uuid.UUID       `gorm:"column:id"`
-	AgencyID        uuid.UUID       `gorm:"column:agency_id"`
-	DisplayName     string          `gorm:"column:display_name"`
-	CanonicalType   string          `gorm:"column:canonical_type"`
-	IsAvailable     bool            `gorm:"column:is_available"`
-	IsOperational   bool            `gorm:"column:is_operational"`
-	MannedByUserID  *uuid.UUID      `gorm:"column:manned_by_user_id"`
-	TailscaleNodeID *string         `gorm:"column:tailscale_node_id"`
-	Attributes      json.RawMessage `gorm:"column:attributes"`
-	CreatedAtUTC    time.Time       `gorm:"column:created_at_utc"`
-	UpdatedAtUTC    time.Time       `gorm:"column:updated_at_utc"`
-	ArchivedAtUTC   *time.Time      `gorm:"column:archived_at_utc"`
+	ID             uuid.UUID       `gorm:"column:id"`
+	AgencyID       uuid.UUID       `gorm:"column:agency_id"`
+	DisplayName    string          `gorm:"column:display_name"`
+	CanonicalType  string          `gorm:"column:canonical_type"`
+	IsAvailable    bool            `gorm:"column:is_available"`
+	IsOperational  bool            `gorm:"column:is_operational"`
+	MannedByUserID *uuid.UUID      `gorm:"column:manned_by_user_id"`
+	Attributes     json.RawMessage `gorm:"column:attributes"`
+	TerminalSecret *string         `gorm:"column:terminal_secret"`
+	CreatedAtUTC   time.Time       `gorm:"column:created_at_utc"`
+	UpdatedAtUTC   time.Time       `gorm:"column:updated_at_utc"`
+	ArchivedAtUTC  *time.Time      `gorm:"column:archived_at_utc"`
 }
 
 func (s *Repo) GetResource(ctx context.Context, id uuid.UUID, agencyID uuid.UUID) (_ *Resource, err error) {
@@ -55,33 +53,9 @@ func (s *Repo) GetResource(ctx context.Context, id uuid.UUID, agencyID uuid.UUID
 	if agencyID == uuid.Nil {
 		return nil, ErrNotFound
 	}
-	query := dbFromContext(ctx, s.orm).WithContext(ctx).Table("resources AS r").Where("r.archived_at_utc IS NULL AND r.agency_id = ?", agencyID)
+	query := s.orm.WithContext(ctx).Table("resources AS r").Where("r.archived_at_utc IS NULL AND r.agency_id = ?", agencyID)
 	var row resourceRow
 	err = query.Select("r.*").Where("r.id = ?", uuid.UUID(id)).Take(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	return rowToResource(row), nil
-}
-
-func (s *Repo) LockResource(ctx context.Context, id uuid.UUID) (*Resource, error) {
-	var row resourceRow
-	err := dbFromContext(ctx, s.orm).WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).Take(&row, "id = ?", id).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	return rowToResource(row), nil
-}
-
-func (s *Repo) TerminalResource(ctx context.Context, node string, agency uuid.UUID) (*Resource, error) {
-	var row resourceRow
-	err := dbFromContext(ctx, s.orm).WithContext(ctx).Where("tailscale_node_id = ? AND agency_id = ? AND archived_at_utc IS NULL", node, agency).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrNotFound
 	}
@@ -125,32 +99,38 @@ func (s *Repo) ListResourceCatalogue(ctx context.Context, agencyID *uuid.UUID, t
 	return result, nil
 }
 
-func (s *Repo) SetResourceManning(ctx context.Context, id uuid.UUID, userID uuid.UUID) (*Resource, error) {
+func (s *Repo) SetResourceManning(ctx context.Context, id, agencyID, userID uuid.UUID, terminalSecret string) (*Resource, error) {
 	var row resourceRow
 	err := dbFromContext(ctx, s.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND tailscale_node_id = ? AND archived_at_utc IS NULL AND (manned_by_user_id IS NULL OR manned_by_user_id = ?)", id, support.DeviceNode(ctx), userID).First(&row).Error; err != nil {
+		if err := tx.Where("id = ? AND agency_id = ? AND archived_at_utc IS NULL AND (manned_by_user_id IS NULL OR manned_by_user_id = ?)", id, agencyID, userID).First(&row).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrNotFound
 			}
 			return err
 		}
+		if !matchesTerminalSecret(row.TerminalSecret, terminalSecret) {
+			return support.ErrUnauthorized
+		}
 		return tx.Model(&resourceRow{}).Where("id = ?", uuid.UUID(id)).Updates(map[string]any{"manned_by_user_id": userID, "updated_at_utc": time.Now().UTC()}).Error
 	})
 	if err != nil {
-		return nil, resourceWriteError(err)
+		return nil, err
 	}
 	row.MannedByUserID = &userID
 	return rowToResource(row), nil
 }
 
-func (s *Repo) ClearResourceManning(ctx context.Context, id uuid.UUID, userID uuid.UUID) (*Resource, error) {
+func (s *Repo) ClearResourceManning(ctx context.Context, id, agencyID, userID uuid.UUID, terminalSecret string) (*Resource, error) {
 	var row resourceRow
 	err := dbFromContext(ctx, s.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND tailscale_node_id = ? AND archived_at_utc IS NULL AND manned_by_user_id = ?", id, support.DeviceNode(ctx), userID).First(&row).Error; err != nil {
+		if err := tx.Where("id = ? AND agency_id = ? AND archived_at_utc IS NULL AND manned_by_user_id = ?", id, agencyID, userID).First(&row).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrNotFound
 			}
 			return err
+		}
+		if !matchesTerminalSecret(row.TerminalSecret, terminalSecret) {
+			return support.ErrUnauthorized
 		}
 		return tx.Model(&resourceRow{}).Where("id = ?", uuid.UUID(id)).Updates(map[string]any{"manned_by_user_id": nil, "updated_at_utc": time.Now().UTC()}).Error
 	})
@@ -159,6 +139,23 @@ func (s *Repo) ClearResourceManning(ctx context.Context, id uuid.UUID, userID uu
 	}
 	row.MannedByUserID = nil
 	return rowToResource(row), nil
+}
+
+// VerifyResourceTerminalSecret checks a resource-local terminal credential without exposing it
+// through the public Resource model or transport responses.
+func (s *Repo) VerifyResourceTerminalSecret(ctx context.Context, id, agencyID uuid.UUID, terminalSecret string) error {
+	var row resourceRow
+	err := dbFromContext(ctx, s.orm).WithContext(ctx).Select("terminal_secret").Where("id = ? AND agency_id = ? AND archived_at_utc IS NULL", id, agencyID).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if !matchesTerminalSecret(row.TerminalSecret, terminalSecret) {
+		return support.ErrUnauthorized
+	}
+	return nil
 }
 
 func (s *Repo) ListSiteResources(ctx context.Context, agencyID uuid.UUID, includeArchived bool) (_ []*Resource, err error) {
@@ -189,21 +186,18 @@ func (s *Repo) GetSiteResource(ctx context.Context, id uuid.UUID, agencyID uuid.
 	return rowToResource(row), nil
 }
 
-func (s *Repo) CreateSiteResource(ctx context.Context, agencyID uuid.UUID, displayName, canonicalType string, isOperational bool, attributes json.RawMessage, node *string) (_ *Resource, err error) {
+func (s *Repo) CreateSiteResource(ctx context.Context, agencyID uuid.UUID, displayName, canonicalType string, isOperational bool, attributes json.RawMessage) (_ *Resource, err error) {
 	if err := validateSiteResource(displayName, canonicalType, attributes); err != nil {
 		return nil, err
 	}
-	if node != nil && strings.TrimSpace(*node) == "" {
-		return nil, ErrInvalid
-	}
-	row := resourceRow{ID: uuid.New(), AgencyID: agencyID, DisplayName: displayName, CanonicalType: canonicalType, IsAvailable: true, IsOperational: isOperational, Attributes: attributes, TailscaleNodeID: node}
+	row := resourceRow{ID: uuid.New(), AgencyID: agencyID, DisplayName: displayName, CanonicalType: canonicalType, IsAvailable: true, IsOperational: isOperational, Attributes: attributes}
 	if err = dbFromContext(ctx, s.orm).WithContext(ctx).Create(&row).Error; err != nil {
-		return nil, resourceWriteError(err)
+		return nil, err
 	}
 	return s.GetSiteResource(ctx, uuid.UUID(row.ID), agencyID)
 }
 
-func (s *Repo) PatchSiteResource(ctx context.Context, id uuid.UUID, agencyID uuid.UUID, displayName, canonicalType Patch[string], isOperational Patch[bool], attributes Patch[json.RawMessage], node Patch[string]) (_ *Resource, err error) {
+func (s *Repo) PatchSiteResource(ctx context.Context, id uuid.UUID, agencyID uuid.UUID, displayName, canonicalType Patch[string], isOperational Patch[bool], attributes Patch[json.RawMessage]) (_ *Resource, err error) {
 	var row resourceRow
 	if err = dbFromContext(ctx, s.orm).WithContext(ctx).Where("id = ? AND agency_id = ?", uuid.UUID(id), agencyID).Take(&row).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -212,13 +206,6 @@ func (s *Repo) PatchSiteResource(ctx context.Context, id uuid.UUID, agencyID uui
 		return nil, err
 	}
 	updates := map[string]any{"updated_at_utc": time.Now().UTC()}
-	if node.Set {
-		if node.Value != nil && strings.TrimSpace(*node.Value) == "" {
-			return nil, ErrInvalid
-		}
-		updates["tailscale_node_id"] = node.Value
-		updates["manned_by_user_id"] = nil
-	}
 	if displayName.Set {
 		if displayName.Value == nil || strings.TrimSpace(*displayName.Value) == "" {
 			return nil, fmt.Errorf("%w: resource display name is required", ErrInvalid)
@@ -244,7 +231,7 @@ func (s *Repo) PatchSiteResource(ctx context.Context, id uuid.UUID, agencyID uui
 		updates["attributes"] = attributes.Value
 	}
 	if err = dbFromContext(ctx, s.orm).WithContext(ctx).Table("resources").Where("id = ? AND agency_id = ?", uuid.UUID(id), agencyID).Updates(updates).Error; err != nil {
-		return nil, resourceWriteError(err)
+		return nil, err
 	}
 	return s.GetSiteResource(ctx, id, agencyID)
 }
@@ -286,7 +273,11 @@ func catalogueRowToDomain(row resourceCatalogueRow) *ResourceCatalogueEntry {
 	return &ResourceCatalogueEntry{ID: uuid.UUID(row.ID), AgencyID: row.AgencyID, AgencyName: row.AgencyName, DisplayName: row.DisplayName, CanonicalType: row.CanonicalType, IsAvailable: row.IsAvailable, IsOperational: row.IsOperational, IsManned: row.IsManned}
 }
 func rowToResource(row resourceRow) *Resource {
-	return &Resource{ID: uuid.UUID(row.ID), AgencyID: row.AgencyID, DisplayName: row.DisplayName, CanonicalType: row.CanonicalType, IsAvailable: row.IsAvailable, IsOperational: row.IsOperational, MannedByUserID: row.MannedByUserID, TailscaleNodeID: row.TailscaleNodeID, Attributes: row.Attributes, CreatedAtUTC: row.CreatedAtUTC, UpdatedAtUTC: row.UpdatedAtUTC, ArchivedAtUTC: row.ArchivedAtUTC}
+	return &Resource{ID: uuid.UUID(row.ID), AgencyID: row.AgencyID, DisplayName: row.DisplayName, CanonicalType: row.CanonicalType, IsAvailable: row.IsAvailable, IsOperational: row.IsOperational, MannedByUserID: row.MannedByUserID, Attributes: row.Attributes, CreatedAtUTC: row.CreatedAtUTC, UpdatedAtUTC: row.UpdatedAtUTC, ArchivedAtUTC: row.ArchivedAtUTC}
+}
+
+func matchesTerminalSecret(stored *string, supplied string) bool {
+	return stored != nil && supplied != "" && subtle.ConstantTimeCompare([]byte(*stored), []byte(supplied)) == 1
 }
 func validateSiteResource(displayName, canonicalType string, attributes json.RawMessage) error {
 	if strings.TrimSpace(displayName) == "" || strings.TrimSpace(canonicalType) == "" {
@@ -298,11 +289,3 @@ func validateSiteResource(displayName, canonicalType string, attributes json.Raw
 	return nil
 }
 func (resourceRow) TableName() string { return "resources" }
-
-func resourceWriteError(err error) error {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" && (pgErr.ConstraintName == "resources_tailscale_node_id_unique" || pgErr.ConstraintName == "resources_one_manned_terminal_per_user_idx") {
-		return ErrInvalid
-	}
-	return err
-}

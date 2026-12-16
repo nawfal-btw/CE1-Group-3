@@ -26,9 +26,6 @@ type Incident struct {
 	CreatedAt   time.Time `json:"createdAtUtc"`
 	UpdatedAt   time.Time `json:"updatedAtUtc"`
 }
-type IncidentPage struct {
-	Incidents []Incident `json:"incidents"`
-}
 type IncidentOptions struct {
 	Types      []string `json:"types"`
 	Priorities []string `json:"priorities"`

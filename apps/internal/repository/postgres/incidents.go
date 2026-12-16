@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -57,16 +56,9 @@ type PatchIncident struct {
 
 type IncidentOptions struct{ Types, Priorities []string }
 
-type IncidentVisibilityScope struct {
-	AgencyID, UserID   uuid.UUID
-	IncludeInvolvement bool
-}
-
 type ListIncidentsFilter struct {
-	Scope             IncidentVisibilityScope
-	Statuses          []string
-	OwnerAgencyID     *uuid.UUID
-	Priorities, Types []string
+	OwnerUserID      *uuid.UUID
+	AcceptedByUserID *uuid.UUID
 }
 
 type incidentRow struct {
@@ -164,16 +156,12 @@ func (s *Repo) PatchIncident(ctx context.Context, patch *PatchIncident, options 
 	return result, err
 }
 
-func (s *Repo) GetIncident(ctx context.Context, id uuid.UUID, scope IncidentVisibilityScope) (incident *Incident, err error) {
+func (s *Repo) GetIncident(ctx context.Context, id uuid.UUID) (incident *Incident, err error) {
 	ctx, span := s.tracer.Start(ctx, "repository.get_incident")
 	defer span.End()
 
-	query, visible := s.incidentVisibilityQuery(ctx, scope)
-	if !visible {
-		return nil, ErrNotFound
-	}
 	var row incidentRow
-	err = query.Select("i.*").Where("i.id = ?", uuid.UUID(id)).Take(&row).Error
+	err = dbFromContext(ctx, s.orm).WithContext(ctx).Table("incidents AS i").Select("i.*").Where("i.id = ?", uuid.UUID(id)).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		// Return the domain's error, not GORM's: the layers above must not depend on GORM,
 		// and the transport layer maps ErrNotFound to HTTP 404.
@@ -218,17 +206,6 @@ func releaseActiveAssignments(tx *gorm.DB, incidentID uuid.UUID, actorUserID uui
 	if err := tx.Table("assignments").Where("incident_id = ? AND status IN ?", uuid.UUID(incidentID), []string{"requested", "accepted"}).Pluck("resource_id", &resourceIDs).Error; err != nil {
 		return err
 	}
-	// Match responder mutations: incident first, then ordered resources, assignments.
-	var resources []resourceRow
-	if len(resourceIDs) > 0 {
-		if err := tx.Where("id IN ?", resourceIDs).Order("id").Clauses(clause.Locking{Strength: "UPDATE"}).Find(&resources).Error; err != nil {
-			return err
-		}
-	}
-	var assignments []assignmentRow
-	if err := tx.Where("incident_id = ? AND status IN ?", incidentID, []string{"requested", "accepted"}).Order("id").Clauses(clause.Locking{Strength: "UPDATE"}).Find(&assignments).Error; err != nil {
-		return err
-	}
 	if err := tx.Table("assignments").Where("incident_id = ? AND status IN ?", uuid.UUID(incidentID), []string{"requested", "accepted"}).Updates(map[string]any{"status": "freed", "freed_by_user_id": actorUserID, "freed_at_utc": now}).Error; err != nil {
 		return err
 	}
@@ -261,62 +238,30 @@ func (s *Repo) GetIncidentOptions(ctx context.Context) (options IncidentOptions,
 	return options, nil
 }
 
-func (s *Repo) ListIncidents(ctx context.Context, filter ListIncidentsFilter) (incidents []*Incident, err error) {
+func (s *Repo) ListIncidents(ctx context.Context, filter ListIncidentsFilter) ([]*Incident, error) {
 	ctx, span := s.tracer.Start(ctx, "repository.list_incidents")
 	defer span.End()
 
-	query, visible := s.incidentVisibilityQuery(ctx, filter.Scope)
-	if !visible {
-		return []*Incident{}, nil
+	query := dbFromContext(ctx, s.orm).WithContext(ctx).Table("incidents AS i")
+	if filter.OwnerUserID != nil {
+		query = query.Where("i.owner_user_id = ?", *filter.OwnerUserID)
 	}
-
-	if len(filter.Statuses) > 0 {
-		query = query.Where("i.status IN ?", filter.Statuses)
-	}
-	if filter.OwnerAgencyID != nil {
-		query = query.Where("i.owner_agency_id = ?", *filter.OwnerAgencyID)
-	}
-	if len(filter.Priorities) > 0 {
-		query = query.Where("i.priority IN ?", filter.Priorities)
-	}
-	if len(filter.Types) > 0 {
-		query = query.Where("i.incident_type IN ?", filter.Types)
+	if filter.AcceptedByUserID != nil {
+		query = query.Where(`EXISTS (
+			SELECT 1 FROM assignments a
+			WHERE a.incident_id = i.id AND a.status = 'accepted' AND a.accepted_by_user_id = ?
+		)`, *filter.AcceptedByUserID)
 	}
 	var rows []incidentRow
-	if err = query.Order("i.created_at_utc DESC, i.id DESC").Find(&rows).Error; err != nil {
+	if err := query.Order("i.created_at_utc DESC, i.id DESC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	incidents = make([]*Incident, len(rows))
+	incidents := make([]*Incident, len(rows))
 	for i, row := range rows {
 		incidents[i] = rowToIncident(row)
 	}
 	return incidents, nil
 }
-
-func (s *Repo) incidentVisibilityQuery(ctx context.Context, scope IncidentVisibilityScope) (*gorm.DB, bool) {
-	query := dbFromContext(ctx, s.orm).WithContext(ctx).Table("incidents AS i")
-	var visibility []string
-	var visibilityArgs []any
-	if scope.AgencyID != uuid.Nil {
-		visibility = append(visibility, "i.owner_agency_id = ?")
-		visibilityArgs = append(visibilityArgs, scope.AgencyID)
-	}
-	if scope.IncludeInvolvement {
-		visibility = append(visibility, `EXISTS (
-			SELECT 1 FROM assignments a
-			WHERE a.incident_id = i.id AND a.status = 'accepted' AND a.accepted_by_user_id = ?
-		)`)
-		visibilityArgs = append(visibilityArgs, scope.UserID)
-	}
-	if len(visibility) == 0 {
-		return query, false
-	}
-	query = query.Where("("+strings.Join(visibility, ") OR (")+")", visibilityArgs...)
-	return query, true
-}
-
-// incidentRow is deliberately separate from Incident so GORM remains a
-// repository concern. A nil column value maps to an uninitialized domain field.
 
 func (incidentRow) TableName() string {
 	return "incidents"

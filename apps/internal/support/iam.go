@@ -5,13 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/MicahParks/keyfunc/v3"
 	"github.com/golang-jwt/jwt/v5"
@@ -20,87 +16,7 @@ import (
 
 var ErrUnauthorized = errors.New("unauthorized")
 
-var ErrDeviceUnavailable = errors.New("terminal verification unavailable")
-
-type deviceKey struct{}
-
-// DeviceNode is populated only after trusted ingress and LocalAPI verification.
-func DeviceNode(ctx context.Context) string {
-	node, _ := ctx.Value(deviceKey{}).(string)
-	return node
-}
-
-type TerminalVerifier struct {
-	client  *http.Client
-	proxies []netip.Prefix
-	host    string
-}
-
-// Empty configuration leaves ordinary native authentication available, while vehicle
-// operations fail closed. CIDRs require an enforced private ingress boundary as well.
-func NewTerminalVerifier(socket, proxies, host string) (*TerminalVerifier, error) {
-	if socket == "" && proxies == "" && host == "" {
-		return nil, nil
-	}
-	if socket == "" || host == "" || strings.ContainsAny(host, "/?#@") || proxies == "" {
-		return nil, errors.New("incomplete terminal verification configuration")
-	}
-	v := &TerminalVerifier{host: host}
-	for _, raw := range strings.Split(proxies, ",") {
-		p, err := netip.ParsePrefix(strings.TrimSpace(raw))
-		if err != nil {
-			return nil, errors.New("invalid trusted terminal proxy CIDR")
-		}
-		v.proxies = append(v.proxies, p)
-	}
-	v.client = &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-		},
-	}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return v, nil
-}
-
-func (v *TerminalVerifier) Verify(r *http.Request) (context.Context, error) {
-	if v == nil {
-		return r.Context(), ErrDeviceUnavailable
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	addr, parseErr := netip.ParseAddr(host)
-	if err != nil || parseErr != nil || r.Host != v.host {
-		return r.Context(), ErrUnauthorized
-	}
-	trusted := false
-	for _, p := range v.proxies {
-		trusted = trusted || p.Contains(addr.Unmap())
-	}
-	proto, forwarded := r.Header.Values("X-Forwarded-Proto"), r.Header.Values("X-Forwarded-For")
-	if !trusted || len(proto) != 1 || proto[0] != "https" || len(forwarded) != 1 {
-		return r.Context(), ErrUnauthorized
-	}
-	peer, err := netip.ParseAddr(forwarded[0])
-	if err != nil || peer.IsUnspecified() || peer.IsLoopback() {
-		return r.Context(), ErrUnauthorized
-	}
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet,
-		"http://local-tailscaled.sock/localapi/v0/whois?addr="+url.QueryEscape(peer.Unmap().String()), nil)
-	if err != nil {
-		return r.Context(), ErrDeviceUnavailable
-	}
-	response, err := v.client.Do(req)
-	if err != nil {
-		return r.Context(), ErrDeviceUnavailable
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return r.Context(), ErrDeviceUnavailable
-	}
-	var result struct{ Node struct{ StableID string } }
-	if json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&result) != nil || strings.TrimSpace(result.Node.StableID) == "" {
-		return r.Context(), ErrDeviceUnavailable
-	}
-	return context.WithValue(r.Context(), deviceKey{}, result.Node.StableID), nil
-}
+const TerminalSecretHeader = "X-Emergency-Terminal-Secret"
 
 type Role string
 
@@ -112,13 +28,8 @@ const (
 )
 
 type Identity struct {
-	SubjectID       uuid.UUID
-	SessionID       string
-	AuthenticatedAt int64
-	TokenExpiresAt  time.Time
+	SubjectID uuid.UUID
 }
-
-var ErrSessionLocked = errors.New("session_locked")
 
 type Action string
 
@@ -126,8 +37,6 @@ const (
 	ActionCreateIncident          Action = "create_incident"
 	ActionEditIncident            Action = "edit_incident"
 	ActionRequestAssignment       Action = "request_assignment"
-	ActionReadIncidents           Action = "read_incidents"
-	ActionReadAssignments         Action = "read_assignments"
 	ActionReadResourceCatalogue   Action = "read_resource_catalogue"
 	ActionReadDispatcherDirectory Action = "read_dispatcher_directory"
 	ActionManResource             Action = "man_resource"
@@ -141,14 +50,6 @@ func Authorize(role Role, action Action) error {
 		}
 	case ActionEditIncident, ActionRequestAssignment:
 		if role == RoleDispatcher {
-			return nil
-		}
-	case ActionReadIncidents:
-		if role == RoleDispatcher || role == RoleCallTaker || role == RoleResponder {
-			return nil
-		}
-	case ActionReadAssignments:
-		if role == RoleDispatcher || role == RoleResponder {
 			return nil
 		}
 	case ActionReadResourceCatalogue:
@@ -334,11 +235,7 @@ type keycloakAuthenticator struct {
 	keys     keyfunc.Keyfunc
 }
 
-type keycloakClaims struct {
-	jwt.RegisteredClaims
-	SessionID       string `json:"sid"`
-	AuthenticatedAt int64  `json:"auth_time"`
-}
+type keycloakClaims struct{ jwt.RegisteredClaims }
 
 func NewKeycloakAuthenticator(ctx context.Context, config KeycloakConfig) (Authenticator, error) {
 	if config.IssuerURL == "" || config.JWKSURL == "" || config.Audience == "" {
@@ -369,13 +266,12 @@ func (a *keycloakAuthenticator) Authenticate(ctx context.Context, authorization 
 	if err != nil {
 		return Identity{}, errors.New("invalid subject claim")
 	}
-	if claims.SessionID == "" || claims.AuthenticatedAt <= 0 || claims.ExpiresAt == nil {
-		return Identity{}, errors.New("missing session claims")
-	}
-	return Identity{SubjectID: subjectID, SessionID: claims.SessionID, AuthenticatedAt: claims.AuthenticatedAt, TokenExpiresAt: claims.ExpiresAt.Time}, nil
+	return Identity{SubjectID: subjectID}, nil
 }
 
 type identityContextKey struct{}
+
+type terminalSecretContextKey struct{}
 
 func WithIdentity(ctx context.Context, identity Identity) context.Context {
 	return context.WithValue(ctx, identityContextKey{}, identity)
@@ -384,4 +280,13 @@ func WithIdentity(ctx context.Context, identity Identity) context.Context {
 func IdentityFromContext(ctx context.Context) Identity {
 	identity, _ := ctx.Value(identityContextKey{}).(Identity)
 	return identity
+}
+
+func WithTerminalSecret(ctx context.Context, secret string) context.Context {
+	return context.WithValue(ctx, terminalSecretContextKey{}, secret)
+}
+
+func TerminalSecret(ctx context.Context) string {
+	secret, _ := ctx.Value(terminalSecretContextKey{}).(string)
+	return secret
 }

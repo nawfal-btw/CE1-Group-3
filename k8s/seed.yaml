@@ -1,4 +1,5 @@
 # Run once after app-migrate completes, before starting the API.
+# Requires ConfigMap app-seed with key seed.sql (from apps/db/seed.sql).
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -7,24 +8,43 @@ spec:
   backoffLimit: 0
   template:
     metadata:
-      labels: {app: app-seed}
+      labels:
+        app: app-seed
     spec:
       restartPolicy: Never
       initContainers:
         - name: wait-postgres
           image: busybox:1.37.0
           command: [sh, -ec]
-          args: ['for i in $(seq 1 60); do nc -z -w 1 postgres-service 5432 && exit 0; sleep 1; done; exit 1']
+          args:
+            - for i in $(seq 1 60); do nc -z -w 1 postgres-0.postgres 5432 && exit 0; sleep 1; done; exit 1
       containers:
         - name: seed
-          image: postgres:17.11-bookworm
-          envFrom:
-            - secretRef: {name: app-database}
+          image: postgres:17
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: POSTGRES_PASSWORD
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: POSTGRES_DB
           command: [sh, -ec]
           args:
-            - 'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -h postgres-service -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -f /seed/seed.sql'
+            - PGPASSWORD="$POSTGRES_PASSWORD" exec psql -h postgres-0.postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -f /seed/seed.sql
           volumeMounts:
-            - {name: seed, mountPath: /seed, readOnly: true}
+            - name: seed
+              mountPath: /seed
+              readOnly: true
       volumes:
         - name: seed
-          configMap: {name: app-seed}
+          configMap:
+            name: app-seed

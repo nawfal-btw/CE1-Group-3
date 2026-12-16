@@ -10,12 +10,8 @@
       "publicClient": true,
       "directAccessGrantsEnabled": true,
       "standardFlowEnabled": true,
-      "redirectUris": [
-        "http://localhost:*/*"
-      ],
-      "webOrigins": [
-        "http://localhost:*"
-      ],
+      "redirectUris": ["http://localhost:*/*"],
+      "webOrigins": ["http://localhost:*"],
       "protocol": "openid-connect",
       "protocolMappers": [
         {
@@ -41,7 +37,7 @@
       "standardFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "clientAuthenticatorType": "client-secret",
-      "secret": "${KEYCLOAK_ADMIN_CLIENT_SECRET}",
+      "secret": "local-admin-secret",
       "protocol": "openid-connect"
     },
     {
@@ -51,10 +47,7 @@
       "publicClient": true,
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": false,
-      "redirectUris": [
-        "http://127.0.0.1/*",
-        "http://localhost/*"
-      ],
+      "redirectUris": ["http://127.0.0.1/*", "http://localhost/*"],
       "protocol": "openid-connect",
       "protocolMappers": [
         {
@@ -68,68 +61,6 @@
             "access.token.claim": "true",
             "introspection.token.claim": "true"
           }
-        }
-      ]
-    }
-  ],
-  "users": [
-    {
-      "id": "d0000000-0000-0000-0000-000000000001",
-      "username": "dispatcher",
-      "firstName": "Dana",
-      "lastName": "Dispatcher",
-      "enabled": true,
-      "emailVerified": true,
-      "credentials": [
-        {
-          "type": "password",
-          "value": "${DEV_DISPATCHER_PASSWORD}",
-          "temporary": false
-        }
-      ]
-    },
-    {
-      "id": "e0000000-0000-0000-0000-000000000001",
-      "username": "responder",
-      "firstName": "Oliver",
-      "lastName": "Responder",
-      "enabled": true,
-      "emailVerified": true,
-      "credentials": [
-        {
-          "type": "password",
-          "value": "${DEV_RESPONDER_PASSWORD}",
-          "temporary": false
-        }
-      ]
-    },
-    {
-      "id": "f0000000-0000-0000-0000-000000000001",
-      "username": "calltaker",
-      "firstName": "Casey",
-      "lastName": "Calltaker",
-      "enabled": true,
-      "emailVerified": true,
-      "credentials": [
-        {
-          "type": "password",
-          "value": "${DEV_CALLTAKER_PASSWORD}",
-          "temporary": false
-        }
-      ]
-    },
-    {
-      "id": "c0000000-0000-0000-0000-000000000010",
-      "username": "siteadmin",
-      "firstName": "Sam",
-      "lastName": "Site Administrator",
-      "enabled": true,
-      "emailVerified": true,
-      "credentials": [
-        {
-          "type": "password",
-          "value": "${DEV_SITEADMIN_PASSWORD}",
-          "temporary": false
         }
       ]
     }
