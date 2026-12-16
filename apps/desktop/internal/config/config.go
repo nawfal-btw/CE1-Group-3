@@ -17,8 +17,8 @@ type Config struct {
 
 func Load() Config {
 	return Config{
-		APIURL:             value("EMERGENCY_API_URL", "http://localhost:4000/api/v1"),
-		IssuerURL:          strings.TrimRight(value("EMERGENCY_OIDC_ISSUER_URL", "http://localhost:8080/realms/emergency"), "/"),
+		APIURL:             value("EMERGENCY_API_URL", "http://18.185.177.151:30080/api/v1"),
+		IssuerURL:          strings.TrimRight(value("EMERGENCY_OIDC_ISSUER_URL", "http://18.185.177.151:30081/realms/emergency"), "/"),
 		OIDCClientID:       value("EMERGENCY_OIDC_CLIENT_ID", "emergency-desktop"),
 		TerminalResourceID: value("EMERGENCY_TERMINAL_RESOURCE_ID", ""),
 		TerminalSecret:     value("EMERGENCY_TERMINAL_SECRET", ""),
