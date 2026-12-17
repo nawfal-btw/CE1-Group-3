@@ -2,7 +2,7 @@
 
 ## Scope
 
-The MVP includes operational incident coordination, assignments, resource/operator administration, Keycloak authentication, and filtered operational views. System administration, coalition management are out of scope.
+The MVP includes operational incident coordination, assignments, resource/operator administration, Keycloak authentication, and filtered operational views. System administration is out of scope.
 
 ## Architecture
 
@@ -44,7 +44,7 @@ Keycloak is the sole authentication authority. PostgreSQL is the sole authority 
 - The request identity contains only the validated subject ID. Clients must not supply identity fields separately.
 - A token with valid signature, issuer, audience, expiry, and subject is authenticated. Application services load the caller's PostgreSQL user record before operational authorization. Authenticated identity and options endpoints may not require a user record.
 - Role and agency changes take effect as soon as they commit in PostgreSQL. Logout must invalidate the user's authentication so a logged-out token cannot authorize another request.
-- Coalition membership, ownership, assignment state, crew membership, and visibility grants are loaded from PostgreSQL as needed for authorization.
+- Ownership, assignment state, and other authorization facts are loaded from PostgreSQL as needed.
 
 Runtime configuration supplies the Keycloak issuer URL, JWKS URL, and API audience. The exact values vary by environment; token behavior does not.
 
@@ -58,20 +58,20 @@ Each user has exactly one PostgreSQL-backed application role.
 | Role | Agency | MVP responsibility |
 |---|---|---|
 | Dispatcher | One EMS agency | Own and coordinate incidents; request resources. |
-| Responder | One EMS agency | Respond to and complete assignments; work as vehicle crew. |
+| Responder | One EMS agency | Respond to and complete assignments from a staffed vehicle terminal. |
 | Call-taker | One call-center agency | Read incidents and submit incident information. |
 | Site administrator | One agency | Manage that agency's profile, resources, and operators. |
 
-Agencies may belong to multiple preconfigured, read-only coalitions. Visibility and assignability use the union of an agency's coalition memberships: two agencies can access each other's agencies, incidents, operators, and resources when they share at least one coalition. This applies regardless of how many coalitions either agency belongs to. Incidents do not capture or belong to a coalition. Operators and resources belong to one agency while active.
+Operational data is agency-scoped. Dispatchers have a deliberately limited all-agency resource catalogue, and call-takers have a deliberately limited all-agency dispatcher directory for owner selection. Operators and resources belong to one agency while active.
 
 ## Authorization
 
-Authorization is enforced in the application layer through one shared policy. The caller's PostgreSQL-backed role determines the actions and endpoints they may use; their authenticated token subject, PostgreSQL agency, coalition memberships, and loaded resource facts determine the allowed resource scope.
+Authorization is enforced in the application layer through one shared policy. The caller's PostgreSQL-backed role, authenticated token subject, agency, and loaded resource facts determine the allowed resource scope.
 
 - Handlers do not contain permission decisions.
 - Policies receive the loaded caller user, named action, command context, and loaded resource facts where needed.
 - Policies return an action decision and, for reads, a generic visibility scope.
-- Scope contains caller-user facts and recognised access bases; repositories translate scope to SQL joins/predicates. Coalition scopes include the union of all coalitions for the caller's agency.
+- Scope contains caller-user facts and recognised access bases; repositories translate scope to direct agency predicates.
 - Repositories receive scope and filters, never HTTP requests, bearer tokens, or raw claims.
 - Collection and individual reads are always database-scoped. Loading then filtering in memory is forbidden.
 
@@ -90,9 +90,7 @@ Authorization is enforced in the application layer through one shared policy. Th
 Policies may use these facts when constructing scope or deciding actions:
 
 - Own agency.
-- Shared coalition membership.
 - Resource allocation and accepted assignment.
-- Active assignment crew membership.
 
 ## Transactions
 
@@ -110,11 +108,10 @@ Migrations are the authoritative persistence contract. Domain and transport conc
 
 ### Ownership And Visibility
 
-- Creating an incident requires a call-taker. The call-taker selects a dispatcher from an agency sharing at least one coalition with the call-taker's agency. That dispatcher becomes the owner: `owner_user_id`; their agency becomes `owner_agency_id`. Ownership is fixed at creation and is not derived from coalition membership later.
+- Creating an incident requires a call-taker. The call-taker selects any active dispatcher from the limited dispatcher directory. That dispatcher becomes the owner: `owner_user_id`; their agency becomes `owner_agency_id`.
 - Only the current owner updates canonical incident fields, resolves, cancels, or closes the incident.
-- Call-takers and dispatchers can read incidents owned by agencies sharing at least one coalition with their own agency.
-- An agency becomes involved when one of its resources is requested. A rejected request revokes that request's visibility from the responder logged into the requested resource. Accepted or completed involvement remains visible for the incident lifetime.
-- A responder becomes involved only after accepting an assignment, or when registered in its active crew.
+- Call-takers and dispatchers can read incidents owned by their own agency.
+- A responder becomes involved after accepting an assignment.
 
 ### Lifecycle
 
@@ -144,7 +141,7 @@ Owners may patch canonical incident fields in Open, In Progress, Resolved, and C
 ### Operators
 
 - Operators have an account status: active/inactive lifecycle.
-- Inactive prevents new operational activity while retaining history. Restore does not restore past assignments or crew membership.
+- Inactive prevents new operational activity while retaining history. Restore does not restore past assignments.
 - Site administrators create, update, archive, and restore operators in their own agency only.
 - Role changes are performed by the controlled provisioning workflow, not through ordinary API request bodies. That workflow creates the Keycloak account and PostgreSQL user record together.
 
@@ -162,62 +159,47 @@ Owners may patch canonical incident fields in Open, In Progress, Resolved, and C
 - Completing releases only that resource and does not change incident state.
 - Resolving or cancelling an incident atomically frees all of its active assignments.
 - Before acceptance, only the responder logged into the requested resource's terminal may accept or reject the request. The dispatcher owner may view and cancel it.
-- Acceptance records that responder as the accepting responder and makes them involved in the incident. Only the accepting responder may complete or cancel the assignment or add or remove active crew members.
-- Acceptance automatically adds the accepting responder to the assignment's active crew.
+- Acceptance records that responder as the accepting responder and makes them involved in the incident. Only the accepting responder may complete or cancel the assignment.
 - A dispatcher may cancel an assignment in either requested or accepted state.
 
 ## API
 
-All collection endpoints apply scope first, then filters. Filters may narrow but never broaden visibility. Invalid filters return `400`. Valid empty results return `200` with an empty collection. Collections use bounded `limit` and opaque `cursor` pagination.
+All collection endpoints apply scope first, then filters. Filters may narrow but never broaden visibility. Invalid filters return `400`. Valid empty results return `200` with an empty collection.
 
 ### Identity and Options
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/v1/me` | Return user name and ID, role, agency name and ID, and agency coalitions. |
+| GET | `/api/v1/me` | Return user name and ID, role, agency name and ID. |
 | GET | `/api/v1/opt/incident` | Configured incident values. Available to any middleware-authenticated subject. |
 
 ### Operational Incidents
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/v1/ops/incidents` | Scoped list. Filters: `status`, `agencyId`, `priority`, `type`, `limit`, `cursor`. Defaults to Open, In Progress, Cancelled. |
+| GET | `/api/v1/ops/incidents` | Scoped list. Filters: `status`, `agencyId`, `priority`, `type`. Defaults to Open, In Progress, Cancelled. |
 | POST | `/api/v1/ops/incidents` | Call-taker creates an Open incident and selects its dispatcher owner. |
 | GET | `/api/v1/ops/incidents/{incidentId}` | Scoped incident detail. |
 | PATCH | `/api/v1/ops/incidents/{incidentId}` | Owner updates canonical fields. |
-| POST | `/api/v1/ops/incidents/{incidentId}/resolve` | Resolve and release active assignments. |
-| POST | `/api/v1/ops/incidents/{incidentId}/cancel` | Cancel the incident and free active assignments. |
-| POST | `/api/v1/ops/incidents/{incidentId}/close` | Close a resolved or cancelled incident. |
-| GET | `/api/v1/ops/incidents/{incidentId}/assignments` | Scoped incident assignments. Filters: `status`, `limit`, `cursor`. |
+| POST | `/api/v1/ops/incidents/{incidentId}/transition` | Dispatcher owner action body: `resolve`, `cancel`, or `close`; resolve/cancel release active assignments. |
+| GET | `/api/v1/ops/incidents/{incidentId}/assignments` | Scoped incident assignments. Filters: `status`. |
 | POST | `/api/v1/ops/incidents/{incidentId}/assignments` | Dispatcher requests a staffed vehicle resource. |
-### Assignments And Crew
+### Assignments
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/v1/ops/assignments` | Scoped list. Filters: `incidentId`, `resourceId`, `status`, `agencyId`, `limit`, `cursor`. Defaults to active. |
+| GET | `/api/v1/ops/assignments` | Scoped list. Filters: `incidentId`, `resourceId`, `status`, `agencyId`. Defaults to active. |
 | GET | `/api/v1/ops/assignments/{assignmentId}` | Scoped assignment detail. |
-| POST | `/api/v1/ops/assignments/{assignmentId}/accept` | Accept request. |
-| POST | `/api/v1/ops/assignments/{assignmentId}/reject` | Reject request. |
-| POST | `/api/v1/ops/assignments/{assignmentId}/cancel` | Cancel non-terminal assignment. |
-| POST | `/api/v1/ops/assignments/{assignmentId}/complete` | Complete accepted assignment. |
-| GET/POST | `/api/v1/ops/assignments/{assignmentId}/crew` | List crew or add responder to accepted assignment. |
-| DELETE | `/api/v1/ops/assignments/{assignmentId}/crew/{userId}` | Remove a responder from the active crew. |
+| POST | `/api/v1/ops/assignments/{assignmentId}/transition` | Action body: `accept`, `reject`, `cancel`, or `complete`. |
 
 ### Operational Reference Views
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/v1/ops/agencies` | Scoped agencies. Filters: `coalitionId`, `agency_type`, `limit`, `cursor`. |
-| GET | `/api/v1/ops/agencies/{agencyId}` | Scoped agency detail. |
-| GET | `/api/v1/ops/agencies/{agencyId}/resources` | Scoped agency resources. |
-| GET | `/api/v1/ops/agencies/{agencyId}/operators` | Scoped agency operators. |
-| GET | `/api/v1/ops/resources` | Scoped resources. Filters: `agencyId`, `type`, `availability`, `incidentId`, `limit`, `cursor`. |
-| GET | `/api/v1/ops/resources/{resourceId}` | Scoped resource detail. |
+| GET | `/api/v1/ops/resources` | Dispatcher resource catalogue. Filters: `agencyId`, `type`, `availability`. |
+| GET | `/api/v1/ops/resources/{resourceId}` | Dispatcher resource catalogue detail. |
 | PUT/DELETE | `/api/v1/ops/resources/{resourceId}/manning` | Responder claims or clears their own vehicle-terminal session. |
-| GET | `/api/v1/ops/resources/{resourceId}/assignments` | Scoped resource history. |
-| GET | `/api/v1/ops/operators` | Scoped operators. Filters: `agencyId`, `role`, `availability`, `limit`, `cursor`. |
-| GET | `/api/v1/ops/operators/{operatorId}` | Scoped operator detail. |
-| GET | `/api/v1/ops/operators/{operatorId}/activeAssignment` | Scoped operator active assignment. |
+| GET | `/api/v1/ops/dispatchers` | Call-taker dispatcher directory for owner selection. |
 
 ### Site Administration
 

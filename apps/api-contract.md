@@ -26,9 +26,8 @@ All error responses have this shape:
 | `409` | Invalid incident or assignment state transition |
 | `500` | Unexpected server error: `{ "error": "Internal Server Error" }` |
 
-Collection endpoints return at most `limit` items (default `50`; where validated, range is `1` to
-`100`) and a `nextCursor`. Supply that value as `cursor` to fetch the next page. Repeated query
-parameters and comma-separated values are both accepted for multi-value filters, such as
+Collection endpoints return all matching records. Repeated query parameters and comma-separated
+values are both accepted for multi-value filters, such as
 `status=open&status=in_progress` or `status=open,in_progress`.
 
 ## JSON schemas
@@ -40,8 +39,7 @@ parameters and comma-separated values are both accepted for multi-value filters,
   "id": "uuid",
   "name": "string",
   "description": "string or null",
-  "agencyType": "string",
-  "coalitions": [{ "id": "uuid", "name": "string" }]
+  "agencyType": "string"
 }
 ```
 
@@ -57,24 +55,26 @@ parameters and comma-separated values are both accepted for multi-value filters,
 }
 ```
 
-### Resource
-
-`attributes` is arbitrary valid JSON supplied by the client.
+### Resource catalogue entry
 
 ```json
 {
   "id": "uuid",
   "agencyId": "uuid",
+  "agencyName": "string",
   "displayName": "string",
   "canonicalType": "string",
   "availability": "string",
   "operationalStatus": "string",
-  "mannedByUserId": "uuid or null",
-  "attributes": {},
-  "createdAtUtc": "RFC3339 timestamp",
-  "updatedAtUtc": "RFC3339 timestamp"
+  "isManned": true
 }
 ```
+
+### Agency resource
+
+Own-agency operational and site-administration resource responses additionally contain
+`mannedByUserId`, `attributes`, `createdAtUtc`, and `updatedAtUtc`. Those fields are never part
+of a resource catalogue entry.
 
 ### Incident
 
@@ -129,18 +129,6 @@ parameters and comma-separated values are both accepted for multi-value filters,
 }
 ```
 
-### Assignment crew member
-
-```json
-{
-  "userId": "uuid",
-  "addedByUserId": "uuid",
-  "joinedAtUtc": "RFC3339 timestamp",
-  "leftAtUtc": "RFC3339 timestamp or null",
-  "removedByUserId": "uuid or null"
-}
-```
-
 ## Identity and options
 
 ### `GET /me`
@@ -153,8 +141,7 @@ Response `200`:
   "userID": "uuid",
   "role": "string",
   "agencyName": "string",
-  "agencyID": "uuid",
-  "agencyCoalitions": [{ "coalitionName": "string", "coalitionID": "uuid" }]
+  "agencyID": "uuid"
 }
 ```
 
@@ -171,13 +158,12 @@ Response `200`:
 ### `GET /ops/incidents`
 
 Query parameters: `status` (multi-value, defaults to `open`, `in_progress`, and `cancelled`),
-`agencyId` (UUID), `priority` (multi-value), `type` (multi-value), `limit` (integer, default
-`50`), and `cursor` (string).
+`agencyId` (UUID), `priority` (multi-value), and `type` (multi-value).
 
 Response `200`:
 
 ```json
-{ "incidents": ["Incident"], "nextCursor": "string or null" }
+{ "incidents": ["Incident"] }
 ```
 
 ### `POST /ops/incidents`
@@ -228,8 +214,14 @@ Response `200`: `Incident`.
 
 ### Incident transitions
 
-`POST /ops/incidents/{incidentID}/resolve`, `POST /ops/incidents/{incidentID}/cancel`, and
-`POST /ops/incidents/{incidentID}/close` accept no JSON body. `incidentID` must be a UUID.
+`POST /ops/incidents/{incidentId}/transition` accepts an action body. `incidentId` must be a UUID.
+
+```json
+{ "action": "resolve" }
+```
+
+Allowed public actions are `resolve`, `cancel`, and `close`. `start` is internal to assignment
+acceptance and is rejected if supplied by a client.
 
 Response `200`: `Incident`.
 
@@ -237,19 +229,19 @@ Response `200`: `Incident`.
 
 ### `GET /ops/assignments`
 
-Query parameters: `incidentId` (UUID), `resourceId` (UUID), `agencyId` (UUID), `status`
-(multi-value, defaults to `requested` and `accepted`), `limit` (integer, `1`-`100`, default `50`),
+Query parameters: `incidentId` (UUID), `resourceId` (UUID), `agencyId` (UUID), and `status`
+(multi-value, defaults to `requested` and `accepted`).
 
 Response `200`:
 
 ```json
-{ "assignments": ["Assignment"], "nextCursor": "string or null" }
+{ "assignments": ["Assignment"] }
 ```
 
 ### `GET /ops/incidents/{incidentID}/assignments`
 
 Query parameters: `resourceId` (UUID), `agencyId` (UUID), `status` (multi-value, defaults to
-`requested` and `accepted`), `limit`, and `cursor`, with the same rules as the assignment list.
+`requested` and `accepted`).
 The incident is fixed by the path. Response `200`: assignment list envelope.
 
 ### `POST /ops/incidents/{incidentID}/assignments`
@@ -266,114 +258,50 @@ Response `201`: `Assignment`.
 
 Response `200`: `Assignment`.
 
-### `POST /ops/assignments/{assignmentId}/accept`
-
-Request (JSON body required; `eta` may be omitted or null):
-
-```json
-{ "eta": "RFC3339 timestamp or null" }
-```
-
-Response `200`: `Assignment`.
-
 ### Assignment transitions
 
-`POST /ops/assignments/{assignmentId}/reject`, `POST /ops/assignments/{assignmentId}/cancel`, and
-`POST /ops/assignments/{assignmentId}/complete` accept no JSON body. `assignmentId` must be a UUID.
+`POST /ops/assignments/{assignmentId}/transition` accepts an action body. `assignmentId` must be a UUID.
+
+```json
+{ "action": "accept" }
+```
+
+Allowed actions are `accept`, `reject`, `cancel`, and `complete`.
 
 Response `200`: `Assignment`.
 
-### `GET /ops/resources/{resourceId}/assignments`
 
-Query parameters: `incidentId` (UUID), `agencyId` (UUID), `status` (multi-value, defaults to
-`requested` and `accepted`), `limit`, and `cursor`, with the same rules as the assignment list.
-The resource is fixed by the path. Response `200`: assignment list envelope.
+## Operational resource catalogue and dispatcher directory
 
-### `GET /ops/assignments/{assignmentId}/crew`
 
-Query parameters: `limit` (integer, `1`-`100`, default `50`) and `cursor` (string).
 
-Response `200`:
 
-```json
-{ "crew": ["Assignment crew member"], "nextCursor": "string or null" }
-```
-
-### `POST /ops/assignments/{assignmentId}/crew`
-
-Request:
-
-```json
-{ "userId": "uuid" }
-```
-
-Response `201`: `Assignment crew member`.
-
-### `DELETE /ops/assignments/{assignmentId}/crew/{userId}`
-
-Both path values must be UUIDs. Response `200`: `Assignment crew member`.
-
-## Operational agencies, resources, and operators
-
-### `GET /ops/agencies`
-
-Query parameters: `coalitionId` (UUID), `agency_type` (string), `limit` (integer, `1`-`100`,
-
-Response `200`:
-
-```json
-{ "agencies": ["Agency"], "nextCursor": "string or null" }
-```
-
-### `GET /ops/agencies/{agencyId}`
-
-Response `200`: `Agency`.
-
-### `GET /ops/agencies/{agencyId}/resources`
-
-Query parameters: `type` (multi-value), `agencyId` (UUID), `incidentId` (UUID), `availability`
-(string), `limit` (integer, default `50`), and `cursor` (string). The path agency constrains the
-result. Response `200`:
-
-```json
-{ "resources": ["Resource"], "nextCursor": "string or null" }
-```
-
-### `GET /ops/agencies/{agencyId}/operators`
-
-Query parameters: `limit` (integer, `1`-`100`, default `50`) and `cursor` (string). Response
-`200`:
-
-```json
-{ "operators": ["Operator"], "nextCursor": "string or null" }
-```
 
 ### `GET /ops/resources`
 
-Query parameters: `type` (multi-value), `agencyId` (UUID), `incidentId` (UUID), `availability`
-(string), `limit` (integer, default `50`), and `cursor` (string). Response `200`: resource list
+Dispatcher-only all-agency catalogue. Response `200` contains only resource and agency identity, display name, canonical type, availability, operational status, and `isManned`; it never contains attributes, timestamps, assignments, or a manning user identity.
 
 ### `GET /ops/resources/{resourceId}`
 
-Response `200`: `Resource`.
+Dispatcher-only all-agency resource catalogue entry.
 
 ### Resource manning
 
 `PUT /ops/resources/{resourceId}/manning` and `DELETE /ops/resources/{resourceId}/manning`
-accept no JSON body. Response `200`: `Resource`.
+accept no JSON body. Response `200`: `Agency resource`.
 
-### `GET /ops/operators`
 
-Query parameters: `role` (multi-value), `agencyId` (UUID), `availability` (string), `limit`
-(integer, `1`-`100`, default `50`), and `cursor` (string). Response `200`: operator list envelope.
+### `GET /ops/dispatchers`
 
-### `GET /ops/operators/{operatorId}`
+Call-taker-only all-agency dispatcher directory for incident owner selection. Response `200`:
 
-Response `200`: `Operator`.
+```json
+{ "dispatchers": [{ "id": "uuid", "name": "string", "agencyId": "uuid", "agencyName": "string" }] }
+```
 
-### `GET /ops/operators/{operatorId}/activeAssignment`
+No availability, assignments, resources, archive, or site-administration data is returned.
 
-Response `200`: `Assignment`.
+
 
 ## Site administration
 
@@ -397,13 +325,12 @@ Response `200`: `Agency`.
 
 ### `GET /site-admin/agency/resources`
 
-Query parameters: `includeArchived` (boolean, default `false`), `limit` (integer, `1`-`100`,
-default `50`), and `cursor` (string).
+Query parameters: `includeArchived` (boolean, default `false`).
 
 Response `200`:
 
 ```json
-{ "resources": ["Resource"], "nextCursor": "string or null" }
+{ "resources": ["Agency resource"] }
 ```
 
 ### `POST /site-admin/agency/resources`
@@ -458,13 +385,12 @@ Response `200`: `Resource`.
 
 ### `GET /site-admin/agency/operators`
 
-Query parameters: `includeArchived` (boolean, default `false`), `limit` (integer, `1`-`100`,
-default `50`), and `cursor` (string).
+Query parameters: `includeArchived` (boolean, default `false`).
 
 Response `200`:
 
 ```json
-{ "operators": ["Operator"], "nextCursor": "string or null" }
+{ "operators": ["Operator"] }
 ```
 
 ### `POST /site-admin/agency/operators`

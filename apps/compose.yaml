@@ -5,6 +5,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      # The Docker bridge DNS path is unreliable in this environment while the
+      # host resolver can reach proxy.golang.org for Go module downloads.
+      network: host
     ports:
       - "4000:4000"
     environment:
@@ -15,11 +18,18 @@ services:
       KEYCLOAK_ADMIN_URL: http://keycloak:8080
       KEYCLOAK_ADMIN_CLIENT_ID: emergency-api-admin
       KEYCLOAK_ADMIN_CLIENT_SECRET: local-admin-secret
+      OBSERVABILITY_ENABLED: "true"
+      # Prometheus is a separate container, so this listener must be reachable
+      # on the private Compose network rather than only inside the API container.
+      OBSERVABILITY_METRICS_ADDR: "0.0.0.0:9091"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    expose:
+      - "9091"
     depends_on:
       keycloak:
         condition: service_healthy
-      seed:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
     restart: unless-stopped
 
   postgres:
@@ -32,37 +42,15 @@ services:
       POSTGRES_PASSWORD: emergency
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      # Runs once, when the volume is created: schema + development data.
+      - ./db/seed.sql:/docker-entrypoint-initdb.d/seed.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U emergency -d emergency"]
+      # -h 127.0.0.1: not ready until seed.sql has finished (init runs on a socket only).
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U emergency -d emergency"]
       interval: 5s
       timeout: 5s
       retries: 10
     restart: unless-stopped
-
-  migrate:
-    image: migrate/migrate:v4.18.3
-    volumes:
-      - ./db/migrations:/migrations:ro
-    command:
-      - -path=/migrations
-      - -database=postgres://emergency:emergency@postgres:5432/emergency?sslmode=disable
-      - up
-    depends_on:
-      postgres:
-        condition: service_healthy
-    restart: "no"
-
-  seed:
-    image: postgres:17
-    environment:
-      PGPASSWORD: emergency
-    volumes:
-      - ./db/seed.sql:/seed.sql:ro
-    command: ["psql", "-h", "postgres", "-U", "emergency", "-d", "emergency", "-v", "ON_ERROR_STOP=1", "-f", "/seed.sql"]
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
-    restart: "no"
 
   keycloak:
     image: quay.io/keycloak/keycloak:26.3.3
@@ -71,9 +59,9 @@ services:
       - "8080:8080"
     environment:
       KC_DB: postgres
-      KC_DB_URL: jdbc:postgresql://postgres:5432/emergency
-      KC_DB_USERNAME: emergency
-      KC_DB_PASSWORD: emergency
+      KC_DB_URL: jdbc:postgresql://keycloak-postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: keycloak
       KC_HOSTNAME: http://localhost:8080
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
       KC_HEALTH_ENABLED: "true"
@@ -82,7 +70,7 @@ services:
     volumes:
       - ./keycloak/config/emergency-realm.json:/opt/keycloak/data/import/emergency-realm.json:ro
     depends_on:
-      postgres:
+      keycloak-postgres:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9000; printf \"GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n\" >&3; read -r status <&3; [[ $$status == *\"200\"* ]]'"]
@@ -92,5 +80,99 @@ services:
       start_period: 20s
     restart: unless-stopped
 
+  keycloak-postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: keycloak
+    volumes:
+      - keycloak_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  prometheus:
+    profiles: [observability] # needs apps/observability/* configs (not committed yet)
+    image: prom/prometheus:v3.2.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    restart: unless-stopped
+
+  otel-collector:
+    profiles: [observability]
+    image: otel/opentelemetry-collector-contrib:0.120.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./observability/otel-collector.yaml:/etc/otelcol/config.yaml:ro
+    depends_on:
+      - tempo
+    restart: unless-stopped
+
+  tempo:
+    profiles: [observability]
+    image: grafana/tempo:2.7.2
+    command: ["-config.file=/etc/tempo/config.yaml"]
+    ports:
+      - "3200:3200"
+    volumes:
+      - ./observability/tempo.yaml:/etc/tempo/config.yaml:ro
+      - tempo_data:/var/tempo
+    restart: unless-stopped
+
+  loki:
+    profiles: [observability]
+    image: grafana/loki:3.3.2
+    command: ["-config.file=/etc/loki/config.yaml"]
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./observability/loki.yaml:/etc/loki/config.yaml:ro
+      - loki_data:/loki
+    restart: unless-stopped
+
+  alloy:
+    profiles: [observability]
+    image: grafana/alloy:v1.7.1
+    command: ["run", "/etc/alloy/config.alloy", "--server.http.listen-addr=0.0.0.0:12345"]
+    volumes:
+      - ./observability/alloy.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      - loki
+    restart: unless-stopped
+
+  grafana:
+    profiles: [observability]
+    image: grafana/grafana:11.5.2
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+      - tempo
+      - loki
+    restart: unless-stopped
+
 volumes:
+  keycloak_postgres_data:
   postgres_data:
+  prometheus_data:
+  tempo_data:
+  loki_data:
+  grafana_data:

@@ -26,10 +26,6 @@ type Incident struct {
 	CreatedAt   time.Time `json:"createdAtUtc"`
 	UpdatedAt   time.Time `json:"updatedAtUtc"`
 }
-type IncidentPage struct {
-	Incidents  []Incident `json:"incidents"`
-	NextCursor *string    `json:"nextCursor"`
-}
 type IncidentOptions struct {
 	Types      []string `json:"types"`
 	Priorities []string `json:"priorities"`
@@ -42,27 +38,16 @@ type CreateIncident struct {
 	Location    Location `json:"location"`
 }
 type Assignment struct {
-	ID               string     `json:"id"`
-	IncidentID       string     `json:"incidentId"`
-	ResourceID       string     `json:"resourceId"`
-	ResourceAgencyID string     `json:"resourceAgencyId"`
-	Status           string     `json:"status"`
-	RequestedAt      time.Time  `json:"requestedAtUtc"`
-	ETA              *time.Time `json:"etaUtc"`
-	RequestNote      *string    `json:"requestNote"`
+	ID               string    `json:"id"`
+	IncidentID       string    `json:"incidentId"`
+	ResourceID       string    `json:"resourceId"`
+	ResourceAgencyID string    `json:"resourceAgencyId"`
+	Status           string    `json:"status"`
+	RequestedAt      time.Time `json:"requestedAtUtc"`
+	RequestNote      *string   `json:"requestNote"`
 }
 type AssignmentPage struct {
 	Assignments []Assignment `json:"assignments"`
-	NextCursor  *string      `json:"nextCursor"`
-}
-type CrewMember struct {
-	UserID   string     `json:"userId"`
-	JoinedAt time.Time  `json:"joinedAtUtc"`
-	LeftAt   *time.Time `json:"leftAtUtc"`
-}
-type CrewPage struct {
-	Crew       []CrewMember `json:"crew"`
-	NextCursor *string      `json:"nextCursor"`
 }
 type Resource struct {
 	ID                string         `json:"id"`
@@ -71,12 +56,26 @@ type Resource struct {
 	CanonicalType     string         `json:"canonicalType"`
 	Availability      string         `json:"availability"`
 	OperationalStatus string         `json:"operationalStatus"`
+	AgencyName        string         `json:"agencyName"`
+	IsManned          bool           `json:"isManned"`
 	MannedByUserID    *string        `json:"mannedByUserId"`
 	Attributes        map[string]any `json:"attributes"`
 }
 type ResourcePage struct {
-	Resources  []Resource `json:"resources"`
-	NextCursor *string    `json:"nextCursor"`
+	Resources []Resource `json:"resources"`
+}
+type ResourceCatalogueEntry struct {
+	ID                string `json:"id"`
+	AgencyID          string `json:"agencyId"`
+	AgencyName        string `json:"agencyName"`
+	DisplayName       string `json:"displayName"`
+	CanonicalType     string `json:"canonicalType"`
+	Availability      string `json:"availability"`
+	OperationalStatus string `json:"operationalStatus"`
+	IsManned          bool   `json:"isManned"`
+}
+type ResourceCataloguePage struct {
+	Resources []ResourceCatalogueEntry `json:"resources"`
 }
 type Operator struct {
 	ID           string `json:"id"`
@@ -86,21 +85,20 @@ type Operator struct {
 	Availability string `json:"availability"`
 }
 type OperatorPage struct {
-	Operators  []Operator `json:"operators"`
-	NextCursor *string    `json:"nextCursor"`
+	Operators []Operator `json:"operators"`
 }
-type Coalition struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+type DispatcherDirectoryEntry struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	AgencyID   string `json:"agencyId"`
+	AgencyName string `json:"agencyName"`
+}
+type DispatcherDirectoryPage struct {
+	Dispatchers []DispatcherDirectoryEntry `json:"dispatchers"`
 }
 type Agency struct {
-	ID          string      `json:"id"`
-	Name        string      `json:"name"`
-	Description *string     `json:"description"`
-	AgencyType  string      `json:"agencyType"`
-	Coalitions  []Coalition `json:"coalitions"`
-}
-type AgencyPage struct {
-	Agencies   []Agency `json:"agencies"`
-	NextCursor *string  `json:"nextCursor"`
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	Description *string `json:"description"`
+	AgencyType  string  `json:"agencyType"`
 }

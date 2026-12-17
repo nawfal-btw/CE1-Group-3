@@ -7,8 +7,7 @@
   // table, writes a note for each one in the "Selected resources" list, and requests them together.
   export let resources = []          // from GET /ops/resources (each may have a `location`)
   export let incident = null         // the selected incident (its location is the reference point)
-  export let agencyNames = {}        // agency id -> name, for the visible agencies
-  export let ownAgencyId = ''        // the dispatcher's agency, marked "yours" in the table
+  export let ownAgencyName = ''      // the dispatcher's agency, marked "yours" in the table
   export let busy = false
   export let hasMore = false
   export let onLoadMore = () => {}
@@ -35,7 +34,7 @@
   }
   function summary(resource) {
     const km = formatDistance(distanceKm(origin, resource.location))
-    return [words(resource.canonicalType), agencyNames[resource.agencyId], km].filter(Boolean).join(' · ')
+    return [words(resource.canonicalType), resource.agencyName, km].filter(Boolean).join(' · ')
   }
 
   const SORTS = [
@@ -54,16 +53,15 @@
   $: rows = resources.map(resource => ({
     resource,
     distance: distanceKm(origin, resource.location),
-    agency: resource.agencyId === ownAgencyId ? `${agencyNames[resource.agencyId] || 'Your agency'} (yours)` : agencyNames[resource.agencyId] || 'Other agency',
+    agency: resource.agencyName === ownAgencyName ? `${resource.agencyName} (yours)` : resource.agencyName,
     operational: resource.operationalStatus === 'operational',
-    manned: !!resource.mannedByUserId,
+    manned: resource.isManned,
     // The API only accepts requests for resources that are operational AND manned
     // (someone is staffing the vehicle terminal); others are shown but cannot be selected.
     blocked: resource.operationalStatus !== 'operational' ? 'Out of service: cannot be requested'
-      : !resource.mannedByUserId ? 'Unmanned: nobody is staffing it, so it cannot be requested'
+      : !resource.isManned ? 'Unmanned: nobody is staffing it, so it cannot be requested'
+      : resource.availability !== 'available' ? 'Already assigned to an incident'
       : '',
-    callsign: resource.attributes?.radioCallsign,
-    details: Object.entries(resource.attributes || {}).filter(([key]) => key !== 'radioCallsign'),
   }))
   $: sorted = [...rows].sort(compare(activeSort))
 
@@ -84,11 +82,6 @@
   }
 
 
-  function detailValue(value) {
-    if (value === true) return 'yes'
-    if (value === false) return 'no'
-    return typeof value === 'object' ? JSON.stringify(value) : String(value)
-  }
 
 
 </script>
@@ -110,19 +103,19 @@
   {#if !origin}<p class="hint">This incident has no coordinates, so distance cannot be calculated. Add them with "Edit incident".</p>{/if}
 
   {#if !sorted.length}
-    <p class="empty-table">No available resources match these filters.</p>
+    <p class="empty-table">No resources match these filters.</p>
   {:else}
     <div class="scroll">
       <table>
         <thead>
           <tr>
-            <th>Resource</th><th>Type</th><th>Agency</th><th>Status</th><th>Crew</th><th>Distance</th><th>Details</th><th></th>
+            <th>Resource</th><th>Type</th><th>Agency</th><th>Status</th><th>Crew</th><th>Distance</th><th></th>
           </tr>
         </thead>
         <tbody>
           {#each sorted as row (row.resource.id)}
             <tr class:out={!!row.blocked} class:picked={pickedIds.has(row.resource.id)}>
-              <td><b>{row.resource.displayName}</b>{#if row.callsign}<small>{row.callsign}</small>{/if}</td>
+              <td><b>{row.resource.displayName}</b></td>
               <td>{words(row.resource.canonicalType)}</td>
               <td>{row.agency}</td>
               <td><span class="pill" class:good={row.operational} class:bad={!row.operational}>{row.operational ? 'Operational' : 'Out of service'}</span></td>
@@ -131,9 +124,6 @@
                 {#if row.distance != null}<b>{formatDistance(row.distance)}</b><small>position {relative(row.resource.location.recordedAtUtc)}</small>
                 {:else if !row.resource.location}<span class="muted">No position</span>
                 {:else}<span class="muted">—</span>{/if}
-              </td>
-              <td class="details">
-                {#each row.details as [key, value]}<span class="chip">{words(key)}: {detailValue(value)}</span>{:else}<span class="muted">—</span>{/each}
               </td>
               <td>
                 <button
@@ -196,8 +186,6 @@
   .good { background: #dcfae6; color: #146c3a }
   .warn { background: #fef0c7; color: #93370d }
   .bad { background: #fee4e2; color: #912018 }
-  .details { min-width: 180px }
-  .chip { display: inline-block; background: #eef4f7; color: #334155; border-radius: 4px; padding: .12rem .4rem; margin: .1rem .2rem .1rem 0; font-size: .74rem }
   .muted { color: #94a3b8 }
   td button { padding: .4rem .75rem; font-size: .85rem }
   .select { background: #e2e8f0; color: #075985; min-width: 6.5rem }

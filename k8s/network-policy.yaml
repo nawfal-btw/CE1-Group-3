@@ -1,0 +1,75 @@
+# Requires a NetworkPolicy-enforcing CNI. API/KC never share a database network.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: app-database
+spec:
+  podSelector:
+    matchLabels: {app: app-postgres}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: api}
+        - podSelector:
+            matchLabels: {app: app-migrate}
+        - podSelector:
+            matchLabels: {app: app-seed}
+      ports:
+        - {protocol: TCP, port: 5432}
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keycloak-database
+spec:
+  podSelector:
+    matchLabels: {app: keycloak-postgres}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: keycloak}
+      ports:
+        - {protocol: TCP, port: 5432}
+  egress: []
+---
+# Existing protected controller namespace: ce1-native-system; application: ce1-native-poc.
+# Confirm actual generated parent labels. No untrusted namespace/Pod label mutation.
+# These templates require an enforcing CNI; CIDR checks alone do not authenticate ingress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-ingress
+spec:
+  podSelector:
+    matchLabels: {app: api}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: ce1-native-system}
+          podSelector:
+            matchLabels: {tailscale.com/parent-resource-type: ingress, tailscale.com/parent-resource: api, tailscale.com/parent-resource-ns: ce1-native-poc}
+      ports:
+        - {protocol: TCP, port: 4000}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keycloak-ingress
+spec:
+  podSelector:
+    matchLabels: {app: keycloak}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: ce1-native-system}
+          podSelector:
+            matchLabels: {tailscale.com/parent-resource-type: ingress, tailscale.com/parent-resource: keycloak, tailscale.com/parent-resource-ns: ce1-native-poc}
+        - podSelector:
+            matchLabels: {app: api}
+      ports:
+        - {protocol: TCP, port: 8080}

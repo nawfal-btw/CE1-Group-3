@@ -1,49 +1,72 @@
 apiVersion: apps/v1
 kind: Deployment
-
 metadata:
   name: api
-
 spec:
   replicas: 1
-
+  strategy: {type: Recreate}
   selector:
-    matchLabels:
-      app: api
-
+    matchLabels: {app: api}
   template:
     metadata:
-      labels:
-        app: api
-
+      labels: {app: api}
     spec:
+      automountServiceAccountToken: false
       containers:
         - name: api
-          image: api:1
-          imagePullPolicy: Never
-
+          image: registry.example.com/ce1/ems-api:poc
+          imagePullPolicy: IfNotPresent
+          # Use the image's /app/api entrypoint; the runtime has no shell.
           ports:
-            - containerPort: 8080
-
+            - {name: http, containerPort: 4000}
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          envFrom:
+            - configMapRef: {name: ce1-auth-config}
           env:
-            - name: POSTGRES_USER
+            - name: TAILSCALE_LOCALAPI_SOCKET
+              value: /localapi/tailscaled.sock
+            - name: DATABASE_URL
               valueFrom:
-                secretKeyRef:
-                  name: postgres-secret
-                  key: POSTGRES_USER
-
-            - name: POSTGRES_PASSWORD
+                secretKeyRef: {name: app-database, key: DATABASE_URL}
+            - name: KEYCLOAK_ADMIN_CLIENT_SECRET
               valueFrom:
-                secretKeyRef:
-                  name: postgres-secret
-                  key: POSTGRES_PASSWORD
-
-            - name: POSTGRES_DB
-              valueFrom:
-                secretKeyRef:
-                  name: postgres-secret
-                  key: POSTGRES_DB
-
-          command: ["sh", "-c"]
-          args:
-            - exec ./api -pgsock "postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres-service:5432/${POSTGRES_DB}?sslmode=disable"
+                secretKeyRef: {name: keycloak-client, key: KEYCLOAK_ADMIN_CLIENT_SECRET}
+          readinessProbe:
+            tcpSocket: {port: http}
+            initialDelaySeconds: 5
+          livenessProbe:
+            tcpSocket: {port: http}
+            initialDelaySeconds: 30
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: localapi, mountPath: /localapi, readOnly: true}
+        # Lookup-only: no Serve, inbound application listener, routes or API credentials.
+        # Register manually after Pod replacement and verify required peer visibility.
+        - name: lookup
+          image: tailscale/tailscale:v1.106.4
+          env:
+            - {name: TS_HOSTNAME, value: ce1-native-poc-lookup-0}
+            - {name: TS_USERSPACE, value: "true"}
+            - {name: TS_AUTH_ONCE, value: "true"}
+            - {name: TS_ACCEPT_DNS, value: "false"}
+            - {name: TS_KUBE_SECRET, value: ""}
+            - {name: TS_STATE_DIR, value: /var/lib/tailscale}
+            - {name: TS_SOCKET, value: /localapi/tailscaled.sock}
+            - {name: TS_BOOT_TIMEOUT, value: 30m}
+            - {name: TS_EXTRA_ARGS, value: "--advertise-tags=tag:ce1-r7b6-lookup --shields-up=true --ssh=false --accept-routes=false"}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: 300m, memory: 128Mi}
+          volumeMounts:
+            - {name: localapi, mountPath: /localapi}
+            - {name: lookup-state, mountPath: /var/lib/tailscale}
+      volumes:
+        - {name: localapi, emptyDir: {}}
+        - {name: lookup-state, emptyDir: {}}

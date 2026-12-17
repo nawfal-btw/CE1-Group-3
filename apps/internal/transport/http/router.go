@@ -3,54 +3,82 @@
 package http
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
 
 type Handler struct {
-	agencyHandler     *AgencyHandler
 	assignmentHandler *AssignmentHandler
 	incidentHandler   *IncidentHandler
 	operatorHandler   *OperatorHandler
 	resourceHandler   *ResourceHandler
 	siteAdminHandler  *SiteAdminHandler
-	userService       *application.UserService
+	repo              *postgres.Repo
 	authenticator     support.Authenticator
 	logger            *slog.Logger
 	tracer            trace.Tracer
 	traceContext      propagation.TextMapPropagator
+	metrics           *support.HTTPMetrics
+}
+
+type responseRecorder struct {
+	http.ResponseWriter
+	status int
+	route  string
+}
+
+func (w *responseRecorder) WriteHeader(status int) {
+	if w.status == 0 {
+		w.status = status
+		w.ResponseWriter.WriteHeader(status)
+	}
+}
+
+func (w *responseRecorder) finalStatus() int {
+	if w.status == 0 {
+		return http.StatusOK
+	}
+	return w.status
+}
+
+func (w *responseRecorder) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
 
 func NewHandler(
-	agencyHandler *AgencyHandler,
 	assignmentHandler *AssignmentHandler,
 	incidentHandler *IncidentHandler,
 	operatorHandler *OperatorHandler,
 	resourceHandler *ResourceHandler,
 	siteAdminHandler *SiteAdminHandler,
-	userService *application.UserService,
+	repo *postgres.Repo,
 	authenticator support.Authenticator,
 	logger *slog.Logger,
 	tracer trace.Tracer,
-	traceContext propagation.TextMapPropagator) *Handler {
+	traceContext propagation.TextMapPropagator,
+	metrics *support.HTTPMetrics) *Handler {
 	return &Handler{
-		agencyHandler:     agencyHandler,
 		assignmentHandler: assignmentHandler,
 		incidentHandler:   incidentHandler,
 		operatorHandler:   operatorHandler,
 		resourceHandler:   resourceHandler,
 		siteAdminHandler:  siteAdminHandler,
-		userService:       userService,
+		repo:              repo,
 		authenticator:     authenticator,
 		logger:            logger,
 		tracer:            tracer,
-		traceContext:      traceContext}
+		traceContext:      traceContext,
+		metrics:           metrics}
 }
 
 func (h Handler) Routes() http.Handler {
@@ -66,48 +94,33 @@ func (h Handler) Routes() http.Handler {
 
 func operationRoutes(mux *http.ServeMux, h Handler) {
 	// Incidents
-	mux.HandleFunc("GET /api/v1/ops/incidents", h.incidentHandler.listIncidents)
+	mux.HandleFunc("GET /api/v1/ops/incidents/owned", h.incidentHandler.listOwnedIncidents)
+	mux.HandleFunc("GET /api/v1/ops/incidents/assigned", h.incidentHandler.listAssignedIncidents)
 	mux.HandleFunc("POST /api/v1/ops/incidents", h.incidentHandler.createIncident)
+	mux.HandleFunc("GET /api/v1/ops/incidents/stream", h.incidentHandler.streamOwnedIncidents)
 
-	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentID}", h.incidentHandler.getIncident)
-	mux.HandleFunc("PATCH /api/v1/ops/incidents/{incidentID}", h.incidentHandler.patchIncident)
+	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentId}", h.incidentHandler.getIncident)
+	mux.HandleFunc("PATCH /api/v1/ops/incidents/{incidentId}", h.incidentHandler.patchIncident)
+	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentId}/stream", h.incidentHandler.streamAssignedIncident)
 
-	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentID}/resolve", h.incidentHandler.resolveIncident)
-	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentID}/cancel", h.incidentHandler.cancelIncident)
-	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentID}/close", h.incidentHandler.closeIncident)
-	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentID}/assignments", h.assignmentHandler.listIncidentAssignments)
-	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentID}/assignments", h.assignmentHandler.requestAssignment)
+	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/transition", h.incidentHandler.transitionIncident)
+	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentId}/assignments", h.assignmentHandler.listIncidentAssignments)
+	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/assignments", h.assignmentHandler.requestAssignment)
 
 	// Assignments
-	mux.HandleFunc("GET /api/v1/ops/assignments", h.assignmentHandler.listAssignments)
+	mux.HandleFunc("GET /api/v1/ops/assignments/owned", h.assignmentHandler.listOwnedAssignments)
 	mux.HandleFunc("GET /api/v1/ops/assignments/{assignmentId}", h.assignmentHandler.getAssignment)
 
-	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/accept", h.assignmentHandler.acceptAssignment)
-	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/reject", h.assignmentHandler.rejectAssignment)
-	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/cancel", h.assignmentHandler.cancelAssignment)
-	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/complete", h.assignmentHandler.completeAssignment)
-	mux.HandleFunc("GET /api/v1/ops/assignments/{assignmentId}/crew", h.assignmentHandler.listAssignmentCrew)
-	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/crew", h.assignmentHandler.addAssignmentCrewMember)
-	mux.HandleFunc("DELETE /api/v1/ops/assignments/{assignmentId}/crew/{userId}", h.assignmentHandler.removeAssignmentCrewMember)
+	mux.HandleFunc("POST /api/v1/ops/assignments/{assignmentId}/transition", h.vehicleRequest(h.assignmentHandler.transitionAssignment))
 
-	// Operational agency views
-	mux.HandleFunc("GET /api/v1/ops/agencies", h.agencyHandler.listVisibleAgencies)
-	mux.HandleFunc("GET /api/v1/ops/agencies/{agencyId}", h.agencyHandler.getOperationalAgency)
+	// Dispatcher catalogue and responder manning are intentionally distinct.
+	mux.HandleFunc("GET /api/v1/ops/resources", h.resourceHandler.listResourceCatalogue)
+	mux.HandleFunc("GET /api/v1/ops/resources/{resourceId}", h.resourceHandler.getResourceCatalogue)
+	mux.HandleFunc("PUT /api/v1/ops/resources/{resourceId}/manning", h.vehicleRequest(h.resourceHandler.manResource))
+	mux.HandleFunc("DELETE /api/v1/ops/resources/{resourceId}/manning", h.vehicleRequest(h.resourceHandler.unmanResource))
 
-	mux.HandleFunc("GET /api/v1/ops/agencies/{agencyId}/resources", h.agencyHandler.listAgencyResources)
-	mux.HandleFunc("GET /api/v1/ops/agencies/{agencyId}/operators", h.agencyHandler.listAgencyOperators)
-
-	// Operational resource views
-	mux.HandleFunc("GET /api/v1/ops/resources", h.resourceHandler.listVisibleResources)
-	mux.HandleFunc("GET /api/v1/ops/resources/{resourceId}", h.resourceHandler.getOperationalResource)
-	mux.HandleFunc("PUT /api/v1/ops/resources/{resourceId}/manning", h.resourceHandler.manResource)
-	mux.HandleFunc("DELETE /api/v1/ops/resources/{resourceId}/manning", h.resourceHandler.unmanResource)
-	mux.HandleFunc("GET /api/v1/ops/resources/{resourceId}/assignments", h.assignmentHandler.listResourceAssignments)
-
-	// Operational operator views
-	mux.HandleFunc("GET /api/v1/ops/operators", h.operatorHandler.listVisibleOperators)
-	mux.HandleFunc("GET /api/v1/ops/operators/{operatorId}", h.operatorHandler.getOperationalOperator)
-	mux.HandleFunc("GET /api/v1/ops/operators/{operatorId}/activeAssignment", h.operatorHandler.getActiveAssignment)
+	// Call takers select an incident owner from this redacted global directory.
+	mux.HandleFunc("GET /api/v1/ops/dispatchers", h.operatorHandler.listDispatcherDirectory)
 }
 
 func optionRoutes(mux *http.ServeMux, h Handler) {
@@ -141,76 +154,86 @@ func siteAdminRoutes(mux *http.ServeMux, h Handler) {
 
 // meResponse is GET /api/v1/me: identity claims plus the current user and agency profile.
 type meResponse struct {
-	UserName         string              `json:"userName"`
-	UserID           uuid.UUID           `json:"userID"`
-	Role             string              `json:"role"`
-	AgencyName       string              `json:"agencyName"`
-	AgencyID         uuid.UUID           `json:"agencyID"`
-	AgencyCoalitions []coalitionResponse `json:"agencyCoalitions"`
-}
-
-type coalitionResponse struct {
-	CoalitionName string    `json:"coalitionName"`
-	CoalitionID   uuid.UUID `json:"coalitionID"`
+	UserName   string    `json:"userName"`
+	UserID     uuid.UUID `json:"userID"`
+	Role       string    `json:"role"`
+	AgencyName string    `json:"agencyName"`
+	AgencyID   uuid.UUID `json:"agencyID"`
 }
 
 func (h Handler) getUserProfile(w http.ResponseWriter, r *http.Request) {
-	identity, ok := support.IdentityFromContext(r.Context())
-	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
-		return
-	}
-	currentUser, err := h.userService.GetUser(r.Context(), identity)
+	identity := support.IdentityFromContext(r.Context())
+	currentUser, err := h.repo.GetUser(r.Context(), identity.SubjectID)
 	if err != nil {
-		writeError(w, err)
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
-	}
-	coalitions := make([]coalitionResponse, len(currentUser.AgencyCoalitions))
-	for i, coalition := range currentUser.AgencyCoalitions {
-		coalitions[i] = coalitionResponse{CoalitionID: coalition.CoalitionID, CoalitionName: coalition.CoalitionName}
 	}
 	writeJSON(w, http.StatusOK, meResponse{
-		UserName:         currentUser.UserName,
-		UserID:           currentUser.UserID,
-		Role:             currentUser.Role,
-		AgencyName:       currentUser.AgencyName,
-		AgencyID:         currentUser.AgencyID,
-		AgencyCoalitions: coalitions,
+		UserName:   currentUser.Name,
+		UserID:     currentUser.ID,
+		Role:       currentUser.Role,
+		AgencyName: currentUser.AgencyName,
+		AgencyID:   currentUser.AgencyID,
 	})
 }
 
 func (h Handler) middleware(next http.Handler) http.Handler {
-	return h.tracingMiddleware(h.authMiddleware(next))
+	return h.observabilityMiddleware(h.authMiddleware(next))
 }
 
-// authMiddleware validates the Keycloak token and stores its claims-derived identity.
-// Authorization remains in application services.
+func (h Handler) vehicleRequest(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		next(w, r.WithContext(support.WithTerminalSecret(r.Context(), r.Header.Get(support.TerminalSecretHeader))))
+	}
+}
+
+func (h Handler) observabilityMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, span := h.tracer.Start(h.traceContext.Extract(r.Context(), propagation.HeaderCarrier(r.Header)), "http")
+		recorder := &responseRecorder{ResponseWriter: w}
+		start := time.Now()
+		next.ServeHTTP(recorder, r.WithContext(ctx))
+		route := recorder.route
+		if route == "" {
+			route = "unmatched"
+		}
+		status := recorder.finalStatus()
+		duration := time.Since(start)
+		span.SetName(r.Method + " " + route)
+		span.SetAttributes(
+			attribute.String("http.route", route),
+			attribute.Int("http.response.status_code", status),
+		)
+		if status >= http.StatusInternalServerError {
+			span.SetStatus(codes.Error, "request failed")
+		}
+		span.End()
+		h.metrics.Complete(ctx, route, status, duration)
+		if status >= http.StatusBadRequest {
+			attributes := []any{"status", status, "duration_ms", duration.Milliseconds(), "route", route}
+			if spanContext := span.SpanContext(); spanContext.IsValid() {
+				attributes = append(attributes, "trace_id", spanContext.TraceID().String())
+			}
+			h.logger.WarnContext(ctx, "HTTP request failed", attributes...)
+		}
+	})
+}
+
 func (h Handler) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		identity, err := h.authenticator.Authenticate(r.Context(), r.Header.Get("Authorization"))
 		if err != nil {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+			if recorder, ok := w.(*responseRecorder); ok {
+				recorder.route = "authentication"
+			}
+			writeError(w, http.StatusUnauthorized, errors.New("authentication required"))
 			return
 		}
-
 		r = r.WithContext(support.WithIdentity(r.Context(), identity))
-		ctx := support.WithUserID(r.Context(), identity.SubjectID.String())
-		next.ServeHTTP(w, r.WithContext(ctx))
-	})
-}
-
-// Adds request headers to context - specifically tracing?
-func (h Handler) tracingMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := h.traceContext.Extract(r.Context(), propagation.HeaderCarrier(r.Header))
-		requestID := r.Header.Get("X-Request-ID")
-		if requestID == "" {
-			requestID = uuid.NewString()
+		next.ServeHTTP(w, r)
+		if recorder, ok := w.(*responseRecorder); ok && r.Pattern != "" {
+			recorder.route = r.Pattern
 		}
-		ctx = support.AddMetadataToContext(ctx, support.RequestMetadata{
-			RequestID: requestID,
-			Method:    r.Method,
-		})
-		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

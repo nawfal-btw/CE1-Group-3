@@ -1,0 +1,38 @@
+# Run and wait for this Job before deploying the API. Never run migrations per replica.
+# Requires ConfigMap app-migrations (SQL files from apps/db/migrations).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: app-migrate
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app: app-migrate
+    spec:
+      restartPolicy: Never
+      initContainers:
+        - name: wait-postgres
+          image: busybox:1.37.0
+          command: [sh, -ec]
+          args:
+            - for i in $(seq 1 60); do nc -z -w 1 postgres-0.postgres 5432 && exit 0; sleep 1; done; exit 1
+      containers:
+        - name: migrate
+          image: migrate/migrate:v4.18.3
+          args: [-path, /migrations, -database, $(DATABASE_URL), up]
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: DATABASE_URL
+          volumeMounts:
+            - name: migrations
+              mountPath: /migrations
+              readOnly: true
+      volumes:
+        - name: migrations
+          configMap:
+            name: app-migrations

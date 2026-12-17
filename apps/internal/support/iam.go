@@ -16,6 +16,8 @@ import (
 
 var ErrUnauthorized = errors.New("unauthorized")
 
+const TerminalSecretHeader = "X-Emergency-Terminal-Secret"
+
 type Role string
 
 const (
@@ -34,20 +36,9 @@ type Action string
 const (
 	ActionCreateIncident          Action = "create_incident"
 	ActionEditIncident            Action = "edit_incident"
-	ActionEditIncidentDescription Action = "edit_incident_description"
-	ActionResolveIncident         Action = "resolve_incident"
-	ActionCancelIncident          Action = "cancel_incident"
-	ActionCloseIncident           Action = "close_incident"
 	ActionRequestAssignment       Action = "request_assignment"
-	ActionRespondToAssignment     Action = "respond_to_assignment"
-	ActionCancelAssignment        Action = "cancel_assignment"
-	ActionCompleteAssignment      Action = "complete_assignment"
-	ActionReadIncidents           Action = "read_incidents"
-	ActionReadAssignments         Action = "read_assignments"
-	ActionReadResources           Action = "read_resources"
-	ActionReadAgencies            Action = "read_agencies"
-	ActionReadOperators           Action = "read_operators"
-	ActionManageAssignmentCrew    Action = "manage_assignment_crew"
+	ActionReadResourceCatalogue   Action = "read_resource_catalogue"
+	ActionReadDispatcherDirectory Action = "read_dispatcher_directory"
 	ActionManResource             Action = "man_resource"
 )
 
@@ -57,40 +48,16 @@ func Authorize(role Role, action Action) error {
 		if role == RoleCallTaker {
 			return nil
 		}
-	case ActionEditIncident, ActionEditIncidentDescription, ActionResolveIncident, ActionCancelIncident, ActionCloseIncident, ActionRequestAssignment:
+	case ActionEditIncident, ActionRequestAssignment:
 		if role == RoleDispatcher {
 			return nil
 		}
-	case ActionRespondToAssignment, ActionCompleteAssignment:
-		if role == RoleResponder {
-			return nil
-		}
-	case ActionCancelAssignment:
-		if role == RoleDispatcher || role == RoleResponder {
-			return nil
-		}
-	case ActionReadIncidents:
-		if role == RoleDispatcher || role == RoleCallTaker || role == RoleResponder {
-			return nil
-		}
-	case ActionReadAssignments:
-		if role == RoleDispatcher || role == RoleResponder {
-			return nil
-		}
-	case ActionReadResources:
+	case ActionReadResourceCatalogue:
 		if role == RoleDispatcher {
 			return nil
 		}
-	case ActionReadAgencies:
-		if role == RoleDispatcher || role == RoleCallTaker {
-			return nil
-		}
-	case ActionReadOperators:
-		if role == RoleDispatcher || role == RoleCallTaker {
-			return nil
-		}
-	case ActionManageAssignmentCrew:
-		if role == RoleResponder {
+	case ActionReadDispatcherDirectory:
+		if role == RoleCallTaker {
 			return nil
 		}
 	case ActionManResource:
@@ -304,11 +271,22 @@ func (a *keycloakAuthenticator) Authenticate(ctx context.Context, authorization 
 
 type identityContextKey struct{}
 
+type terminalSecretContextKey struct{}
+
 func WithIdentity(ctx context.Context, identity Identity) context.Context {
 	return context.WithValue(ctx, identityContextKey{}, identity)
 }
 
-func IdentityFromContext(ctx context.Context) (Identity, bool) {
-	identity, ok := ctx.Value(identityContextKey{}).(Identity)
-	return identity, ok
+func IdentityFromContext(ctx context.Context) Identity {
+	identity, _ := ctx.Value(identityContextKey{}).(Identity)
+	return identity
+}
+
+func WithTerminalSecret(ctx context.Context, secret string) context.Context {
+	return context.WithValue(ctx, terminalSecretContextKey{}, secret)
+}
+
+func TerminalSecret(ctx context.Context) string {
+	secret, _ := ctx.Value(terminalSecretContextKey{}).(string)
+	return secret
 }

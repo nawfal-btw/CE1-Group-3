@@ -1,0 +1,41 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: api
+  annotations:
+    tailscale.com/tags: tag:ce1-r7b6-proxy
+    tailscale.com/proxy-class: ce1-native-poc
+spec:
+  ingressClassName: tailscale
+  tls:
+    - hosts: [ce1-native-poc-api]
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: api-service
+                port: {number: 4000}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: keycloak
+  annotations:
+    tailscale.com/tags: tag:ce1-r7b6-proxy
+    tailscale.com/proxy-class: ce1-native-poc
+spec:
+  ingressClassName: tailscale
+  tls:
+    - hosts: [ce1-native-poc-idp]
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: keycloak
+                port: {number: 8080}

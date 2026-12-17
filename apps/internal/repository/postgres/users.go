@@ -3,20 +3,23 @@ package postgres
 import (
 	"context"
 	"errors"
-	"log/slog"
-	"time"
 
 	"github.com/google/uuid"
-	domain "github.com/nawfal-btw/CE1-Group-3/apps/internal/domain"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
-	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
 )
 
-type UserRepository struct {
-	orm    *gorm.DB
-	logger *slog.Logger
-	tracer trace.Tracer
+type User struct {
+	ID         uuid.UUID
+	Name, Role string
+	AgencyID   uuid.UUID
+	AgencyName string
+}
+
+type DispatcherDirectoryEntry struct {
+	ID         uuid.UUID `json:"id"`
+	Name       string    `json:"name"`
+	AgencyID   uuid.UUID `json:"agencyId"`
+	AgencyName string    `json:"agencyName"`
 }
 
 type userRow struct {
@@ -27,55 +30,37 @@ type userRow struct {
 	AgencyName string    `gorm:"column:agency_name"`
 }
 
-type coalitionRow struct {
-	ID   uuid.UUID `gorm:"column:id"`
-	Name string    `gorm:"column:name"`
-}
-
-func NewUserRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Tracer) *UserRepository {
-	return &UserRepository{orm: orm, logger: logger.With("layer", "repository"), tracer: tracer}
-}
-
-func (r *UserRepository) GetUser(ctx context.Context, id uuid.UUID) (_ *domain.User, err error) {
-	ctx, span := r.tracer.Start(ctx, "repository.GetUser")
-	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
+func (s *Repo) GetUser(ctx context.Context, id uuid.UUID) (_ *User, err error) {
+	ctx, span := s.tracer.Start(ctx, "repository.get_user")
+	defer span.End()
 
 	var row userRow
-	err = r.orm.WithContext(ctx).Table("users AS u").
-		Select("u.id, u.name, u.role, a.id AS agency_id, a.name AS agency_name").
-		Joins("JOIN agencies AS a ON a.id = u.agency_id").
-		Take(&row, "u.id = ?", id).Error
+	err = s.orm.WithContext(ctx).Table("users").
+		Select("id, name, role, agency_id, agency_name").
+		Take(&row, "id = ?", id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, domain.ErrNotFound
+		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
 
-	var coalitions []coalitionRow
-	if err = r.orm.WithContext(ctx).Table("coalitions AS c").
-		Select("c.id, c.name").
-		Joins("JOIN agencies AS a ON c.id = ANY(a.coalition_ids)").
-		Where("a.id = ?", row.AgencyID).
-		Order("c.name ASC, c.id ASC").
-		Find(&coalitions).Error; err != nil {
-		return nil, err
-	}
-	user := &domain.User{ID: row.ID, Name: row.Name, Role: row.Role, AgencyID: row.AgencyID, AgencyName: row.AgencyName}
-	for _, coalition := range coalitions {
-		user.Coalitions = append(user.Coalitions, domain.Coalition{ID: coalition.ID, Name: coalition.Name})
-	}
-	return user, nil
+	return &User{ID: row.ID, Name: row.Name, Role: row.Role, AgencyID: row.AgencyID, AgencyName: row.AgencyName}, nil
 }
 
-func (r *UserRepository) AgenciesShareCoalition(ctx context.Context, firstAgencyID, secondAgencyID uuid.UUID) (_ bool, err error) {
-	ctx, span := r.tracer.Start(ctx, "repository.AgenciesShareCoalition")
-	defer func(start time.Time) { support.EndSpan(span, err) }(time.Now())
-
-	var count int64
-	err = r.orm.WithContext(ctx).Table("agencies AS first_agency").
-		Joins("JOIN agencies AS second_agency ON first_agency.coalition_ids && second_agency.coalition_ids").
-		Where("first_agency.id = ? AND second_agency.id = ?", firstAgencyID, secondAgencyID).
-		Count(&count).Error
-	return count > 0, err
+func (s *Repo) GetDispatcherDirectoryEntry(ctx context.Context, id uuid.UUID) (_ *DispatcherDirectoryEntry, err error) {
+	ctx, span := s.tracer.Start(ctx, "repository.get_dispatcher_directory_entry")
+	defer span.End()
+	var entry DispatcherDirectoryEntry
+	err = s.orm.WithContext(ctx).Table("users").
+		Select("id, name, agency_id, agency_name").
+		Where("id = ? AND role = ? AND archived_at_utc IS NULL", id, "dispatcher").
+		Take(&entry).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &entry, nil
 }

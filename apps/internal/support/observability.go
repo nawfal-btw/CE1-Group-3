@@ -1,75 +1,131 @@
-// Package support defines technology-neutral telemetry contracts.
+// Package support contains adapters shared by the application boundaries.
 package support
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"strconv"
+	"time"
 
-	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/trace"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/sdk/resource"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
 
-type RequestMetadata struct {
-	RequestID string
-	TraceID   string
-	UserID    string
-	Method    string
-	Endpoint  string
+// HTTPMetrics records request latency and failed request origins.
+type HTTPMetrics struct {
+	failures *prometheus.CounterVec
+	duration *prometheus.HistogramVec
 }
 
-// contextKey is private to this package, so only these functions can read or write the metadata.
-// Every layer must go through them instead of calling context.WithValue itself.
-type contextKey struct{}
-
-func AddMetadataToContext(ctx context.Context, metadata RequestMetadata) context.Context {
-	return context.WithValue(ctx, contextKey{}, metadata)
+func newHTTPMetrics() (*HTTPMetrics, *prometheus.Registry) {
+	failures := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "ce1_http_request_failures_total",
+		Help: "Completed non-successful HTTP requests.",
+	}, []string{"route", "status"})
+	duration := prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name: "ce1_http_request_duration_seconds",
+		Help: "HTTP request duration.",
+	}, []string{"route"})
+	registry := prometheus.NewRegistry()
+	registry.MustRegister(failures, duration)
+	return &HTTPMetrics{failures: failures, duration: duration}, registry
 }
 
-// GetMetadataFromContext returns the request metadata, or an empty value if there is none
-// (for example in a background job), so callers never panic.
-func GetMetadataFromContext(ctx context.Context) RequestMetadata {
-	metadata, _ := ctx.Value(contextKey{}).(RequestMetadata)
-	return metadata
-}
-
-// WithUserID returns a copy of ctx whose request metadata includes the authenticated user's ID,
-// so every log line written after authentication carries it.
-func WithUserID(ctx context.Context, userID string) context.Context {
-	metadata := GetMetadataFromContext(ctx)
-	metadata.UserID = userID
-	return AddMetadataToContext(ctx, metadata)
-}
-
-func AddPersistentAttributes(ctx context.Context, logger *slog.Logger, layer string) *slog.Logger {
-	metadata := GetMetadataFromContext(ctx)
-	return logger.With(
-		"layer", layer,
-		"request_id", metadata.RequestID,
-		"trace_id", metadata.TraceID,
-		"user_id", metadata.UserID,
-		"http_method", metadata.Method,
-		"http_endpoint", metadata.Endpoint,
-	)
-}
-
-// EndSpan records err on the span (if any) and ends it.
-func EndSpan(span trace.Span, err error) {
-	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+func (m *HTTPMetrics) Complete(_ context.Context, route string, status int, duration time.Duration) {
+	if m == nil {
+		return
 	}
-	span.End()
+	if status < http.StatusOK || status >= http.StatusMultipleChoices {
+		m.failures.WithLabelValues(route, strconv.Itoa(status)).Inc()
+	}
+	m.duration.WithLabelValues(route).Observe(duration.Seconds())
 }
 
-// AddMetadataToReq starts the span for one endpoint and stores the route pattern and trace ID in
-// the request metadata, so every log line written while handling the request includes them.
-func AddMetadataToReq(r *http.Request, tracer trace.Tracer, spanName string) (context.Context, trace.Span) {
-	ctx, span := tracer.Start(r.Context(), spanName)
-	metadata := GetMetadataFromContext(ctx)
-	metadata.Endpoint = r.Pattern
-	metadata.TraceID = trace.SpanContextFromContext(ctx).TraceID().String()
-	ctx = AddMetadataToContext(ctx, metadata)
+// Observability owns the optional tracing provider and private metrics server.
+type Observability struct {
+	metrics        *HTTPMetrics
+	tracerProvider *sdktrace.TracerProvider
+	metricsServer  *http.Server
+}
 
-	return ctx, span
+func (o *Observability) Metrics() *HTTPMetrics {
+	if o == nil {
+		return nil
+	}
+	return o.metrics
+}
+
+// InitObservability enables bounded OTLP trace export and a loopback-only Prometheus endpoint
+// when OBSERVABILITY_ENABLED is true. It otherwise leaves OpenTelemetry at its default no-op
+// provider and returns nil.
+func InitObservability(ctx context.Context, logger *slog.Logger, port string) (*Observability, error) {
+	exporter, err := otlptracehttp.New(ctx,
+		otlptracehttp.WithTimeout(2*time.Second),
+		otlptracehttp.WithRetry(otlptracehttp.RetryConfig{Enabled: false}),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create OTLP trace exporter: %w", err)
+	}
+	ratio := 1.0
+	provider := sdktrace.NewTracerProvider(
+		sdktrace.WithResource(resource.NewSchemaless(attribute.String("service.name", "ce1-api"))),
+		sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.TraceIDRatioBased(ratio))),
+		sdktrace.WithBatcher(exporter,
+			sdktrace.WithMaxQueueSize(1024),
+			sdktrace.WithMaxExportBatchSize(128),
+			sdktrace.WithBatchTimeout(time.Second),
+		),
+	)
+	otel.SetTracerProvider(provider)
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+
+	metrics, registry := newHTTPMetrics()
+	if port == "" {
+		return nil, errors.New("metrics ADDR not provided")
+	}
+	listener, err := net.Listen("tcp", port)
+	if err != nil {
+		logger.Warn("metrics listener unavailable", "error", err)
+		return &Observability{metrics: metrics, tracerProvider: provider}, nil
+	}
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
+	server := &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	go func() {
+		if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
+			logger.Warn("metrics listener stopped", "error", err)
+		}
+	}()
+	return &Observability{metrics: metrics, tracerProvider: provider, metricsServer: server}, nil
+}
+
+// Shutdown flushes pending trace spans and stops the private metrics listener.
+func (o *Observability) Shutdown(ctx context.Context) error {
+	if o == nil {
+		return nil
+	}
+	if o.metricsServer != nil {
+		if err := o.metricsServer.Shutdown(ctx); err != nil {
+			return fmt.Errorf("stop metrics server: %w", err)
+		}
+	}
+	if o.tracerProvider != nil {
+		if err := o.tracerProvider.Shutdown(ctx); err != nil {
+			return fmt.Errorf("flush trace provider: %w", err)
+		}
+	}
+	return nil
 }

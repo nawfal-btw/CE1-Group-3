@@ -71,68 +71,48 @@
       "username": "dispatcher",
       "firstName": "Dana",
       "lastName": "Dispatcher",
-      "email": "dispatcher@example.local",
+      "email": "dispatcher@localhost",
       "emailVerified": true,
       "enabled": true,
-      "requiredActions": [],
-      "credentials": [
-        {
-          "type": "password",
-          "value": "password",
-          "temporary": false
-        }
-      ]
+      "credentials": [{"type": "password", "value": "dispatcher", "temporary": false}]
     },
     {
       "id": "e0000000-0000-0000-0000-000000000001",
       "username": "responder",
       "firstName": "Oliver",
       "lastName": "Responder",
-      "email": "responder@example.local",
+      "email": "responder@localhost",
       "emailVerified": true,
       "enabled": true,
-      "requiredActions": [],
-      "credentials": [
-        {
-          "type": "password",
-          "value": "password",
-          "temporary": false
-        }
-      ]
+      "credentials": [{"type": "password", "value": "responder", "temporary": false}]
     },
     {
       "id": "f0000000-0000-0000-0000-000000000001",
       "username": "calltaker",
       "firstName": "Casey",
       "lastName": "Calltaker",
-      "email": "calltaker@example.local",
+      "email": "calltaker@localhost",
       "emailVerified": true,
       "enabled": true,
-      "requiredActions": [],
-      "credentials": [
-        {
-          "type": "password",
-          "value": "password",
-          "temporary": false
-        }
-      ]
+      "credentials": [{"type": "password", "value": "calltaker", "temporary": false}]
     },
     {
       "id": "c0000000-0000-0000-0000-000000000010",
       "username": "siteadmin",
       "firstName": "Sam",
       "lastName": "Site Administrator",
-      "email": "siteadmin@example.local",
+      "email": "siteadmin@localhost",
       "emailVerified": true,
       "enabled": true,
-      "requiredActions": [],
-      "credentials": [
-        {
-          "type": "password",
-          "value": "password",
-          "temporary": false
-        }
-      ]
+      "credentials": [{"type": "password", "value": "siteadmin", "temporary": false}]
+    },
+    {
+      "username": "service-account-emergency-api-admin",
+      "enabled": true,
+      "serviceAccountClientId": "emergency-api-admin",
+      "clientRoles": {
+        "realm-management": ["manage-users", "view-users", "query-users"]
+      }
     }
   ]
 }

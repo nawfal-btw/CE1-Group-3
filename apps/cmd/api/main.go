@@ -4,7 +4,7 @@ package main
 
 import (
 	"context"
-	"flag"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -23,12 +23,10 @@ import (
 )
 
 type config struct {
-	port int
-	env  string
-	db   struct {
-		dsn string
-	}
-	keycloak struct {
+	apiPort     string
+	metricsPort string
+	db          string
+	keycloak    struct {
 		issuerURL         string
 		jwksURL           string
 		audience          string
@@ -46,25 +44,20 @@ type app struct {
 
 func main() {
 	var config config
-	flag.IntVar(&config.port, "port", 4000, "API server port")
-	flag.StringVar(&config.env, "environment", "development", "Environment[dev, staging, prod]")
-	// Both flags fill the same field: -db-dsn for local use, -pgsock because the Kubernetes
-	// deployment (k8s/api-deployment.yaml) passes it. Without flags, the environment is used.
-	flag.StringVar(&config.db.dsn, "db-dsn", defaultDSN(), "PostgreSQL DSN")
-	flag.StringVar(&config.db.dsn, "pgsock", defaultDSN(), "PostgreSQL DSN (same as -db-dsn)")
-	flag.StringVar(&config.keycloak.issuerURL, "keycloak-issuer-url", os.Getenv("KEYCLOAK_ISSUER_URL"), "Keycloak issuer URL")
-	flag.StringVar(&config.keycloak.jwksURL, "keycloak-jwks-url", os.Getenv("KEYCLOAK_JWKS_URL"), "Keycloak JWKS URL")
-	flag.StringVar(&config.keycloak.audience, "keycloak-audience", os.Getenv("KEYCLOAK_AUDIENCE"), "Keycloak API audience")
-	flag.StringVar(&config.keycloak.adminURL, "keycloak-admin-url", os.Getenv("KEYCLOAK_ADMIN_URL"), "Keycloak base URL used by the admin client")
-	flag.StringVar(&config.keycloak.adminClientID, "keycloak-admin-client-id", os.Getenv("KEYCLOAK_ADMIN_CLIENT_ID"), "Keycloak admin client ID")
-	flag.StringVar(&config.keycloak.adminClientSecret, "keycloak-admin-client-secret", os.Getenv("KEYCLOAK_ADMIN_CLIENT_SECRET"), "Keycloak admin client secret")
-	flag.Parse()
 
-	// should use real attributes not `nil`
+	config.apiPort = os.Getenv("API_PORT")
+	config.metricsPort = os.Getenv("METRICS_PORT")
+	config.db = os.Getenv("DATABASE_URL")
+
+	config.keycloak.issuerURL = os.Getenv("KEYCLOAK_ISSUER_URL")
+	config.keycloak.jwksURL = os.Getenv("KEYCLOAK_JWKS_URL")
+	config.keycloak.audience = os.Getenv("KEYCLOAK_AUDIENCE")
+	config.keycloak.adminURL = os.Getenv("KEYCLOAK_ADMIN_URL")
+	config.keycloak.adminClientID = os.Getenv("KEYCLOAK_ADMIN_CLIENT_ID")
+	config.keycloak.adminClientSecret = os.Getenv("KEYCLOAK_ADMIN_CLIENT_SECRET")
+
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	tracer := otel.Tracer("incident-api")
-	// Concrete persistence and authorization adapters are composed here once
-	// their infrastructure configuration is available.
+
 	db, err := setupDB(config)
 	if err != nil {
 		logger.Error(err.Error())
@@ -77,32 +70,45 @@ func main() {
 	}
 	defer sqlDB.Close()
 
-	handler, err := setupHandler(db, logger, tracer, config)
+	observability, err := support.InitObservability(context.Background(), logger, config.metricsPort)
+	if err != nil {
+		logger.Warn("observability initialization failed", "error", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := observability.Shutdown(ctx); err != nil {
+			logger.Warn("observability shutdown failed", "error", err)
+		}
+	}()
+
+	tracer := otel.Tracer("incident-api")
+	handler, err := setupHandler(db, logger, tracer, observability.Metrics(), config)
 	if err != nil {
 		logger.Error(err.Error())
 		os.Exit(1)
 	}
 
-	app := &app{
-		handler: handler,
-		config:  config,
+	port := config.apiPort
+	if port == "" {
+		port = "4000"
 	}
 	server := &http.Server{
-		Addr:         fmt.Sprintf(":%d", config.port),
-		Handler:      app.handler.Routes(),
+		Addr:         ":" + port,
+		Handler:      handler.Routes(),
 		IdleTimeout:  time.Minute,
 		ReadTimeout:  5 * time.Second,
 		WriteTimeout: 10 * time.Second,
 		ErrorLog:     slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
-	logger.Info("server starting...", "addr", server.Addr, "env", config.env)
-	err = server.ListenAndServe()
-	logger.Error("server stopped", "error", err)
-	os.Exit(1)
+	logger.Info("server starting...", "addr", server.Addr)
+	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		logger.Error("server stopped", "error", err)
+	}
 
 }
 
-func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, config config) (*transport.Handler, error) {
+func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, metrics *support.HTTPMetrics, config config) (*transport.Handler, error) {
 	authenticator, err := support.NewKeycloakAuthenticator(context.Background(), support.KeycloakConfig{
 		IssuerURL: config.keycloak.issuerURL,
 		JWKSURL:   config.keycloak.jwksURL,
@@ -111,70 +117,43 @@ func setupHandler(db *gorm.DB, logger *slog.Logger, tracer trace.Tracer, config 
 	if err != nil {
 		return nil, err
 	}
-	incidentRepository := repository.NewIncidentRepository(db, logger, tracer)
-	userRepository := repository.NewUserRepository(db, logger, tracer)
-	incidentService := application.NewIncidentService(incidentRepository, userRepository, logger, tracer)
-	incidentHandler := transport.NewIncidentHandler(incidentService, logger, tracer)
-	transactionManager := repository.NewTransactionManager(db)
+	repository := repository.NewRepository(db, logger, tracer)
+	incidentService := application.NewIncidentService(repository)
+	incidentHandler := transport.NewIncidentHandler(incidentService, repository)
+	assignmentService := application.NewAssignmentService(repository, incidentService)
+	assignmentHandler := transport.NewAssignmentHandler(assignmentService, repository)
 
-	assignmentRepository := repository.NewAssignmentRepository(db, logger, tracer)
-	assignmentService := application.NewAssignmentService(assignmentRepository, incidentRepository, userRepository, transactionManager, logger, tracer)
-	assignmentHandler := transport.NewAssignmentHandler(assignmentService, logger, tracer)
+	operatorHandler := transport.NewOperatorHandler(repository)
+	resourceHandler := transport.NewResourceHandler(repository)
 
-	operatorRepository := repository.NewOperatorRepository(db, logger, tracer)
-	operatorService := application.NewOperatorService(operatorRepository, userRepository, logger, tracer)
-	operatorHandler := transport.NewOperatorHandler(operatorService, logger, tracer)
-
-	resourceRepository := repository.NewResourceRepository(db, logger, tracer)
-	resourceService := application.NewResourceService(resourceRepository, userRepository, logger, tracer)
-	resourceHandler := transport.NewResourceHandler(resourceService, logger, tracer)
-
-	agencyRepository := repository.NewAgencyRepository(db, logger, tracer)
-	agencyService := application.NewAgencyService(agencyRepository, resourceRepository, operatorRepository, userRepository, logger, tracer)
-	agencyHandler := transport.NewAgencyHandler(agencyService, logger, tracer)
-	userService := application.NewUserService(userRepository, logger, tracer)
-
-	siteRepository := repository.NewSiteRepository(db, logger, tracer)
 	operatorProvisioner, err := support.NewKeycloakOperatorProvisioner(support.KeycloakAdminConfig{IssuerURL: config.keycloak.issuerURL, BaseURL: config.keycloak.adminURL, ClientID: config.keycloak.adminClientID, ClientSecret: config.keycloak.adminClientSecret})
 	if err != nil {
 		return nil, err
 	}
-	siteService := application.NewSiteService(siteRepository, userRepository, operatorProvisioner, logger, tracer)
-	siteAdminHandler := transport.NewSiteAdminHandler(siteService, logger, tracer)
+	siteAdminHandler := transport.NewSiteAdminHandler(repository, operatorProvisioner)
 
 	handler := transport.NewHandler(
-		agencyHandler,
 		assignmentHandler,
 		incidentHandler,
 		operatorHandler,
 		resourceHandler,
 		siteAdminHandler,
-		userService,
+		repository,
 		authenticator,
 		logger,
 		tracer,
 		otel.GetTextMapPropagator(),
+		metrics,
 	)
 
 	return handler, nil
 }
 
-// defaultDSN reads the database address from the environment.
-// DEATHSTAR_DB_DSN wins; DATABASE_URL is what compose.yaml sets.
-func defaultDSN() string {
-	if dsn := os.Getenv("DEATHSTAR_DB_DSN"); dsn != "" {
-		return dsn
-	}
-	return os.Getenv("DATABASE_URL")
-}
-
-// setupDB opens the ONE database connection of the application. Every repository receives this
-// same *gorm.DB (see setupHandler), so they all share one connection pool and one configuration.
 func setupDB(cfg config) (*gorm.DB, error) {
-	if cfg.db.dsn == "" {
-		return nil, fmt.Errorf("no database address: set DEATHSTAR_DB_DSN or DATABASE_URL, or pass -db-dsn")
+	if cfg.db == "" {
+		return nil, fmt.Errorf("no database address")
 	}
-	db, err := gorm.Open(gormpostgres.Open(cfg.db.dsn), &gorm.Config{})
+	db, err := gorm.Open(gormpostgres.Open(cfg.db), &gorm.Config{})
 	if err != nil {
 		return nil, err
 	}

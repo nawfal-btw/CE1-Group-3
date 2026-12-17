@@ -1,0 +1,28 @@
+grafana:
+  enabled: true
+  adminPassword: admin
+  service:
+    type: NodePort
+    nodePort: 30300
+  additionalDataSources:
+    - name: Loki
+      type: loki
+      access: proxy
+      url: http://loki-gateway.default.svc.cluster.local:80
+      isDefault: false
+      jsonData:
+        httpHeaderName1: X-Scope-OrgID
+      secureJsonData:
+        httpHeaderValue1: local
+    - name: Tempo
+      type: tempo
+      access: proxy
+      url: http://tempo.default.svc.cluster.local:3200
+      isDefault: false
+
+prometheus:
+  prometheusSpec:
+    retention: 15d
+
+alertmanager:
+  enabled: true
