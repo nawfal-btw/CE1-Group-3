@@ -87,7 +87,7 @@ k3s_cluster:
 Example (current lab):
 
 ```text
-server:        18.185.177.151
+server:        52.57.192.149
 agents:        18.184.178.27 , 63.183.216.71
 api_endpoint:  10.0.1.119
 ```
