@@ -3,11 +3,11 @@ kind: ConfigMap
 metadata:
   name: ce1-auth-config
 data:
-  KEYCLOAK_ISSUER_URL: http://keycloak:8080/realms/emergency
+  KEYCLOAK_ISSUER_URL: http://52.57.192.149:30081/realms/emergency
   KEYCLOAK_JWKS_URL: http://keycloak:8080/realms/emergency/protocol/openid-connect/certs
   KEYCLOAK_AUDIENCE: emergency-api
   KEYCLOAK_ADMIN_URL: http://keycloak:8080
   KEYCLOAK_ADMIN_CLIENT_ID: emergency-api-admin
-  KC_HOSTNAME: http://keycloak:8080
+  KC_HOSTNAME: http://52.57.192.149:30081
   KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
   OBSERVABILITY_ENABLED: "false"

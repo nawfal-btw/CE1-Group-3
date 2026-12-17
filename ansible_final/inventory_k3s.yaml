@@ -3,7 +3,7 @@ k3s_cluster:
   children:
     server:
       hosts:
-        18.185.177.151:
+        52.57.192.149:
     agent:
       hosts:
         18.184.178.27:

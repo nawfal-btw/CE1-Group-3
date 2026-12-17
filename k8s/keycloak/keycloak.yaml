@@ -3,13 +3,14 @@ kind: Service
 metadata:
   name: keycloak
 spec:
-  type: ClusterIP
+  type: NodePort
   selector:
     app: keycloak
   ports:
     - name: http
       port: 8080
       targetPort: http
+      nodePort: 30081
 ---
 apiVersion: apps/v1
 kind: Deployment

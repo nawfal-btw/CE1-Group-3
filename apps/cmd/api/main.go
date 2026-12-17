@@ -89,8 +89,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	port := config.apiPort
+	if port == "" {
+		port = "4000"
+	}
 	server := &http.Server{
-		Addr:         fmt.Sprintf(":%d", config.apiPort),
+		Addr:         ":" + port,
 		Handler:      handler.Routes(),
 		IdleTimeout:  time.Minute,
 		ReadTimeout:  5 * time.Second,
