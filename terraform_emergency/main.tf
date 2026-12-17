@@ -57,6 +57,37 @@ resource "aws_security_group" "lab" {
     self        = true
   }
 
+  ingress {
+  description = "API NodePort"
+  from_port   = 30080
+  to_port     = 30080
+  protocol    = "tcp"
+  cidr_blocks = ["0.0.0.0/0"]
+}
+ingress {
+  description = "Keycloak NodePort"
+  from_port   = 30081
+  to_port     = 30081
+  protocol    = "tcp"
+  cidr_blocks = ["0.0.0.0/0"]
+}
+
+ ingress {
+    description = "Kubernetes Dashboard NodePort"
+    from_port   = 30395
+    to_port     = 30395
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  ingress {
+    description = "Grafana NodePort"
+    from_port   = 30300
+    to_port     = 30300
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
   egress {
     from_port   = 0
     to_port     = 0
@@ -76,9 +107,26 @@ resource "aws_instance" "node" {
   associate_public_ip_address = true
   key_name                    = aws_key_pair.lab.key_name
 
+  root_block_device {
+    volume_size = 30
+    volume_type = "gp3"
+  }
   tags = {
     Name = "${var.instance_name}-${count.index}"
   }
+}
+
+# Stable public IP for master (survives stop/start)
+resource "aws_eip" "master" {
+  domain = "vpc"
+  tags = {
+    Name = "${var.instance_name}-master"
+  }
+}
+
+resource "aws_eip_association" "master" {
+  instance_id   = aws_instance.node[0].id
+  allocation_id = aws_eip.master.id
 }
 
 module "vpc" {
@@ -100,3 +148,4 @@ module "vpc" {
     Name        = var.instance_name
   }
 }
+
