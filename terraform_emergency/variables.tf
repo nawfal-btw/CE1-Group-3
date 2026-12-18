@@ -15,3 +15,9 @@ variable "vpc_name" {
   type        = string
   default     = "group3-vpc"
 }
+
+variable "node_count" {
+  description = "Number of EC2 instances."
+  type        = number
+  default     = 3
+}

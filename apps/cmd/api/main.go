@@ -46,6 +46,9 @@ func main() {
 	var config config
 
 	config.apiPort = os.Getenv("API_PORT")
+	if config.apiPort == "" {
+		config.apiPort = "4000"
+	}
 	config.metricsPort = os.Getenv("METRICS_PORT")
 	config.db = os.Getenv("DATABASE_URL")
 
