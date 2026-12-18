@@ -10,12 +10,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/repository"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 )
 
 type ResourceHandler struct {
-	repo *postgres.Repo
+	repo *repository.Repo
 }
 
 type resourceResponse struct {
@@ -38,22 +38,22 @@ type resourceListResponse struct {
 // resourceCatalogueResponse is the dispatcher's intentionally limited
 // all-agency resource catalogue projection.
 type resourceCatalogueResponse struct {
-	ID                uuid.UUID                  `json:"id"`
-	AgencyID          uuid.UUID                  `json:"agencyId"`
-	AgencyName        string                     `json:"agencyName"`
-	DisplayName       string                     `json:"displayName"`
-	CanonicalType     string                     `json:"canonicalType"`
-	Availability      string                     `json:"availability"`
-	OperationalStatus string                     `json:"operationalStatus"`
-	IsManned          bool                       `json:"isManned"`
-	Location          *postgres.ResourceLocation `json:"location"`
+	ID                uuid.UUID                    `json:"id"`
+	AgencyID          uuid.UUID                    `json:"agencyId"`
+	AgencyName        string                       `json:"agencyName"`
+	DisplayName       string                       `json:"displayName"`
+	CanonicalType     string                       `json:"canonicalType"`
+	Availability      string                       `json:"availability"`
+	OperationalStatus string                       `json:"operationalStatus"`
+	IsManned          bool                         `json:"isManned"`
+	Location          *repository.ResourceLocation `json:"location"`
 }
 
 type resourceCatalogueListResponse struct {
 	Resources []resourceCatalogueResponse `json:"resources"`
 }
 
-func NewResourceHandler(repo *postgres.Repo) *ResourceHandler {
+func NewResourceHandler(repo *repository.Repo) *ResourceHandler {
 	return &ResourceHandler{repo: repo}
 }
 
@@ -144,7 +144,7 @@ func (h ResourceHandler) setManning(w http.ResponseWriter, r *http.Request, man 
 		writeError(w, status, err)
 		return
 	}
-	var resource *postgres.Resource
+	var resource *repository.Resource
 	if man {
 		resource, err = h.repo.SetResourceManning(r.Context(), uuid.UUID(resourceID), user.AgencyID, user.ID, support.TerminalSecret(r.Context()))
 	} else {
@@ -158,7 +158,7 @@ func (h ResourceHandler) setManning(w http.ResponseWriter, r *http.Request, man 
 	writeJSON(w, http.StatusOK, toResourceResponse(resource))
 }
 
-func (h ResourceHandler) authorize(ctx context.Context, identity support.Identity, action support.Action) (*postgres.User, error) {
+func (h ResourceHandler) authorize(ctx context.Context, identity support.Identity, action support.Action) (*repository.User, error) {
 	user, err := h.repo.GetUser(ctx, identity.SubjectID)
 	if err != nil {
 		return nil, err
@@ -169,7 +169,7 @@ func (h ResourceHandler) authorize(ctx context.Context, identity support.Identit
 	return user, nil
 }
 
-func toResourceResponse(resource *postgres.Resource) resourceResponse {
+func toResourceResponse(resource *repository.Resource) resourceResponse {
 	attributes := resource.Attributes
 	if len(attributes) == 0 {
 		attributes = json.RawMessage("{}")
@@ -196,7 +196,7 @@ func toResourceResponse(resource *postgres.Resource) resourceResponse {
 	}
 }
 
-func toResourceCatalogueResponse(resource *postgres.ResourceCatalogueEntry) resourceCatalogueResponse {
+func toResourceCatalogueResponse(resource *repository.ResourceCatalogueEntry) resourceCatalogueResponse {
 	availability := "unavailable"
 	if resource.IsAvailable {
 		availability = "available"

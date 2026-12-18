@@ -3,19 +3,19 @@ package http
 import (
 	"net/http"
 
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/repository"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 )
 
 // OperatorHandler exposes only the call-taker dispatcher directory. Site-admin
 // operator CRUD is intentionally served by SiteAdminHandler instead.
-type OperatorHandler struct{ repo *postgres.Repo }
+type OperatorHandler struct{ repo *repository.Repo }
 
 type dispatcherDirectoryListResponse struct {
-	Dispatchers []*postgres.DispatcherDirectoryEntry `json:"dispatchers"`
+	Dispatchers []*repository.DispatcherDirectoryEntry `json:"dispatchers"`
 }
 
-func NewOperatorHandler(repo *postgres.Repo) *OperatorHandler {
+func NewOperatorHandler(repo *repository.Repo) *OperatorHandler {
 	return &OperatorHandler{repo: repo}
 }
 

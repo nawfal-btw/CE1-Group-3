@@ -7,12 +7,12 @@ import (
 	"strconv"
 
 	"github.com/google/uuid"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/repository"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 )
 
 type SiteAdminHandler struct {
-	repo        *postgres.Repo
+	repo        *repository.Repo
 	provisioner support.OperatorProvisioner
 }
 type operatorResponse struct {
@@ -26,7 +26,7 @@ type operatorListResponse struct {
 	Operators []operatorResponse `json:"operators"`
 }
 
-func toOperatorResponse(operator *postgres.Operator) operatorResponse {
+func toOperatorResponse(operator *repository.Operator) operatorResponse {
 	availability := "unavailable"
 	if operator.IsAvailable {
 		availability = "available"
@@ -64,7 +64,7 @@ type patchOperatorRequest struct {
 	Name Option[string] `json:"name"`
 }
 
-func NewSiteAdminHandler(repo *postgres.Repo, provisioner support.OperatorProvisioner) *SiteAdminHandler {
+func NewSiteAdminHandler(repo *repository.Repo, provisioner support.OperatorProvisioner) *SiteAdminHandler {
 	return &SiteAdminHandler{repo: repo, provisioner: provisioner}
 }
 
@@ -209,7 +209,7 @@ func (h SiteAdminHandler) setResourceOperationalStatus(w http.ResponseWriter, r 
 		writeError(w, status, err)
 		return
 	}
-	resource, err := h.repo.PatchSiteResource(r.Context(), uuid.UUID(id), user.AgencyID, postgres.Patch[string]{}, postgres.Patch[string]{}, postgres.Patch[bool]{Value: &request.IsOperational, Set: true}, postgres.Patch[json.RawMessage]{})
+	resource, err := h.repo.PatchSiteResource(r.Context(), uuid.UUID(id), user.AgencyID, repository.Patch[string]{}, repository.Patch[string]{}, repository.Patch[bool]{Value: &request.IsOperational, Set: true}, repository.Patch[json.RawMessage]{})
 	if err != nil {
 		status, err := mapError(err)
 		writeError(w, status, err)
@@ -379,7 +379,7 @@ func siteListQuery(r *http.Request) (bool, error) {
 	return value, nil
 }
 
-func (h SiteAdminHandler) siteAdmin(r *http.Request) (*postgres.User, error) {
+func (h SiteAdminHandler) siteAdmin(r *http.Request) (*repository.User, error) {
 	user, err := h.repo.GetUser(r.Context(), support.IdentityFromContext(r.Context()).SubjectID)
 	if err != nil {
 		return nil, err

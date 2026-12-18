@@ -1,5 +1,3 @@
-// The api command is the application's composition root. It will load configuration,
-// construct adapters and services, and start the HTTP server without owning business rules.
 package main
 
 import (
@@ -15,10 +13,10 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	application "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
-	repository "github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
+	repository "github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/repository"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	transport "github.com/nawfal-btw/CE1-Group-3/apps/internal/transport/http"
-	gormpostgres "gorm.io/driver/postgres"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -70,17 +68,10 @@ func main() {
 	}
 	defer sqlDB.Close()
 
-	observability, err := support.InitObservability(context.Background(), logger, config.metricsPort)
+	observability := support.InitObservability(context.Background(), logger, config.metricsPort)
 	if err != nil {
 		logger.Warn("observability initialization failed", "error", err)
 	}
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := observability.Shutdown(ctx); err != nil {
-			logger.Warn("observability shutdown failed", "error", err)
-		}
-	}()
 
 	tracer := otel.Tracer("incident-api")
 	handler, err := setupHandler(db, logger, tracer, observability.Metrics(), config)
@@ -153,7 +144,7 @@ func setupDB(cfg config) (*gorm.DB, error) {
 	if cfg.db == "" {
 		return nil, fmt.Errorf("no database address")
 	}
-	db, err := gorm.Open(gormpostgres.Open(cfg.db), &gorm.Config{})
+	db, err := gorm.Open(postgres.Open(cfg.db), &gorm.Config{})
 	if err != nil {
 		return nil, err
 	}

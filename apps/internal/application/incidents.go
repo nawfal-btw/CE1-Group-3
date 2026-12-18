@@ -7,12 +7,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/repository"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 )
 
 type IncidentService struct {
-	repo          *postgres.Repo
+	repo          *repository.Repo
 	subscriptions *incidentSubscriptions
 }
 
@@ -43,16 +43,16 @@ const (
 	incidentActionStart   = "start"
 )
 
-func NewIncidentService(repo *postgres.Repo) *IncidentService {
+func NewIncidentService(repo *repository.Repo) *IncidentService {
 	return &IncidentService{repo: repo, subscriptions: &incidentSubscriptions{subscribers: make(map[chan IncidentNotification]*incidentSubscriber)}}
 }
-func (service IncidentService) GetIncidentOptions(ctx context.Context, identity support.Identity) (postgres.IncidentOptions, error) {
+func (service IncidentService) GetIncidentOptions(ctx context.Context, identity support.Identity) (repository.IncidentOptions, error) {
 	if identity.SubjectID == uuid.Nil {
-		return postgres.IncidentOptions{}, support.ErrUnauthorized
+		return repository.IncidentOptions{}, support.ErrUnauthorized
 	}
 	return service.repo.GetIncidentOptions(ctx)
 }
-func (service IncidentService) CreateIncident(ctx context.Context, identity support.Identity, createIncident postgres.CreateIncident) (*postgres.Incident, error) {
+func (service IncidentService) CreateIncident(ctx context.Context, identity support.Identity, createIncident repository.CreateIncident) (*repository.Incident, error) {
 	user, err := loadUser(ctx, service.repo, identity)
 	if err != nil {
 		return nil, err
@@ -82,7 +82,7 @@ func (service IncidentService) CreateIncident(ctx context.Context, identity supp
 	}
 	return storedIncident, err
 }
-func (service IncidentService) PatchIncident(ctx context.Context, identity support.Identity, patch postgres.PatchIncident) (*postgres.Incident, error) {
+func (service IncidentService) PatchIncident(ctx context.Context, identity support.Identity, patch repository.PatchIncident) (*repository.Incident, error) {
 	user, err := loadUser(ctx, service.repo, identity)
 	if err != nil {
 		return nil, err
@@ -123,7 +123,7 @@ func (service IncidentService) PatchIncident(ctx context.Context, identity suppo
 	}
 	return storedIncident, err
 }
-func (service IncidentService) TransitionIncident(ctx context.Context, identity support.Identity, incidentID uuid.UUID, action string) (*postgres.Incident, error) {
+func (service IncidentService) TransitionIncident(ctx context.Context, identity support.Identity, incidentID uuid.UUID, action string) (*repository.Incident, error) {
 	if action == incidentActionStart {
 		return nil, fmt.Errorf("%w: incident action %q is internal", ErrInvalidEntry, action)
 	}
@@ -142,7 +142,7 @@ func (service IncidentService) TransitionIncident(ctx context.Context, identity 
 		return nil, support.ErrUnauthorized
 	}
 	releaseAssignments := action == incidentActionResolve || action == incidentActionCancel
-	var result *postgres.Incident
+	var result *repository.Incident
 	err = service.repo.WithinTransaction(ctx, func(transactionContext context.Context) error {
 		incident, err := service.repo.LockIncident(transactionContext, incidentID)
 		if err != nil {
@@ -186,7 +186,7 @@ func nextIncidentStatus(current, action string) (string, error) {
 	return "", fmt.Errorf("%w: cannot %s an incident in %s", ErrInvalidTransition, action, current)
 }
 
-func applyIncidentTransition(incident *postgres.Incident, action string) error {
+func applyIncidentTransition(incident *repository.Incident, action string) error {
 	nextStatus, err := nextIncidentStatus(incident.Status, action)
 	if err != nil {
 		return err
@@ -203,7 +203,7 @@ func applyIncidentTransition(incident *postgres.Incident, action string) error {
 	}
 	return nil
 }
-func isLeafType(options postgres.IncidentOptions, code string) bool {
+func isLeafType(options repository.IncidentOptions, code string) bool {
 	_, ok := options.LeafType(code)
 	return ok
 }

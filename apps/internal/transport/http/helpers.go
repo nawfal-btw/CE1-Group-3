@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/repository"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 )
 
@@ -80,8 +80,8 @@ func decodeJSON[T any](r *http.Request) (T, error) {
 	return request, nil
 }
 
-func toDomainPatch[T any](field Option[T]) postgres.Patch[T] {
-	return postgres.Patch[T]{Value: field.Value, Set: field.Set}
+func toDomainPatch[T any](field Option[T]) repository.Patch[T] {
+	return repository.Patch[T]{Value: field.Value, Set: field.Set}
 }
 
 // pathUUID reads a {name} wildcard from the URL (see router.go) and parses it as a UUID.
