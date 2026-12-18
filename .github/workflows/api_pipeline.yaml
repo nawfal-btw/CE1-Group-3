@@ -18,6 +18,6 @@ jobs:
         working-directory: apps
         run: go test ./...
 
-      - name: Deploy API
-        working-directory: ansible_workloads
-        run: ansible-playbook playbooks/api_deployment.yaml
+      # - name: Deploy API
+      #   working-directory: ansible_workloads
+      #   run: ansible-playbook playbooks/api_deployment.yaml
