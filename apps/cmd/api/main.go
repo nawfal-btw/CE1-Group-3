@@ -16,8 +16,8 @@ import (
 
 	application "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
 	repository "github.com/nawfal-btw/CE1-Group-3/apps/internal/repository"
-	transport "github.com/nawfal-btw/CE1-Group-3/apps/internal/transport/http"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
+	transport "github.com/nawfal-btw/CE1-Group-3/apps/internal/transport/http"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
@@ -46,9 +46,6 @@ func main() {
 	var config config
 
 	config.apiPort = os.Getenv("API_PORT")
-	if config.apiPort == "" {
-		config.apiPort = "4000"
-	}
 	config.metricsPort = os.Getenv("METRICS_PORT")
 	config.db = os.Getenv("DATABASE_URL")
 
@@ -73,25 +70,23 @@ func main() {
 	}
 	defer sqlDB.Close()
 
-	observability := support.InitObservability( context.Background(), logger, config.metricsPort, )
+	observability := support.InitObservability(context.Background(), logger, config.metricsPort)
 	if err != nil {
 		logger.Warn("observability initialization failed", "error", err)
 	}
 
 	tracer := otel.Tracer("incident-api")
 	handler, err := setupHandler(db, logger, tracer, observability.Metrics(), config)
-	
+
 	if err != nil {
 		logger.Error(err.Error())
 		os.Exit(1)
 	}
-
-	port := config.apiPort
-	if port == "" {
-		port = "4000"
+	if config.apiPort == "" {
+		config.apiPort = "4000"
 	}
 	server := &http.Server{
-		Addr:         ":" + port,
+		Addr:         ":" + config.apiPort,
 		Handler:      handler.Routes(),
 		IdleTimeout:  time.Minute,
 		ReadTimeout:  5 * time.Second,
