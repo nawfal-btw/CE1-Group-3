@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/repository"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -210,7 +210,7 @@ func (h Handler) observabilityMiddleware(next http.Handler) http.Handler {
 			span.SetStatus(codes.Error, "request failed")
 		}
 		span.End()
-		h.metrics.Complete(ctx, route, status, duration)
+		h.metrics.Complete(route, status, duration)
 		if status >= http.StatusBadRequest {
 			attributes := []any{"status", status, "duration_ms", duration.Milliseconds(), "route", route}
 			if spanContext := span.SpanContext(); spanContext.IsValid() {

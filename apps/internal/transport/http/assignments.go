@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/repository"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository"
 	support "github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 )
 

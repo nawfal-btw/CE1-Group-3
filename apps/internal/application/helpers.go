@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/google/uuid"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/repository"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 )
 

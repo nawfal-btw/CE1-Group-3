@@ -13,7 +13,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	application "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
-	repository "github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/repository"
+	repository "github.com/nawfal-btw/CE1-Group-3/apps/internal/repository"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	transport "github.com/nawfal-btw/CE1-Group-3/apps/internal/transport/http"
 	"gorm.io/driver/postgres"

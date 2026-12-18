@@ -54,23 +54,14 @@ func newHTTPMetrics() (*HTTPMetrics, *prometheus.Registry) {
 	}, registry
 }
 
-func (m *HTTPMetrics) Complete(
-	_ context.Context,
-	route string,
-	status int,
-	duration time.Duration,
-) {
+func (m *HTTPMetrics) Complete(route string, status int, duration time.Duration) {
 	if m == nil {
 		return
 	}
-
-	if status < http.StatusOK ||
-		status >= http.StatusMultipleChoices {
+	if status < 200 || status >= 300 {
 		m.failures.WithLabelValues(route, strconv.Itoa(status)).Inc()
 	}
-
-	m.duration.WithLabelValues(route).
-		Observe(duration.Seconds())
+	m.duration.WithLabelValues(route).Observe(duration.Seconds()) 
 }
 
 func (o *Observability) Metrics() *HTTPMetrics {
@@ -83,51 +74,23 @@ func (o *Observability) Metrics() *HTTPMetrics {
 func InitObservability(ctx context.Context, logger *slog.Logger, metricsAddr string) *Observability {
 	metrics, registry := newHTTPMetrics()
 
-	observability := &Observability{
-		metrics: metrics,
-	}
+	observability := &Observability{metrics: metrics}
 
-	exporter, err := otlptracehttp.New(
-		ctx,
-		otlptracehttp.WithTimeout(2*time.Second),
-		otlptracehttp.WithRetry(otlptracehttp.RetryConfig{Enabled: false}),
-	)
+	exporter, err := otlptracehttp.New(ctx, otlptracehttp.WithTimeout(2*time.Second), otlptracehttp.WithRetry(otlptracehttp.RetryConfig{Enabled: false}))
 	if err != nil {
 		logger.Warn("tracing unavailable", "error", err)
 	} else {
-		provider := sdktrace.NewTracerProvider(
-			sdktrace.WithResource(
-				resource.NewSchemaless(
-					attribute.String("service.name", "ce1-api"),
-				),
-			),
-			sdktrace.WithSampler(
-				sdktrace.ParentBased(
-					sdktrace.TraceIDRatioBased(1.0),
-				),
-			),
-			sdktrace.WithBatcher(
-				exporter,
-				sdktrace.WithMaxQueueSize(1024),
-				sdktrace.WithMaxExportBatchSize(128),
-				sdktrace.WithBatchTimeout(time.Second),
-			),
-		)
-
+		traceProvRes := sdktrace.WithResource(resource.NewSchemaless(attribute.String("service.name", "ce1-api")))
+		provider := sdktrace.NewTracerProvider(traceProvRes, sdktrace.WithBatcher(exporter))
 		otel.SetTracerProvider(provider)
 	}
-	otel.SetTextMapPropagator(
-		propagation.TraceContext{},
-	)
+	otel.SetTextMapPropagator(propagation.TraceContext{})
 	listener, err := net.Listen("tcp", metricsAddr)
 	if err != nil {
-		logger.Warn(
-			"metrics unavailable",
-			"address", metricsAddr,
-			"error", err,
-		)
+		logger.Warn("metrics unavailable", "address", metricsAddr, "error", err)
 		return observability
 	}
+
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
 
@@ -136,6 +99,5 @@ func InitObservability(ctx context.Context, logger *slog.Logger, metricsAddr str
 			logger.Warn("metrics server stopped", "error", err)
 		}
 	}()
-
 	return observability
 }
