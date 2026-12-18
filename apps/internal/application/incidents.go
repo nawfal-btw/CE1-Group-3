@@ -7,12 +7,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 )
 
 type IncidentService struct {
-	repo          *postgres.Repo
+	repo          *repository.Repo
 	subscriptions *incidentSubscriptions
 }
 
@@ -43,16 +43,16 @@ const (
 	incidentActionStart   = "start"
 )
 
-func NewIncidentService(repo *postgres.Repo) *IncidentService {
+func NewIncidentService(repo *repository.Repo) *IncidentService {
 	return &IncidentService{repo: repo, subscriptions: &incidentSubscriptions{subscribers: make(map[chan IncidentNotification]*incidentSubscriber)}}
 }
-func (service IncidentService) GetIncidentOptions(ctx context.Context, identity support.Identity) (postgres.IncidentOptions, error) {
+func (service IncidentService) GetIncidentOptions(ctx context.Context, identity support.Identity) (repository.IncidentOptions, error) {
 	if identity.SubjectID == uuid.Nil {
-		return postgres.IncidentOptions{}, support.ErrUnauthorized
+		return repository.IncidentOptions{}, support.ErrUnauthorized
 	}
 	return service.repo.GetIncidentOptions(ctx)
 }
-func (service IncidentService) CreateIncident(ctx context.Context, identity support.Identity, createIncident postgres.CreateIncident) (*postgres.Incident, error) {
+func (service IncidentService) CreateIncident(ctx context.Context, identity support.Identity, createIncident repository.CreateIncident) (*repository.Incident, error) {
 	user, err := loadUser(ctx, service.repo, identity)
 	if err != nil {
 		return nil, err
@@ -69,7 +69,7 @@ func (service IncidentService) CreateIncident(ctx context.Context, identity supp
 	if err != nil {
 		return nil, err
 	}
-	if !contains(options.Types, createIncident.Type) || !contains(options.Priorities, createIncident.Priority) || (createIncident.Location.Latitude == nil) != (createIncident.Location.Longitude == nil) {
+	if !isValidIncidentType(options, createIncident.Type) || !contains(options.Priorities, createIncident.Priority) || (createIncident.Location.Latitude == nil) != (createIncident.Location.Longitude == nil) {
 		return nil, ErrInvalidEntry
 	}
 	storedIncident, err := service.repo.CreateIncident(ctx, &createIncident, options)
@@ -78,7 +78,7 @@ func (service IncidentService) CreateIncident(ctx context.Context, identity supp
 	}
 	return storedIncident, err
 }
-func (service IncidentService) PatchIncident(ctx context.Context, identity support.Identity, patch postgres.PatchIncident) (*postgres.Incident, error) {
+func (service IncidentService) PatchIncident(ctx context.Context, identity support.Identity, patch repository.PatchIncident) (*repository.Incident, error) {
 	user, err := loadUser(ctx, service.repo, identity)
 	if err != nil {
 		return nil, err
@@ -100,7 +100,7 @@ func (service IncidentService) PatchIncident(ctx context.Context, identity suppo
 	if err != nil {
 		return nil, err
 	}
-	if (patch.Type.Set && (patch.Type.Value == nil || !contains(options.Types, *patch.Type.Value))) || (patch.Priority.Set && (patch.Priority.Value == nil || !contains(options.Priorities, *patch.Priority.Value))) {
+	if (patch.Type.Set && (patch.Type.Value == nil || !isValidIncidentType(options, *patch.Type.Value))) || (patch.Priority.Set && (patch.Priority.Value == nil || !contains(options.Priorities, *patch.Priority.Value))) {
 		return nil, ErrInvalidEntry
 	}
 	latitude, longitude := incident.Location.Latitude, incident.Location.Longitude
@@ -119,7 +119,7 @@ func (service IncidentService) PatchIncident(ctx context.Context, identity suppo
 	}
 	return storedIncident, err
 }
-func (service IncidentService) TransitionIncident(ctx context.Context, identity support.Identity, incidentID uuid.UUID, action string) (*postgres.Incident, error) {
+func (service IncidentService) TransitionIncident(ctx context.Context, identity support.Identity, incidentID uuid.UUID, action string) (*repository.Incident, error) {
 	if action == incidentActionStart {
 		return nil, fmt.Errorf("%w: incident action %q is internal", ErrInvalidEntry, action)
 	}
@@ -138,7 +138,7 @@ func (service IncidentService) TransitionIncident(ctx context.Context, identity 
 		return nil, support.ErrUnauthorized
 	}
 	releaseAssignments := action == incidentActionResolve || action == incidentActionCancel
-	var result *postgres.Incident
+	var result *repository.Incident
 	err = service.repo.WithinTransaction(ctx, func(transactionContext context.Context) error {
 		incident, err := service.repo.LockIncident(transactionContext, incidentID)
 		if err != nil {
@@ -182,7 +182,7 @@ func nextIncidentStatus(current, action string) (string, error) {
 	return "", fmt.Errorf("%w: cannot %s an incident in %s", ErrInvalidTransition, action, current)
 }
 
-func applyIncidentTransition(incident *postgres.Incident, action string) error {
+func applyIncidentTransition(incident *repository.Incident, action string) error {
 	nextStatus, err := nextIncidentStatus(incident.Status, action)
 	if err != nil {
 		return err
@@ -199,6 +199,11 @@ func applyIncidentTransition(incident *postgres.Incident, action string) error {
 	}
 	return nil
 }
+func isValidIncidentType(options repository.IncidentOptions, code string) bool {
+	_, found := options.LeafType(code)
+	return found
+}
+
 func contains(values []string, value string) bool {
 	for _, candidate := range values {
 		if candidate == value {
@@ -208,7 +213,6 @@ func contains(values []string, value string) bool {
 	return false
 }
 
-// SubscribeIncidents creates an all-incident stream or one for a specific incident.
 func (service IncidentService) SubscribeIncidents(ctx context.Context, identity support.Identity, incidentID uuid.UUID) (<-chan IncidentNotification, func(), error) {
 	if identity.SubjectID == uuid.Nil {
 		return nil, nil, support.ErrUnauthorized
@@ -228,8 +232,6 @@ func (service IncidentService) SubscribeIncidents(ctx context.Context, identity 
 	return ch, unsubscribe, nil
 }
 
-// NotifyIncident invalidates subscribed clients after an incident or one of
-// its assignments changes. It is intentionally process-local for the PoC.
 func (service IncidentService) NotifyIncident(ctx context.Context, incidentID uuid.UUID) {
 	service.subscriptions.mu.RLock()
 	subscribers := make([]*incidentSubscriber, 0, len(service.subscriptions.subscribers))

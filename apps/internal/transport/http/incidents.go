@@ -9,13 +9,13 @@ import (
 
 	"github.com/google/uuid"
 	application "github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 )
 
 type IncidentHandler struct {
 	incidentService *application.IncidentService
-	repo            *postgres.Repo
+	repo            *repository.Repo
 }
 
 type createIncidentRequest struct {
@@ -36,7 +36,7 @@ type incidentTransitionRequest struct {
 }
 
 type incidentListResponse struct {
-	Incidents []*postgres.Incident `json:"incidents"`
+	Incidents []*repository.Incident `json:"incidents"`
 }
 
 type locationRequest struct {
@@ -46,7 +46,7 @@ type locationRequest struct {
 	LocationDescription Option[string]  `json:"locationDescription"`
 }
 
-func NewIncidentHandler(incidentService *application.IncidentService, repo *postgres.Repo) *IncidentHandler {
+func NewIncidentHandler(incidentService *application.IncidentService, repo *repository.Repo) *IncidentHandler {
 	return &IncidentHandler{incidentService: incidentService, repo: repo}
 }
 
@@ -124,7 +124,7 @@ func (h IncidentHandler) getIncident(w http.ResponseWriter, r *http.Request) {
 func (h IncidentHandler) listOwnedIncidents(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	identity := support.IdentityFromContext(ctx)
-	filter := postgres.ListIncidentsFilter{OwnerUserID: &identity.SubjectID}
+	filter := repository.ListIncidentsFilter{OwnerUserID: &identity.SubjectID}
 	incidents, err := h.repo.ListIncidents(ctx, filter)
 	if err != nil {
 		status, err := mapError(err)
@@ -137,7 +137,7 @@ func (h IncidentHandler) listOwnedIncidents(w http.ResponseWriter, r *http.Reque
 func (h IncidentHandler) listAssignedIncidents(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	identity := support.IdentityFromContext(ctx)
-	filter := postgres.ListIncidentsFilter{AcceptedByUserID: &identity.SubjectID}
+	filter := repository.ListIncidentsFilter{AcceptedByUserID: &identity.SubjectID}
 	incidents, err := h.repo.ListIncidents(ctx, filter)
 	if err != nil {
 		status, err := mapError(err)
@@ -235,13 +235,13 @@ func (h IncidentHandler) streamIncidents(w http.ResponseWriter, r *http.Request,
 
 // Helpers
 
-func toCreateIncidentInput(request createIncidentRequest) postgres.CreateIncident {
-	return postgres.CreateIncident{
+func toCreateIncidentInput(request createIncidentRequest) repository.CreateIncident {
+	return repository.CreateIncident{
 		OwnerUserID: request.OwnerUserID,
 		Type:        string(request.Type),
 		Priority:    string(request.Priority),
 		Description: request.Description.Value,
-		Location: postgres.Location{
+		Location: repository.Location{
 			Latitude:            request.Location.Latitude.Value,
 			Longitude:           request.Location.Longitude.Value,
 			Address:             request.Location.Address.Value,
@@ -249,13 +249,13 @@ func toCreateIncidentInput(request createIncidentRequest) postgres.CreateInciden
 		},
 	}
 }
-func toPatchIncidentInput(id uuid.UUID, request patchIncidentRequest) postgres.PatchIncident {
-	return postgres.PatchIncident{
+func toPatchIncidentInput(id uuid.UUID, request patchIncidentRequest) repository.PatchIncident {
+	return repository.PatchIncident{
 		ID:          id,
 		Type:        toDomainPatch(request.Type),
 		Priority:    toDomainPatch(request.Priority),
 		Description: toDomainPatch(request.Description),
-		Location: postgres.PatchLocation{
+		Location: repository.PatchLocation{
 			Latitude:            toDomainPatch(request.Location.Latitude),
 			Longitude:           toDomainPatch(request.Location.Longitude),
 			Address:             toDomainPatch(request.Location.Address),

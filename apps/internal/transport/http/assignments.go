@@ -8,13 +8,13 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/application"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository"
 	support "github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 )
 
 type AssignmentHandler struct {
 	assignmentService *application.AssignmentService
-	repo              *postgres.Repo
+	repo              *repository.Repo
 }
 type requestAssignmentRequest struct {
 	ResourceID  uuid.UUID      `json:"resourceId"`
@@ -24,7 +24,7 @@ type assignmentTransitionRequest struct {
 	Action string `json:"action"`
 }
 
-func NewAssignmentHandler(assignmentService *application.AssignmentService, repo *postgres.Repo) *AssignmentHandler {
+func NewAssignmentHandler(assignmentService *application.AssignmentService, repo *repository.Repo) *AssignmentHandler {
 	return &AssignmentHandler{assignmentService: assignmentService, repo: repo}
 }
 
@@ -97,7 +97,7 @@ func (h AssignmentHandler) listOwnedAssignments(w http.ResponseWriter, r *http.R
 		return
 	}
 	writeJSON(w, http.StatusOK, struct {
-		Assignments []*postgres.Assignment `json:"assignments"`
+		Assignments []*repository.Assignment `json:"assignments"`
 	}{assignments})
 }
 
@@ -116,7 +116,7 @@ func (h AssignmentHandler) listIncidentAssignments(w http.ResponseWriter, r *htt
 }
 
 func (h AssignmentHandler) writeAssignments(w http.ResponseWriter, r *http.Request, incidentID, resourceID, agencyID *uuid.UUID, statuses []string) {
-	filter := postgres.ListAssignmentsFilter{IncidentID: incidentID, ResourceID: resourceID, AgencyID: agencyID, Statuses: statuses}
+	filter := repository.ListAssignmentsFilter{IncidentID: incidentID, ResourceID: resourceID, AgencyID: agencyID, Statuses: statuses}
 	assignments, err := h.repo.ListAssignments(r.Context(), filter)
 	if err != nil {
 		status, err := mapError(err)
@@ -124,7 +124,7 @@ func (h AssignmentHandler) writeAssignments(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writeJSON(w, http.StatusOK, struct {
-		Assignments []*postgres.Assignment `json:"assignments"`
+		Assignments []*repository.Assignment `json:"assignments"`
 	}{assignments})
 }
 

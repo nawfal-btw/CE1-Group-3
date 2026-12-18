@@ -1,4 +1,4 @@
-package postgres
+package repository
 
 import (
 	"context"
@@ -120,7 +120,7 @@ func (s *Repo) listAssignments(query *gorm.DB, filter ListAssignmentsFilter) ([]
 }
 
 func (s *Repo) RequestAssignment(ctx context.Context, request *RequestAssignment) (*Assignment, error) {
-	assignment := &Assignment{ID: uuid.New(), IncidentID: request.IncidentID, ResourceID: request.ResourceID, RequestedByUserID: request.RequestedByUserID, Status: "requested", RequestNote: request.RequestNote}
+	assignment := &Assignment{ID: uuid.New(), IncidentID: request.IncidentID, ResourceID: request.ResourceID, RequestedByUserID: request.RequestedByUserID, Status: "requested", RequestedAtUTC: time.Now().UTC(), RequestNote: request.RequestNote}
 	row := assignmentToRow(assignment)
 	err := dbFromContext(ctx, s.orm).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		update := tx.Model(&resourceAvailabilityRow{}).Where("id = ? AND is_available AND is_operational AND archived_at_utc IS NULL AND manned_by_user_id IS NOT NULL", row.ResourceID).Update("is_available", false)

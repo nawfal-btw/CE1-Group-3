@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
+	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -23,7 +23,7 @@ type Handler struct {
 	operatorHandler   *OperatorHandler
 	resourceHandler   *ResourceHandler
 	siteAdminHandler  *SiteAdminHandler
-	repo              *postgres.Repo
+	repo              *repository.Repo
 	authenticator     support.Authenticator
 	logger            *slog.Logger
 	tracer            trace.Tracer
@@ -61,7 +61,7 @@ func NewHandler(
 	operatorHandler *OperatorHandler,
 	resourceHandler *ResourceHandler,
 	siteAdminHandler *SiteAdminHandler,
-	repo *postgres.Repo,
+	repo *repository.Repo,
 	authenticator support.Authenticator,
 	logger *slog.Logger,
 	tracer trace.Tracer,
