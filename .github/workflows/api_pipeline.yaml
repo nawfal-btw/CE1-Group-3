@@ -18,6 +18,17 @@ jobs:
         working-directory: apps
         run: go test ./...
 
-      # - name: Deploy API
-      #   working-directory: ansible_workloads
-      #   run: ansible-playbook playbooks/api_deployment.yaml
+      - name: Install Ansible
+        run: |
+          pip install ansible
+          ansible-galaxy collection install -r ansible_workloads/requirements.yaml
+
+      - name: SSH key
+        run: |
+          mkdir -p terraform_emergency
+          printf '%s\n' "${{ secrets.master_node_ssh }}" > terraform_emergency/ce1-lab-key.pem
+          chmod 600 terraform_emergency/ce1-lab-key.pem
+
+      - name: Deploy API
+        working-directory: ansible_workloads
+        run: ansible-playbook playbooks/api_deployment.yaml
