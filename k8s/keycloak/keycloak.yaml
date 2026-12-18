@@ -45,8 +45,6 @@ spec:
                 name: keycloak-bootstrap
             - secretRef:
                 name: keycloak-client
-            - secretRef:
-                name: keycloak-fixtures
           env:
             - name: JAVA_OPTS_KC_HEAP
               value: -Xms128m -Xmx384m
