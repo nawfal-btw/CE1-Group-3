@@ -54,7 +54,6 @@ type PatchIncident struct {
 	Description    Patch[string]
 }
 
-// IncidentTypeOption is one node of the incident_types catalogue (levels 1-3).
 type IncidentTypeOption struct {
 	Code            string  `json:"code"`
 	Name            string  `json:"name"`
@@ -69,7 +68,6 @@ type IncidentOptions struct {
 	Priorities []string             `json:"priorities"` // incident_priority order: low -> critical
 }
 
-// LeafType returns the active level-3 type with this code: the only types an incident can have.
 func (o IncidentOptions) LeafType(code string) (IncidentTypeOption, bool) {
 	for _, t := range o.Types {
 		if t.Code == code && t.Level == 3 {
