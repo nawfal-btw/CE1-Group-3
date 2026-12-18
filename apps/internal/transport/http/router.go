@@ -125,6 +125,7 @@ func operationRoutes(mux *http.ServeMux, h Handler) {
 
 func optionRoutes(mux *http.ServeMux, h Handler) {
 	mux.HandleFunc("GET /api/v1/opt/incident", h.incidentHandler.getIncidentOptions)
+	mux.HandleFunc("GET /api/v1/opt/resource", h.resourceHandler.getResourceOptions)
 }
 
 func siteAdminRoutes(mux *http.ServeMux, h Handler) {

@@ -66,9 +66,12 @@ values are both accepted for multi-value filters, such as
   "canonicalType": "string",
   "availability": "string",
   "operationalStatus": "string",
-  "isManned": true
+  "isManned": true,
+  "location": { "latitude": 0, "longitude": 0, "recordedAtUtc": "timestamp" }
 }
 ```
+
+`location` is the resource's last reported position, or `null` if none was reported.
 
 ### Agency resource
 
@@ -150,8 +153,34 @@ Response `200`:
 Response `200`:
 
 ```json
-{ "types": ["string"], "priorities": ["string"] }
+{
+  "types": [
+    {
+      "code": "FIR/STR/BLD",
+      "name": "Building fire",
+      "level": 3,
+      "parentCode": "FIR/STR",
+      "defaultPriority": "critical",
+      "eidoCommonCode": "FSTRU"
+    }
+  ],
+  "priorities": ["low", "medium", "high", "critical"]
+}
 ```
+
+`types` is the incident type catalogue (levels 1-3, active types only, ordered by level and
+sort order). `defaultPriority` and `eidoCommonCode` are set only on level 3. `priorities` are in
+severity order, low to critical.
+
+### `GET /opt/resource`
+
+Response `200`:
+
+```json
+{ "types": [{ "code": "MED/AMB/EMG", "name": "Emergency ambulance", "level": 3, "parentCode": "MED/AMB" }] }
+```
+
+The resource type catalogue (levels 1-3, active types only, ordered by level and sort order).
 
 ## Incidents
 
@@ -173,8 +202,8 @@ Request:
 ```json
 {
   "ownerUserId": "uuid",
-  "type": "string",
-  "priority": "string",
+  "type": "level-3 incident type code",
+  "priority": "string or omitted",
   "description": "string or null",
   "location": {
     "latitude": "number or null",
@@ -185,6 +214,9 @@ Request:
 }
 ```
 
+`type` must be an active level-3 code from `GET /opt/incident`, otherwise `400`. `priority` is
+optional: when omitted or empty, the type's `defaultPriority` is stored.
+
 Response `201`: `Incident`.
 
 ### `GET /ops/incidents/{incidentID}`
@@ -194,7 +226,8 @@ Response `201`: `Incident`.
 ### `PATCH /ops/incidents/{incidentID}`
 
 `incidentID` must be a UUID. Every request property is optional. The fields within `location` are
-also independently optional.
+also independently optional. `type` must be an active level-3 code; changing it does not change
+the priority.
 
 ```json
 {
@@ -340,7 +373,7 @@ Request:
 ```json
 {
   "displayName": "string",
-  "canonicalType": "string",
+  "canonicalType": "level-3 resource type code from GET /opt/resource",
   "isOperational": true,
   "attributes": {}
 }

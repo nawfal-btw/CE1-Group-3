@@ -1,5 +1,6 @@
 <script>
-  import { distanceKm, formatDistance, incidentOrigin, relative, words } from './format.js'
+  import { distanceKm, formatDistance, incidentOrigin, relative } from './format.js'
+  import { typeName } from './catalogue.js'
 
   // Table of requestable resources for the dispatcher who owns an incident.
   // Shows every attribute as a column, colours operational / manned status, and sorts by distance to
@@ -8,6 +9,7 @@
   export let resources = []          // from GET /ops/resources (each may have a `location`)
   export let incident = null         // the selected incident (its location is the reference point)
   export let ownAgencyName = ''      // the dispatcher's agency, marked "yours" in the table
+  export let resourceTypesByCode = {} // resource type code -> catalogue entry, for display names
   export let busy = false
   export let hasMore = false
   export let onLoadMore = () => {}
@@ -34,7 +36,7 @@
   }
   function summary(resource) {
     const km = formatDistance(distanceKm(origin, resource.location))
-    return [words(resource.canonicalType), resource.agencyName, km].filter(Boolean).join(' · ')
+    return [typeName(resourceTypesByCode, resource.canonicalType), resource.agencyName, km].filter(Boolean).join(' · ')
   }
 
   const SORTS = [
@@ -116,7 +118,7 @@
           {#each sorted as row (row.resource.id)}
             <tr class:out={!!row.blocked} class:picked={pickedIds.has(row.resource.id)}>
               <td><b>{row.resource.displayName}</b></td>
-              <td>{words(row.resource.canonicalType)}</td>
+              <td>{typeName(resourceTypesByCode, row.resource.canonicalType)}</td>
               <td>{row.agency}</td>
               <td><span class="pill" class:good={row.operational} class:bad={!row.operational}>{row.operational ? 'Operational' : 'Out of service'}</span></td>
               <td><span class="pill" class:good={row.manned} class:warn={!row.manned}>{row.manned ? 'Manned' : 'Unmanned'}</span></td>

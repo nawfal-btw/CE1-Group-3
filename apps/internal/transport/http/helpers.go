@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgconn"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -54,6 +55,8 @@ func mapError(err error) (int, error) {
 	switch {
 	case errors.Is(err, errBadRequest), errors.Is(err, application.ErrInvalidEntry):
 		return http.StatusBadRequest, err
+	case isInvalidValue(err):
+		return http.StatusBadRequest, errors.New("invalid value")
 	case errors.Is(err, application.ErrInvalidTransition):
 		return http.StatusConflict, err
 	case errors.Is(err, application.ErrNotFound):
@@ -89,4 +92,11 @@ func pathUUID(r *http.Request, name string) (uuid.UUID, error) {
 		return uuid.Nil, fmt.Errorf("%w: invalid %s: must be a UUID", errBadRequest, name)
 	}
 	return id, nil
+}
+
+// isInvalidValue reports database errors caused by bad client values: a foreign key
+// violation (23503, e.g. an unknown type code) or an invalid enum value (22P02).
+func isInvalidValue(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && (pgErr.Code == "23503" || pgErr.Code == "22P02")
 }

@@ -69,7 +69,11 @@ func (service IncidentService) CreateIncident(ctx context.Context, identity supp
 	if err != nil {
 		return nil, err
 	}
-	if !contains(options.Types, createIncident.Type) || !contains(options.Priorities, createIncident.Priority) || (createIncident.Location.Latitude == nil) != (createIncident.Location.Longitude == nil) {
+	incidentType, ok := options.LeafType(createIncident.Type)
+	if ok && createIncident.Priority == "" && incidentType.DefaultPriority != nil {
+		createIncident.Priority = *incidentType.DefaultPriority // the call-taker may leave the suggested priority
+	}
+	if !ok || !contains(options.Priorities, createIncident.Priority) || (createIncident.Location.Latitude == nil) != (createIncident.Location.Longitude == nil) {
 		return nil, ErrInvalidEntry
 	}
 	storedIncident, err := service.repo.CreateIncident(ctx, &createIncident, options)
@@ -100,7 +104,7 @@ func (service IncidentService) PatchIncident(ctx context.Context, identity suppo
 	if err != nil {
 		return nil, err
 	}
-	if (patch.Type.Set && (patch.Type.Value == nil || !contains(options.Types, *patch.Type.Value))) || (patch.Priority.Set && (patch.Priority.Value == nil || !contains(options.Priorities, *patch.Priority.Value))) {
+	if (patch.Type.Set && (patch.Type.Value == nil || !isLeafType(options, *patch.Type.Value))) || (patch.Priority.Set && (patch.Priority.Value == nil || !contains(options.Priorities, *patch.Priority.Value))) {
 		return nil, ErrInvalidEntry
 	}
 	latitude, longitude := incident.Location.Latitude, incident.Location.Longitude
@@ -199,6 +203,11 @@ func applyIncidentTransition(incident *postgres.Incident, action string) error {
 	}
 	return nil
 }
+func isLeafType(options postgres.IncidentOptions, code string) bool {
+	_, ok := options.LeafType(code)
+	return ok
+}
+
 func contains(values []string, value string) bool {
 	for _, candidate := range values {
 		if candidate == value {

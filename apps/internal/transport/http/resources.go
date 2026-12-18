@@ -57,6 +57,22 @@ func NewResourceHandler(repo *postgres.Repo) *ResourceHandler {
 	return &ResourceHandler{repo: repo}
 }
 
+// getResourceOptions returns the resource type catalogue. Same access as /opt/incident:
+// any authenticated user.
+func (h ResourceHandler) getResourceOptions(w http.ResponseWriter, r *http.Request) {
+	if support.IdentityFromContext(r.Context()).SubjectID == uuid.Nil {
+		writeError(w, http.StatusForbidden, support.ErrUnauthorized)
+		return
+	}
+	types, err := h.repo.GetResourceTypes(r.Context())
+	if err != nil {
+		status, err := mapError(err)
+		writeError(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"types": types})
+}
+
 func (h ResourceHandler) getResourceCatalogue(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	identity := support.IdentityFromContext(r.Context())

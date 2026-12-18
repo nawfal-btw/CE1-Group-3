@@ -197,6 +197,9 @@ func (s *Repo) CreateSiteResource(ctx context.Context, agencyID uuid.UUID, displ
 	if err := validateSiteResource(displayName, canonicalType, attributes); err != nil {
 		return nil, err
 	}
+	if err := s.checkResourceType(ctx, canonicalType); err != nil {
+		return nil, err
+	}
 	row := resourceRow{ID: uuid.New(), AgencyID: agencyID, DisplayName: displayName, CanonicalType: canonicalType, IsAvailable: true, IsOperational: isOperational, Attributes: attributes}
 	if err = dbFromContext(ctx, s.orm).WithContext(ctx).Create(&row).Error; err != nil {
 		return nil, err
@@ -222,6 +225,9 @@ func (s *Repo) PatchSiteResource(ctx context.Context, id uuid.UUID, agencyID uui
 	if canonicalType.Set {
 		if canonicalType.Value == nil || strings.TrimSpace(*canonicalType.Value) == "" {
 			return nil, fmt.Errorf("%w: resource canonical type is required", ErrInvalid)
+		}
+		if err := s.checkResourceType(ctx, *canonicalType.Value); err != nil {
+			return nil, err
 		}
 		updates["canonical_type"] = *canonicalType.Value
 	}
@@ -292,6 +298,31 @@ func rowToResource(row resourceRow) *Resource {
 func matchesTerminalSecret(stored *string, supplied string) bool {
 	return stored != nil && supplied != "" && subtle.ConstantTimeCompare([]byte(*stored), []byte(supplied)) == 1
 }
+// ResourceTypeOption is one node of the resource_types catalogue (levels 1-3).
+type ResourceTypeOption struct {
+	Code       string  `json:"code"`
+	Name       string  `json:"name"`
+	Level      int     `json:"level"`
+	ParentCode *string `json:"parentCode"`
+}
+
+func (s *Repo) GetResourceTypes(ctx context.Context) (types []ResourceTypeOption, err error) {
+	err = s.orm.WithContext(ctx).Raw("SELECT code, name, level, parent_code FROM resource_types WHERE is_active ORDER BY level, sort_order").Scan(&types).Error
+	return types, err
+}
+
+// checkResourceType accepts only active level-3 codes: the only types a resource can have.
+func (s *Repo) checkResourceType(ctx context.Context, code string) error {
+	var found bool
+	if err := dbFromContext(ctx, s.orm).WithContext(ctx).Raw("SELECT EXISTS (SELECT 1 FROM resource_types WHERE code = ? AND level = 3 AND is_active)", code).Scan(&found).Error; err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("%w: unknown resource type %q", ErrInvalid, code)
+	}
+	return nil
+}
+
 func validateSiteResource(displayName, canonicalType string, attributes json.RawMessage) error {
 	if strings.TrimSpace(displayName) == "" || strings.TrimSpace(canonicalType) == "" {
 		return fmt.Errorf("%w: resource display name and canonical type are required", ErrInvalid)

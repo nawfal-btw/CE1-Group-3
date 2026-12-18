@@ -46,10 +46,6 @@ func (c *Client) Profile(x context.Context) (domain.Profile, error) {
 	var v domain.Profile
 	return v, c.do(x, "GET", "/me", nil, nil, &v)
 }
-func (c *Client) IncidentOptions(x context.Context) (domain.IncidentOptions, error) {
-	var v domain.IncidentOptions
-	return v, c.do(x, "GET", "/opt/incident", nil, nil, &v)
-}
 
 // StreamIncidents keeps the bearer token in Go and forwards only invalidation events.
 func (c *Client) StreamIncidents(ctx context.Context, incidentID string, receive func(IncidentEvent)) error {

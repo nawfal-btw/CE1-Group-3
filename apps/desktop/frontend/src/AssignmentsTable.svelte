@@ -3,6 +3,7 @@
   // they are from the incident. The action buttons per row depend on the user's role, as before: the
   // owning dispatcher cancels; a responder accepts, rejects, completes or cancels its own assignments.
   import { clock, distanceKm, formatDistance, incidentOrigin, relative, words } from './format.js'
+  import { typeName } from './catalogue.js'
 
   export let assignments = []
   export let resourcesById = {}   // resource id -> resource (name, type, position) for this incident
@@ -10,6 +11,7 @@
   export let role = ''            // 'dispatcher' | 'responder' | ...
   export let canCancel = false    // the dispatcher owns this incident
   export let showActions = true   // false for the history table
+  export let resourceTypesByCode = {} // resource type code -> catalogue entry, for display names
   export let busy = false
   export let onAction = async (_assignment, _action) => {}
   export let canControl = (_assignment) => true // responders act only on their own resource's assignments
@@ -56,7 +58,7 @@
               <b>{resource?.displayName || 'Resource'}</b>
               <small>{assignment.resourceId.slice(0, 8)}</small>
             </td>
-            <td>{resource ? words(resource.canonicalType) : '—'}</td>
+            <td>{resource ? typeName(resourceTypesByCode, resource.canonicalType) : '—'}</td>
             <td>{resource?.agencyName || '—'}</td>
             <td><span class="pill {now.tone}">{now.label}</span><small>{now.detail}</small></td>
             <td class="nowrap">{clock(assignment.requestedAtUtc)}</td>

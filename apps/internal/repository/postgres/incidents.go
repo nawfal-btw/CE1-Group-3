@@ -54,7 +54,30 @@ type PatchIncident struct {
 	Description    Patch[string]
 }
 
-type IncidentOptions struct{ Types, Priorities []string }
+// IncidentTypeOption is one node of the incident_types catalogue (levels 1-3).
+type IncidentTypeOption struct {
+	Code            string  `json:"code"`
+	Name            string  `json:"name"`
+	Level           int     `json:"level"`
+	ParentCode      *string `json:"parentCode"`
+	DefaultPriority *string `json:"defaultPriority"` // only level 3
+	EidoCommonCode  *string `json:"eidoCommonCode"`  // only level 3
+}
+
+type IncidentOptions struct {
+	Types      []IncidentTypeOption `json:"types"`
+	Priorities []string             `json:"priorities"` // incident_priority order: low -> critical
+}
+
+// LeafType returns the active level-3 type with this code: the only types an incident can have.
+func (o IncidentOptions) LeafType(code string) (IncidentTypeOption, bool) {
+	for _, t := range o.Types {
+		if t.Code == code && t.Level == 3 {
+			return t, true
+		}
+	}
+	return IncidentTypeOption{}, false
+}
 
 type ListIncidentsFilter struct {
 	OwnerUserID      *uuid.UUID
@@ -80,11 +103,6 @@ type incidentRow struct {
 	CancelledAtUTC      *time.Time `gorm:"column:cancelled_at_utc"`
 	ClosedAtUTC         *time.Time `gorm:"column:closed_at_utc"`
 	Version             int64      `gorm:"column:version"`
-}
-
-type incidentOptionRow struct {
-	IncidentType *string `gorm:"column:incident_type"`
-	Priority     *string `gorm:"column:priority"`
 }
 
 func (s *Repo) CreateIncident(ctx context.Context, createIncidentDom *CreateIncident, options IncidentOptions) (_ *Incident, err error) {
@@ -219,21 +237,13 @@ func (s *Repo) GetIncidentOptions(ctx context.Context) (options IncidentOptions,
 	ctx, span := s.tracer.Start(ctx, "repository.get_incident_options")
 	defer span.End()
 
-	var rows []incidentOptionRow
-	if err = s.orm.WithContext(ctx).
-		Order("incident_type ASC NULLS LAST").
-		Order("priority ASC NULLS LAST").
-		Find(&rows).Error; err != nil {
+	db := s.orm.WithContext(ctx)
+	if err = db.Raw("SELECT code, name, level, parent_code, default_priority::text AS default_priority, eido_common_code FROM incident_types WHERE is_active ORDER BY level, sort_order").Scan(&options.Types).Error; err == nil {
+		err = db.Raw("SELECT unnest(enum_range(NULL::incident_priority))::text").Scan(&options.Priorities).Error
+	}
+	if err != nil {
 		s.logger.ErrorContext(ctx, "incident options lookup failed", "error", err)
 		return IncidentOptions{}, err
-	}
-	for _, row := range rows {
-		if row.IncidentType != nil {
-			options.Types = append(options.Types, string(*row.IncidentType))
-		}
-		if row.Priority != nil {
-			options.Priorities = append(options.Priorities, string(*row.Priority))
-		}
 	}
 	return options, nil
 }
@@ -265,10 +275,6 @@ func (s *Repo) ListIncidents(ctx context.Context, filter ListIncidentsFilter) ([
 
 func (incidentRow) TableName() string {
 	return "incidents"
-}
-
-func (incidentOptionRow) TableName() string {
-	return "incident_options"
 }
 
 func incidentToRow(incident *Incident) incidentRow {
