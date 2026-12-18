@@ -1,6 +1,6 @@
 // This file implements resource persistence with PostgreSQL and GORM. It owns query execution
 // and mapping, while resource availability rules remain in the domain and application layers.
-package postgres
+package repository
 
 import (
 	"context"
@@ -30,6 +30,13 @@ type ResourceCatalogueEntry struct {
 	ID, AgencyID                           uuid.UUID
 	AgencyName, DisplayName, CanonicalType string
 	IsAvailable, IsOperational, IsManned   bool
+	Location                               *ResourceLocation `json:"location"` // last reported position, nil if none
+}
+
+type ResourceLocation struct {
+	Latitude      float64   `json:"latitude"`
+	Longitude     float64   `json:"longitude"`
+	RecordedAtUTC time.Time `json:"recordedAtUtc"`
 }
 
 type resourceRow struct {
@@ -190,6 +197,9 @@ func (s *Repo) CreateSiteResource(ctx context.Context, agencyID uuid.UUID, displ
 	if err := validateSiteResource(displayName, canonicalType, attributes); err != nil {
 		return nil, err
 	}
+	if err := s.checkResourceType(ctx, canonicalType); err != nil {
+		return nil, err
+	}
 	row := resourceRow{ID: uuid.New(), AgencyID: agencyID, DisplayName: displayName, CanonicalType: canonicalType, IsAvailable: true, IsOperational: isOperational, Attributes: attributes}
 	if err = dbFromContext(ctx, s.orm).WithContext(ctx).Create(&row).Error; err != nil {
 		return nil, err
@@ -215,6 +225,9 @@ func (s *Repo) PatchSiteResource(ctx context.Context, id uuid.UUID, agencyID uui
 	if canonicalType.Set {
 		if canonicalType.Value == nil || strings.TrimSpace(*canonicalType.Value) == "" {
 			return nil, fmt.Errorf("%w: resource canonical type is required", ErrInvalid)
+		}
+		if err := s.checkResourceType(ctx, *canonicalType.Value); err != nil {
+			return nil, err
 		}
 		updates["canonical_type"] = *canonicalType.Value
 	}
@@ -256,21 +269,27 @@ func (s *Repo) SetSiteResourceArchived(ctx context.Context, id uuid.UUID, agency
 }
 
 type resourceCatalogueRow struct {
-	ID            uuid.UUID
-	AgencyID      uuid.UUID
-	AgencyName    string
-	DisplayName   string
-	CanonicalType string
-	IsAvailable   bool
-	IsOperational bool
-	IsManned      bool
+	ID                    uuid.UUID
+	AgencyID              uuid.UUID
+	AgencyName            string
+	DisplayName           string
+	CanonicalType         string
+	IsAvailable           bool
+	IsOperational         bool
+	IsManned              bool
+	Latitude, Longitude   *float64
+	LocationRecordedAtUTC *time.Time
 }
 
 func (s *Repo) catalogueQuery(ctx context.Context) *gorm.DB {
-	return s.orm.WithContext(ctx).Table("resources AS r").Select("r.id, r.agency_id, a.name AS agency_name, r.display_name, r.canonical_type, r.is_available, r.is_operational, (r.manned_by_user_id IS NOT NULL) AS is_manned").Joins("JOIN agencies AS a ON a.id = r.agency_id").Where("r.archived_at_utc IS NULL")
+	return s.orm.WithContext(ctx).Table("resources AS r").Select("r.id, r.agency_id, a.name AS agency_name, r.display_name, r.canonical_type, r.is_available, r.is_operational, (r.manned_by_user_id IS NOT NULL) AS is_manned, rl.latitude, rl.longitude, rl.recorded_at_utc AS location_recorded_at_utc").Joins("JOIN agencies AS a ON a.id = r.agency_id").Joins("LEFT JOIN resource_locations AS rl ON rl.resource_id = r.id").Where("r.archived_at_utc IS NULL")
 }
 func catalogueRowToDomain(row resourceCatalogueRow) *ResourceCatalogueEntry {
-	return &ResourceCatalogueEntry{ID: uuid.UUID(row.ID), AgencyID: row.AgencyID, AgencyName: row.AgencyName, DisplayName: row.DisplayName, CanonicalType: row.CanonicalType, IsAvailable: row.IsAvailable, IsOperational: row.IsOperational, IsManned: row.IsManned}
+	entry := &ResourceCatalogueEntry{ID: uuid.UUID(row.ID), AgencyID: row.AgencyID, AgencyName: row.AgencyName, DisplayName: row.DisplayName, CanonicalType: row.CanonicalType, IsAvailable: row.IsAvailable, IsOperational: row.IsOperational, IsManned: row.IsManned}
+	if row.Latitude != nil && row.Longitude != nil && row.LocationRecordedAtUTC != nil {
+		entry.Location = &ResourceLocation{Latitude: *row.Latitude, Longitude: *row.Longitude, RecordedAtUTC: row.LocationRecordedAtUTC.UTC()}
+	}
+	return entry
 }
 func rowToResource(row resourceRow) *Resource {
 	return &Resource{ID: uuid.UUID(row.ID), AgencyID: row.AgencyID, DisplayName: row.DisplayName, CanonicalType: row.CanonicalType, IsAvailable: row.IsAvailable, IsOperational: row.IsOperational, MannedByUserID: row.MannedByUserID, Attributes: row.Attributes, CreatedAtUTC: row.CreatedAtUTC, UpdatedAtUTC: row.UpdatedAtUTC, ArchivedAtUTC: row.ArchivedAtUTC}
@@ -279,6 +298,32 @@ func rowToResource(row resourceRow) *Resource {
 func matchesTerminalSecret(stored *string, supplied string) bool {
 	return stored != nil && supplied != "" && subtle.ConstantTimeCompare([]byte(*stored), []byte(supplied)) == 1
 }
+
+// ResourceTypeOption is one node of the resource_types catalogue (levels 1-3).
+type ResourceTypeOption struct {
+	Code       string  `json:"code"`
+	Name       string  `json:"name"`
+	Level      int     `json:"level"`
+	ParentCode *string `json:"parentCode"`
+}
+
+func (s *Repo) GetResourceTypes(ctx context.Context) (types []ResourceTypeOption, err error) {
+	err = s.orm.WithContext(ctx).Raw("SELECT code, name, level, parent_code FROM resource_types WHERE is_active ORDER BY level, sort_order").Scan(&types).Error
+	return types, err
+}
+
+// checkResourceType accepts only active level-3 codes: the only types a resource can have.
+func (s *Repo) checkResourceType(ctx context.Context, code string) error {
+	var found bool
+	if err := dbFromContext(ctx, s.orm).WithContext(ctx).Raw("SELECT EXISTS (SELECT 1 FROM resource_types WHERE code = ? AND level = 3 AND is_active)", code).Scan(&found).Error; err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("%w: unknown resource type %q", ErrInvalid, code)
+	}
+	return nil
+}
+
 func validateSiteResource(displayName, canonicalType string, attributes json.RawMessage) error {
 	if strings.TrimSpace(displayName) == "" || strings.TrimSpace(canonicalType) == "" {
 		return fmt.Errorf("%w: resource display name and canonical type are required", ErrInvalid)

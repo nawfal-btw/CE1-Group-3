@@ -6,12 +6,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nawfal-btw/CE1-Group-3/apps/internal/repository/postgres"
+	repository "github.com/nawfal-btw/CE1-Group-3/apps/internal/repository"
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 )
 
 type AssignmentService struct {
-	repo      *postgres.Repo
+	repo      *repository.Repo
 	incidents *IncidentService
 }
 
@@ -29,11 +29,11 @@ const (
 	assignmentActionComplete = "complete"
 )
 
-func NewAssignmentService(repo *postgres.Repo, incidents *IncidentService) *AssignmentService {
+func NewAssignmentService(repo *repository.Repo, incidents *IncidentService) *AssignmentService {
 	return &AssignmentService{repo: repo, incidents: incidents}
 }
 
-func (service AssignmentService) RequestAssignment(ctx context.Context, identity support.Identity, incidentID, resourceID uuid.UUID, requestNote *string) (*postgres.Assignment, error) {
+func (service AssignmentService) RequestAssignment(ctx context.Context, identity support.Identity, incidentID, resourceID uuid.UUID, requestNote *string) (*repository.Assignment, error) {
 	user, err := service.assignmentUser(ctx, identity, support.ActionRequestAssignment)
 	if err != nil {
 		return nil, err
@@ -45,7 +45,7 @@ func (service AssignmentService) RequestAssignment(ctx context.Context, identity
 	if incident.OwnerUserID != user.ID {
 		return nil, support.ErrUnauthorized
 	}
-	assignment, err := service.repo.RequestAssignment(ctx, &postgres.RequestAssignment{
+	assignment, err := service.repo.RequestAssignment(ctx, &repository.RequestAssignment{
 		IncidentID: incidentID, ResourceID: resourceID, RequestedByUserID: user.ID, RequestNote: requestNote,
 	})
 	if err == nil {
@@ -54,7 +54,7 @@ func (service AssignmentService) RequestAssignment(ctx context.Context, identity
 	return assignment, err
 }
 
-func (service AssignmentService) TransitionAssignment(ctx context.Context, identity support.Identity, assignmentID uuid.UUID, action string) (*postgres.Assignment, error) {
+func (service AssignmentService) TransitionAssignment(ctx context.Context, identity support.Identity, assignmentID uuid.UUID, action string) (*repository.Assignment, error) {
 	user, err := loadUser(ctx, service.repo, identity)
 	if err != nil {
 		return nil, err
@@ -63,7 +63,7 @@ func (service AssignmentService) TransitionAssignment(ctx context.Context, ident
 		return nil, support.ErrUnauthorized
 	}
 
-	var result *postgres.Assignment
+	var result *repository.Assignment
 	err = service.repo.WithinTransaction(ctx, func(transactionContext context.Context) error {
 		assignment, err := service.repo.LockAssignmentForTransition(transactionContext, assignmentID, user.ID, support.Role(user.Role) == support.RoleDispatcher, action)
 		if err != nil {
@@ -100,7 +100,7 @@ func (service AssignmentService) TransitionAssignment(ctx context.Context, ident
 	return result, err
 }
 
-func (service AssignmentService) assignmentUser(ctx context.Context, identity support.Identity, action support.Action) (*postgres.User, error) {
+func (service AssignmentService) assignmentUser(ctx context.Context, identity support.Identity, action support.Action) (*repository.User, error) {
 	user, err := loadUser(ctx, service.repo, identity)
 	if err != nil {
 		return nil, err
@@ -145,7 +145,7 @@ func nextAssignmentStatus(current, action string) (string, error) {
 	return "", fmt.Errorf("%w: cannot %s an assignment in %s", ErrInvalidTransition, action, current)
 }
 
-func applyAssignmentTransition(assignment *postgres.Assignment, action string, actorID uuid.UUID) error {
+func applyAssignmentTransition(assignment *repository.Assignment, action string, actorID uuid.UUID) error {
 	nextStatus, err := nextAssignmentStatus(assignment.Status, action)
 	if err != nil {
 		return err
