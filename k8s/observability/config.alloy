@@ -31,5 +31,48 @@ loki.source.kubernetes "api" {
   forward_to = [loki.write.local.receiver]
 }
 loki.write "local" {
-  endpoint { url = "http://loki:3100/loki/api/v1/push" }
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
+
+otelcol.receiver.otlp "api" {
+  grpc {
+    endpoint = "0.0.0.0:4317"
+  }
+
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+
+  output {
+    traces  = [otelcol.processor.batch.api.input]
+    metrics = [otelcol.processor.batch.api.input]
+  }
+}
+
+otelcol.processor.batch "api" {
+  timeout         = "5s"
+  send_batch_size = 128
+
+  output {
+    traces  = [otelcol.exporter.otlphttp.tempo.input]
+    metrics = [otelcol.exporter.prometheusremotewrite.prometheus.input]
+  }
+}
+
+otelcol.exporter.otlphttp "tempo" {
+  client {
+    endpoint = "http://tempo:4318"
+  }
+}
+
+otelcol.exporter.prometheusremotewrite "prometheus" {
+  resource_to_telemetry_conversion {
+    enabled = true
+  }
+
+  endpoint {
+    url = "http://prometheus:9090/api/v1/write"
+  }
 }

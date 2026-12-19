@@ -21,16 +21,24 @@ kubectl apply -f k8s/observability/stack.yaml
 
 The private Grafana env file contains GF_SECURITY_ADMIN_USER and a randomly
 generated GF_SECURITY_ADMIN_PASSWORD. No credentials are published. To enable the
-existing API instrumentation, patch ce1-auth-config with these string values:
+To enable the existing API instrumentation, patch ce1-auth-config with these string values. The API sends OTLP traces and metrics to Alloy; Alloy forwards traces to Tempo and metrics to Prometheus.
 
 ```json
-{"data":{"OBSERVABILITY_ENABLED":"true","OBSERVABILITY_METRICS_ADDR":"0.0.0.0:9091","OTEL_EXPORTER_OTLP_ENDPOINT":"http://tempo.ce1-observability.svc:4318","OTEL_TRACES_SAMPLER_ARG":"1"}}
+{
+  "data": {
+    "OBSERVABILITY_ENABLED": "true",
+    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://alloy.ce1-observability.svc:4318",
+    "OTEL_TRACES_SAMPLER_ARG": "1"
+  }
+}
 ```
 
 Use `kubectl -n ce1-native-poc patch configmap ce1-auth-config --type=merge
---patch-file=PRIVATE_PATCH_FILE`, then update/restart only the API. Account for
-lookup emptyDir state: register it manually after replacement, or privately
-preserve/restore only that daemon's own state while the old Pod is stopped.
+--patch-file=PRIVATE_PATCH_FILE`, then update/restart only the API. The API no
+longer needs `OBSERVABILITY_METRICS_ADDR` or the `api-metrics` Service because
+metrics are exported through Alloy. Account for lookup emptyDir state: register
+it manually after replacement, or privately preserve/restore only that daemon's
+own state while the old Pod is stopped.
 Never clone a lookup identity into simultaneously running Pods. The verified
 rollout preserved its existing identity; no node/policy changes were needed.
 

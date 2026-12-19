@@ -1,301 +1,308 @@
 # Optional single-instance telemetry. No ingress, host mounts or Docker socket.
 apiVersion: v1
 kind: Namespace
-metadata: {name: ce1-observability}
+metadata: { name: ce1-observability }
 ---
 apiVersion: v1
 kind: ServiceAccount
-metadata: {name: alloy, namespace: ce1-observability}
+metadata: { name: alloy, namespace: ce1-observability }
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
-metadata: {name: api-log-reader, namespace: ce1-native-poc}
+metadata: { name: api-log-reader, namespace: ce1-native-poc }
 rules:
-  - {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
-  - {apiGroups: [""], resources: [pods/log], verbs: [get]}
+  - { apiGroups: [""], resources: [pods], verbs: [get, list, watch] }
+  - { apiGroups: [""], resources: [pods/log], verbs: [get] }
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
-metadata: {name: alloy-api-logs, namespace: ce1-native-poc}
+metadata: { name: alloy-api-logs, namespace: ce1-native-poc }
 subjects:
-  - {kind: ServiceAccount, name: alloy, namespace: ce1-observability}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: api-log-reader}
+  - { kind: ServiceAccount, name: alloy, namespace: ce1-observability }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: api-log-reader }
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: {name: private-telemetry, namespace: ce1-observability}
+metadata: { name: private-telemetry, namespace: ce1-observability }
 spec:
   podSelector: {}
   policyTypes: [Ingress]
   ingress:
-    - from: [{podSelector: {}}]
+    - from: [{ podSelector: {} }]
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: {name: api-traces, namespace: ce1-observability}
+metadata: { name: alloy-otlp, namespace: ce1-observability }
 spec:
-  podSelector: {matchLabels: {app: tempo}}
+  podSelector: { matchLabels: { app: alloy } }
   policyTypes: [Ingress]
   ingress:
     - from:
-        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ce1-native-poc}}
-          podSelector: {matchLabels: {app: api}}
-      ports: [{port: 4318, protocol: TCP}]
----
-apiVersion: v1
-kind: Service
-metadata: {name: api-metrics, namespace: ce1-native-poc}
-spec:
-  selector: {app: api}
-  ports: [{name: metrics, port: 9091, targetPort: 9091}]
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: api-metrics, namespace: ce1-native-poc}
-spec:
-  podSelector: {matchLabels: {app: api}}
-  policyTypes: [Ingress]
-  ingress:
-    - from:
-        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ce1-observability}}
-          podSelector: {matchLabels: {app: prometheus}}
-      ports: [{port: 9091, protocol: TCP}]
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ce1-native-poc } }
+          podSelector: { matchLabels: { app: api } }
+      ports:
+        - { port: 4317, protocol: TCP }
+        - { port: 4318, protocol: TCP }
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: {name: prometheus, namespace: ce1-observability}
+metadata: { name: prometheus, namespace: ce1-observability }
 spec:
   accessModes: [ReadWriteOnce]
-  resources: {requests: {storage: 256Mi}}
+  resources: { requests: { storage: 256Mi } }
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: {name: prometheus, namespace: ce1-observability}
+metadata: { name: prometheus, namespace: ce1-observability }
 spec:
   replicas: 1
-  strategy: {type: Recreate}
-  selector: {matchLabels: {app: prometheus}}
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: prometheus } }
   template:
-    metadata: {labels: {app: prometheus}}
+    metadata: { labels: { app: prometheus } }
     spec:
       automountServiceAccountToken: false
-      securityContext: {runAsUser: 65534, runAsGroup: 65534, fsGroup: 65534}
+      securityContext: { runAsUser: 65534, runAsGroup: 65534, fsGroup: 65534 }
       containers:
         - name: prometheus
           image: prom/prometheus:v3.17.0
-          args: ["--config.file=/etc/prometheus/prometheus.yaml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=24h", "--storage.tsdb.retention.size=128MB"]
+          args:
+            [
+              "--config.file=/etc/prometheus/prometheus.yaml",
+              "--storage.tsdb.path=/prometheus",
+              "--storage.tsdb.retention.time=24h",
+              "--storage.tsdb.retention.size=128MB",
+            ]
           resources:
-            requests: {cpu: 20m, memory: 64Mi}
-            limits: {cpu: 500m, memory: 192Mi}
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 192Mi }
           env:
-            - {name: GOMEMLIMIT, value: "160MiB"}
+            - { name: GOMEMLIMIT, value: "160MiB" }
           ports:
-            - {name: http, containerPort: 9090}
+            - { name: http, containerPort: 9090 }
           readinessProbe:
-            tcpSocket: {port: http}
+            tcpSocket: { port: http }
             initialDelaySeconds: 5
           volumeMounts:
-            - {name: config, mountPath: /etc/prometheus/prometheus.yaml, subPath: prometheus.yaml, readOnly: true}
-            - {name: data, mountPath: /prometheus}
+            - { name: config, mountPath: /etc/prometheus/prometheus.yaml, subPath: prometheus.yaml, readOnly: true }
+            - { name: data, mountPath: /prometheus }
       volumes:
         - name: config
-          configMap: {name: telemetry-config}
+          configMap: { name: telemetry-config }
         - name: data
-          persistentVolumeClaim: {claimName: prometheus}
+          persistentVolumeClaim: { claimName: prometheus }
 ---
 apiVersion: v1
 kind: Service
-metadata: {name: prometheus, namespace: ce1-observability}
+metadata: { name: prometheus, namespace: ce1-observability }
 spec:
-  selector: {app: prometheus}
+  selector: { app: prometheus }
   ports:
-    - {name: http, port: 9090, targetPort: http}
+    - { name: http, port: 9090, targetPort: http }
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: {name: loki, namespace: ce1-observability}
+metadata: { name: loki, namespace: ce1-observability }
 spec:
   accessModes: [ReadWriteOnce]
-  resources: {requests: {storage: 256Mi}}
+  resources: { requests: { storage: 256Mi } }
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: {name: loki, namespace: ce1-observability}
+metadata: { name: loki, namespace: ce1-observability }
 spec:
   replicas: 1
-  strategy: {type: Recreate}
-  selector: {matchLabels: {app: loki}}
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: loki } }
   template:
-    metadata: {labels: {app: loki}}
+    metadata: { labels: { app: loki } }
     spec:
       automountServiceAccountToken: false
-      securityContext: {runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
+      securityContext: { runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001 }
       containers:
         - name: loki
           image: grafana/loki:3.7.11
           args: ["-config.file=/etc/loki/loki.yaml"]
           resources:
-            requests: {cpu: 20m, memory: 64Mi}
-            limits: {cpu: 500m, memory: 192Mi}
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 192Mi }
           env:
-            - {name: GOMEMLIMIT, value: "160MiB"}
+            - { name: GOMEMLIMIT, value: "160MiB" }
           ports:
-            - {name: http, containerPort: 3100}
+            - { name: http, containerPort: 3100 }
           readinessProbe:
-            tcpSocket: {port: http}
+            tcpSocket: { port: http }
             initialDelaySeconds: 5
           volumeMounts:
-            - {name: config, mountPath: /etc/loki/loki.yaml, subPath: loki.yaml, readOnly: true}
-            - {name: data, mountPath: /loki}
+            - { name: config, mountPath: /etc/loki/loki.yaml, subPath: loki.yaml, readOnly: true }
+            - { name: data, mountPath: /loki }
       volumes:
         - name: config
-          configMap: {name: telemetry-config}
+          configMap: { name: telemetry-config }
         - name: data
-          persistentVolumeClaim: {claimName: loki}
+          persistentVolumeClaim: { claimName: loki }
 ---
 apiVersion: v1
 kind: Service
-metadata: {name: loki, namespace: ce1-observability}
+metadata: { name: loki, namespace: ce1-observability }
 spec:
-  selector: {app: loki}
+  selector: { app: loki }
   ports:
-    - {name: http, port: 3100, targetPort: http}
+    - { name: http, port: 3100, targetPort: http }
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: {name: tempo, namespace: ce1-observability}
+metadata: { name: tempo, namespace: ce1-observability }
 spec:
   accessModes: [ReadWriteOnce]
-  resources: {requests: {storage: 256Mi}}
+  resources: { requests: { storage: 256Mi } }
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: {name: tempo, namespace: ce1-observability}
+metadata: { name: tempo, namespace: ce1-observability }
 spec:
   replicas: 1
-  strategy: {type: Recreate}
-  selector: {matchLabels: {app: tempo}}
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: tempo } }
   template:
-    metadata: {labels: {app: tempo}}
+    metadata: { labels: { app: tempo } }
     spec:
       automountServiceAccountToken: false
-      securityContext: {runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
+      securityContext: { runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001 }
       containers:
         - name: tempo
           image: grafana/tempo:2.10.11
           args: ["-config.file=/etc/tempo/tempo.yaml"]
           resources:
-            requests: {cpu: 20m, memory: 64Mi}
-            limits: {cpu: 500m, memory: 192Mi}
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 192Mi }
           env:
-            - {name: GOMEMLIMIT, value: "160MiB"}
+            - { name: GOMEMLIMIT, value: "160MiB" }
           ports:
-            - {name: http, containerPort: 3200}
-            - {name: otlp, containerPort: 4318}
+            - { name: http, containerPort: 3200 }
+            - { name: otlp, containerPort: 4318 }
           readinessProbe:
-            tcpSocket: {port: http}
+            tcpSocket: { port: http }
             initialDelaySeconds: 5
           volumeMounts:
-            - {name: config, mountPath: /etc/tempo/tempo.yaml, subPath: tempo.yaml, readOnly: true}
-            - {name: data, mountPath: /var/tempo}
+            - { name: config, mountPath: /etc/tempo/tempo.yaml, subPath: tempo.yaml, readOnly: true }
+            - { name: data, mountPath: /var/tempo }
       volumes:
         - name: config
-          configMap: {name: telemetry-config}
+          configMap: { name: telemetry-config }
         - name: data
-          persistentVolumeClaim: {claimName: tempo}
+          persistentVolumeClaim: { claimName: tempo }
 ---
 apiVersion: v1
 kind: Service
-metadata: {name: tempo, namespace: ce1-observability}
+metadata: { name: tempo, namespace: ce1-observability }
 spec:
-  selector: {app: tempo}
+  selector: { app: tempo }
   ports:
-    - {name: http, port: 3200, targetPort: http}
-    - {name: otlp, port: 4318, targetPort: otlp}
+    - { name: http, port: 3200, targetPort: http }
+    - { name: otlp, port: 4318, targetPort: otlp }
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: {name: grafana, namespace: ce1-observability}
+metadata: { name: grafana, namespace: ce1-observability }
 spec:
   accessModes: [ReadWriteOnce]
-  resources: {requests: {storage: 256Mi}}
+  resources: { requests: { storage: 256Mi } }
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: {name: grafana, namespace: ce1-observability}
+metadata: { name: grafana, namespace: ce1-observability }
 spec:
   replicas: 1
-  strategy: {type: Recreate}
-  selector: {matchLabels: {app: grafana}}
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: grafana } }
   template:
-    metadata: {labels: {app: grafana}}
+    metadata: { labels: { app: grafana } }
     spec:
       automountServiceAccountToken: false
-      securityContext: {runAsUser: 472, runAsGroup: 472, fsGroup: 472}
+      securityContext: { runAsUser: 472, runAsGroup: 472, fsGroup: 472 }
       containers:
         - name: grafana
           image: grafana/grafana:13.4.0
           args: []
           resources:
-            requests: {cpu: 20m, memory: 128Mi}
-            limits: {cpu: 1000m, memory: 512Mi}
+            requests: { cpu: 20m, memory: 128Mi }
+            limits: { cpu: 1000m, memory: 512Mi }
           env:
-            - {name: GOMEMLIMIT, value: "384MiB"}
-            - {name: GF_ANALYTICS_REPORTING_ENABLED, value: "false"}
-            - {name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false"}
+            - { name: GOMEMLIMIT, value: "384MiB" }
+            - { name: GF_ANALYTICS_REPORTING_ENABLED, value: "false" }
+            - { name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false" }
           envFrom:
-            - secretRef: {name: grafana-admin}
+            - secretRef: { name: grafana-admin }
           ports:
-            - {name: http, containerPort: 3000}
+            - { name: http, containerPort: 3000 }
           readinessProbe:
-            tcpSocket: {port: http}
+            tcpSocket: { port: http }
             initialDelaySeconds: 5
           volumeMounts:
-            - {name: config, mountPath: /etc/grafana/provisioning/datasources/datasources.yaml, subPath: datasources.yaml, readOnly: true}
-            - {name: data, mountPath: /var/lib/grafana}
+            - {
+                name: config,
+                mountPath: /etc/grafana/provisioning/datasources/datasources.yaml,
+                subPath: datasources.yaml,
+                readOnly: true,
+              }
+            - { name: data, mountPath: /var/lib/grafana }
       volumes:
         - name: config
-          configMap: {name: telemetry-config}
+          configMap: { name: telemetry-config }
         - name: data
-          persistentVolumeClaim: {claimName: grafana}
+          persistentVolumeClaim: { claimName: grafana }
 ---
 apiVersion: v1
 kind: Service
-metadata: {name: grafana, namespace: ce1-observability}
+metadata: { name: grafana, namespace: ce1-observability }
 spec:
-  selector: {app: grafana}
+  selector: { app: grafana }
   ports:
-    - {name: http, port: 3000, targetPort: http}
+    - { name: http, port: 3000, targetPort: http }
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: {name: alloy, namespace: ce1-observability}
+metadata: { name: alloy, namespace: ce1-observability }
 spec:
   replicas: 1
-  strategy: {type: Recreate}
-  selector: {matchLabels: {app: alloy}}
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: alloy } }
   template:
-    metadata: {labels: {app: alloy}}
+    metadata: { labels: { app: alloy } }
     spec:
       automountServiceAccountToken: true
-      securityContext: {runAsUser: 473, runAsGroup: 473, fsGroup: 473}
+      securityContext: { runAsUser: 473, runAsGroup: 473, fsGroup: 473 }
       serviceAccountName: alloy
       containers:
         - name: alloy
           image: grafana/alloy:v1.22.1
-          args: ["run", "/etc/alloy/config.alloy", "--storage.path=/tmp/alloy", "--server.http.listen-addr=0.0.0.0:12345"]
+          args:
+            ["run", "/etc/alloy/config.alloy", "--storage.path=/tmp/alloy", "--server.http.listen-addr=0.0.0.0:12345"]
           resources:
-            requests: {cpu: 20m, memory: 32Mi}
-            limits: {cpu: 500m, memory: 128Mi}
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { cpu: 500m, memory: 128Mi }
           env:
-            - {name: GOMEMLIMIT, value: "96MiB"}
+            - { name: GOMEMLIMIT, value: "96MiB" }
           ports:
-            - {name: http, containerPort: 12345}
+            - { name: http, containerPort: 12345 }
+            - { name: otlp-grpc, containerPort: 4317 }
+            - { name: otlp-http, containerPort: 4318 }
           readinessProbe:
-            tcpSocket: {port: http}
+            tcpSocket: { port: http }
             initialDelaySeconds: 5
           volumeMounts:
-            - {name: config, mountPath: /etc/alloy/config.alloy, subPath: config.alloy, readOnly: true}
+            - { name: config, mountPath: /etc/alloy/config.alloy, subPath: config.alloy, readOnly: true }
       volumes:
         - name: config
-          configMap: {name: telemetry-config}
+          configMap: { name: telemetry-config }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: alloy, namespace: ce1-observability }
+spec:
+  selector: { app: alloy }
+  ports:
+    - { name: http, port: 12345, targetPort: http }
+    - { name: otlp-grpc, port: 4317, targetPort: otlp-grpc }
+    - { name: otlp-http, port: 4318, targetPort: otlp-http }

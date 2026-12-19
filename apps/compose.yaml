@@ -19,12 +19,7 @@ services:
       KEYCLOAK_ADMIN_CLIENT_ID: emergency-api-admin
       KEYCLOAK_ADMIN_CLIENT_SECRET: local-admin-secret
       OBSERVABILITY_ENABLED: "true"
-      # Prometheus is a separate container, so this listener must be reachable
-      # on the private Compose network rather than only inside the API container.
-      OBSERVABILITY_METRICS_ADDR: "0.0.0.0:9091"
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
-    expose:
-      - "9091"
     depends_on:
       keycloak:
         condition: service_healthy
@@ -74,7 +69,11 @@ services:
       keycloak-postgres:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9000; printf \"GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n\" >&3; read -r status <&3; [[ $$status == *\"200\"* ]]'"]
+      test:
+        [
+          "CMD-SHELL",
+          "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9000; printf \"GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n\" >&3; read -r status <&3; [[ $$status == *\"200\"* ]]'",
+        ]
       interval: 10s
       timeout: 5s
       retries: 18

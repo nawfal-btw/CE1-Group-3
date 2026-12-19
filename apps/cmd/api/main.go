@@ -21,10 +21,9 @@ import (
 )
 
 type config struct {
-	apiPort     string
-	metricsPort string
-	db          string
-	keycloak    struct {
+	apiPort  string
+	db       string
+	keycloak struct {
 		issuerURL         string
 		jwksURL           string
 		audience          string
@@ -44,7 +43,7 @@ func main() {
 	var config config
 
 	config.apiPort = os.Getenv("API_PORT")
-	config.metricsPort = os.Getenv("METRICS_PORT")
+
 	config.db = os.Getenv("DATABASE_URL")
 
 	config.keycloak.issuerURL = os.Getenv("KEYCLOAK_ISSUER_URL")
@@ -68,7 +67,7 @@ func main() {
 	}
 	defer sqlDB.Close()
 
-	observability := support.InitObservability(context.Background(), logger, config.metricsPort)
+	observability := support.InitObservability(context.Background(), logger)
 	if err != nil {
 		logger.Warn("observability initialization failed", "error", err)
 	}

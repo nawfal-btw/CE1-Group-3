@@ -4,17 +4,16 @@ package support
 import (
 	"context"
 	"log/slog"
-	"net"
-	"net/http"
 	"strconv"
 	"time"
 
-	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/propagation"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
@@ -24,44 +23,41 @@ type Observability struct {
 }
 
 type HTTPMetrics struct {
-	failures *prometheus.CounterVec
-	duration *prometheus.HistogramVec
+	failures metric.Int64Counter
+	duration metric.Float64Histogram
 }
 
-func newHTTPMetrics() (*HTTPMetrics, *prometheus.Registry) {
-	failures := prometheus.NewCounterVec(
-		prometheus.CounterOpts{
-			Name: "ce1_http_request_failures_total",
-			Help: "Completed non-successful HTTP requests.",
-		},
-		[]string{"route", "status"},
-	)
+func newHTTPMetrics(meter metric.Meter) (*HTTPMetrics, error) {
+	failures, err := meter.Int64Counter("ce1_http_request_failures", metric.WithDescription("failed HTTP requests."))
+	if err != nil {
+		return nil, err
+	}
+	duration, err := meter.Float64Histogram(
+		"ce1_http_request_duration",
+		metric.WithDescription("HTTP request duration."),
+		metric.WithUnit("ms"))
 
-	duration := prometheus.NewHistogramVec(
-		prometheus.HistogramOpts{
-			Name: "ce1_http_request_duration_seconds",
-			Help: "HTTP request duration.",
-		},
-		[]string{"route"},
-	)
-
-	registry := prometheus.NewRegistry()
-	registry.MustRegister(failures, duration)
-
+	if err != nil {
+		return nil, err
+	}
 	return &HTTPMetrics{
 		failures: failures,
 		duration: duration,
-	}, registry
+	}, nil
 }
 
 func (m *HTTPMetrics) Complete(route string, status int, duration time.Duration) {
 	if m == nil {
 		return
 	}
+	ctx := context.Background()
+	routeAttribute := attribute.String("route", route)
+
 	if status < 200 || status >= 300 {
-		m.failures.WithLabelValues(route, strconv.Itoa(status)).Inc()
+		inc := metric.WithAttributes(routeAttribute, attribute.String("status", strconv.Itoa(status)))
+		m.failures.Add(ctx, 1, inc)
 	}
-	m.duration.WithLabelValues(route).Observe(duration.Seconds()) 
+	m.duration.Record(ctx, duration.Seconds(), metric.WithAttributes(routeAttribute))
 }
 
 func (o *Observability) Metrics() *HTTPMetrics {
@@ -71,33 +67,38 @@ func (o *Observability) Metrics() *HTTPMetrics {
 	return o.metrics
 }
 
-func InitObservability(ctx context.Context, logger *slog.Logger, metricsAddr string) *Observability {
-	metrics, registry := newHTTPMetrics()
+func InitObservability(ctx context.Context, logger *slog.Logger) *Observability {
+	observability := &Observability{}
 
-	observability := &Observability{metrics: metrics}
-
-	exporter, err := otlptracehttp.New(ctx, otlptracehttp.WithTimeout(2*time.Second), otlptracehttp.WithRetry(otlptracehttp.RetryConfig{Enabled: false}))
+	res := resource.NewSchemaless(
+		attribute.String("service.name", "ce1-api"),
+	)
+	traceExporter, err := otlptracehttp.New(ctx)
 	if err != nil {
 		logger.Warn("tracing unavailable", "error", err)
 	} else {
-		traceProvRes := sdktrace.WithResource(resource.NewSchemaless(attribute.String("service.name", "ce1-api")))
-		provider := sdktrace.NewTracerProvider(traceProvRes, sdktrace.WithBatcher(exporter))
-		otel.SetTracerProvider(provider)
+		traceProvider := sdktrace.NewTracerProvider(
+			sdktrace.WithResource(res),
+			sdktrace.WithBatcher(traceExporter),
+		)
+		otel.SetTracerProvider(traceProvider)
+	}
+	metricExporter, err := otlpmetrichttp.New(ctx)
+	if err != nil {
+		logger.Warn("metrics unavailable", "error", err)
+	} else {
+		meterProvider := sdkmetric.NewMeterProvider(
+			sdkmetric.WithResource(res),
+			sdkmetric.WithReader(sdkmetric.NewPeriodicReader(metricExporter)))
+		otel.SetMeterProvider(meterProvider)
+
+		metrics, err := newHTTPMetrics(otel.Meter("ce1-api"))
+		if err != nil {
+			logger.Warn("metrics unavailable", "error", err)
+		} else {
+			observability.metrics = metrics
+		}
 	}
 	otel.SetTextMapPropagator(propagation.TraceContext{})
-	listener, err := net.Listen("tcp", metricsAddr)
-	if err != nil {
-		logger.Warn("metrics unavailable", "address", metricsAddr, "error", err)
-		return observability
-	}
-
-	mux := http.NewServeMux()
-	mux.Handle("GET /metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
-
-	go func() {
-		if err := http.Serve(listener, mux); err != nil {
-			logger.Warn("metrics server stopped", "error", err)
-		}
-	}()
 	return observability
 }

@@ -27,7 +27,12 @@ spec:
             - name: API_PORT
               value: "4000"
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
-              value: http://tempo.default.svc.cluster.local:4318
+              value: http://alloy.ce1-observability.svc.cluster.local:4318
+            - name: OTEL_SERVICE_NAME
+              value: ce1-api
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: service.namespace=ce1-native-poc
+
             - name: OTEL_EXPORTER_OTLP_INSECURE
               value: "true"
             - name: DATABASE_URL
