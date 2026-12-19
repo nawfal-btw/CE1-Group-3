@@ -1,2 +1,0 @@
-- name: Import k3s cluster playbook
-  ansible.builtin.import_playbook: k3s.orchestration.site
