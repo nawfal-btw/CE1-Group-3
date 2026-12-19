@@ -39,6 +39,7 @@ type app struct {
 	config  config
 }
 
+// okokok test
 func main() {
 	var config config
 
