@@ -3,6 +3,9 @@ name: api
 on:
   push:
     branches: [final-kwstas]
+    paths:
+      - apps/cmd/api/**
+      - apps/internal/**
 
 jobs:
   ship:
@@ -42,4 +45,4 @@ jobs:
 
       - name: Deploy API
         working-directory: ansible_workloads
-        run: ansible-playbook playbooks/api_deployment.yaml
+        run: ansible-playbook playbooks/api_deployment.yaml -e api_image=kvakalis/api-ems:${{ github.sha }}
