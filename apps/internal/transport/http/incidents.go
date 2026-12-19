@@ -135,9 +135,18 @@ func (h IncidentHandler) listOwnedIncidents(w http.ResponseWriter, r *http.Reque
 }
 
 func (h IncidentHandler) listAssignedIncidents(w http.ResponseWriter, r *http.Request) {
+	identity := support.IdentityFromContext(r.Context())
+	h.listIncidents(w, r, repository.ListIncidentsFilter{AcceptedByUserID: &identity.SubjectID})
+}
+
+// listCreatedIncidents returns the incidents the caller created (the call-taker's own calls).
+func (h IncidentHandler) listCreatedIncidents(w http.ResponseWriter, r *http.Request) {
+	identity := support.IdentityFromContext(r.Context())
+	h.listIncidents(w, r, repository.ListIncidentsFilter{CreatedByUserID: &identity.SubjectID})
+}
+
+func (h IncidentHandler) listIncidents(w http.ResponseWriter, r *http.Request, filter repository.ListIncidentsFilter) {
 	ctx := r.Context()
-	identity := support.IdentityFromContext(ctx)
-	filter := repository.ListIncidentsFilter{AcceptedByUserID: &identity.SubjectID}
 	incidents, err := h.repo.ListIncidents(ctx, filter)
 	if err != nil {
 		status, err := mapError(err)

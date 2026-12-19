@@ -195,6 +195,14 @@ Response `200`:
 { "incidents": ["Incident"] }
 ```
 
+### `GET /ops/incidents/created`
+
+The incidents the caller created (a call-taker's own calls), newest first. Same response as above.
+
+### `GET /ops/incidents/assigned`
+
+The incidents the caller has accepted an assignment for, current and past (a responder's history). Same response as above.
+
 ### `POST /ops/incidents`
 
 Request:
@@ -317,6 +325,10 @@ Dispatcher-only all-agency catalogue. Response `200` contains only resource and 
 ### `GET /ops/resources/{resourceId}`
 
 Dispatcher-only all-agency resource catalogue entry.
+
+### `GET /ops/resources/mine`
+
+The resource catalogue entry of the vehicle the caller is currently manning; `404` when it mans none.
 
 ### Resource manning
 

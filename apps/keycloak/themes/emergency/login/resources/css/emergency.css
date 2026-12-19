@@ -1,0 +1,8 @@
+/* Colours of the desktop dispatcher console: dark navy, blue actions, orange accent. */
+:root { --keycloak-card-top-color: #f97316; --pf-v5-global--primary-color--100: #2563eb; --pf-v5-global--primary-color--200: #1d4ed8; --pf-v5-global--link--Color: #7dd3fc; --pf-v5-global--link--Color--hover: #bae6fd }
+.login-pf body { background: #0b1220 }
+.pf-v5-c-login__header, .pf-v5-c-login__main { color: #e2e8f0; --pf-v5-global--Color--100: #e2e8f0; --pf-v5-global--Color--200: #94a3b8 }
+.pf-v5-c-login__main { background: #111a2b; --pf-v5-c-login__main--BackgroundColor: #111a2b }
+.pf-v5-c-login__main .pf-v5-c-form-control { --pf-v5-c-form-control--BackgroundColor: #0b1220; --pf-v5-c-form-control--before--BorderColor: #23314a; --pf-v5-c-form-control--after--BorderColor: #23314a; color: #e2e8f0 }
+.pf-v5-c-login__main .pf-v5-c-form-control > input, .pf-v5-c-login__main .pf-v5-c-form-control > select { color: #e2e8f0; caret-color: #e2e8f0; --pf-v5-c-form-control--Color: #e2e8f0 }
+.pf-v5-c-login__main .pf-v5-c-button.pf-m-control { --pf-v5-c-button--m-control--BackgroundColor: #0b1220; --pf-v5-c-button--m-control--after--BorderColor: #23314a; color: #94a3b8 }

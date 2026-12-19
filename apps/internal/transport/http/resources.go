@@ -95,6 +95,17 @@ func (h ResourceHandler) getResourceCatalogue(w http.ResponseWriter, r *http.Req
 	writeJSON(w, http.StatusOK, toResourceCatalogueResponse(resource))
 }
 
+// getMannedResource returns the vehicle the caller is manning, or 404 when it mans none.
+func (h ResourceHandler) getMannedResource(w http.ResponseWriter, r *http.Request) {
+	resource, err := h.repo.MannedResource(r.Context(), support.IdentityFromContext(r.Context()).SubjectID)
+	if err != nil {
+		status, err := mapError(err)
+		writeError(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toResourceCatalogueResponse(resource))
+}
+
 func (h ResourceHandler) listResourceCatalogue(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	identity := support.IdentityFromContext(r.Context())

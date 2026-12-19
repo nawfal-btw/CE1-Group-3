@@ -1,6 +1,7 @@
 {
   "realm": "emergency",
   "enabled": true,
+  "loginTheme": "emergency",
   "registrationAllowed": false,
   "clients": [
     {

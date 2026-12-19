@@ -33,6 +33,18 @@ type ResourceCatalogueEntry struct {
 	Location                               *ResourceLocation `json:"location"` // last reported position, nil if none
 }
 
+// MannedResource returns the resource the user is currently manning (a responder's own vehicle).
+func (s *Repo) MannedResource(ctx context.Context, userID uuid.UUID) (*ResourceCatalogueEntry, error) {
+	var row resourceCatalogueRow
+	if err := s.catalogueQuery(ctx).Where("r.manned_by_user_id = ?", userID).Take(&row).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return catalogueRowToDomain(row), nil
+}
+
 type ResourceLocation struct {
 	Latitude      float64   `json:"latitude"`
 	Longitude     float64   `json:"longitude"`

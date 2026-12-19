@@ -96,6 +96,7 @@ func operationRoutes(mux *http.ServeMux, h Handler) {
 	// Incidents
 	mux.HandleFunc("GET /api/v1/ops/incidents/owned", h.incidentHandler.listOwnedIncidents)
 	mux.HandleFunc("GET /api/v1/ops/incidents/assigned", h.incidentHandler.listAssignedIncidents)
+	mux.HandleFunc("GET /api/v1/ops/incidents/created", h.incidentHandler.listCreatedIncidents)
 	mux.HandleFunc("POST /api/v1/ops/incidents", h.incidentHandler.createIncident)
 	mux.HandleFunc("GET /api/v1/ops/incidents/stream", h.incidentHandler.streamOwnedIncidents)
 
@@ -115,6 +116,7 @@ func operationRoutes(mux *http.ServeMux, h Handler) {
 
 	// Dispatcher catalogue and responder manning are intentionally distinct.
 	mux.HandleFunc("GET /api/v1/ops/resources", h.resourceHandler.listResourceCatalogue)
+	mux.HandleFunc("GET /api/v1/ops/resources/mine", h.resourceHandler.getMannedResource)
 	mux.HandleFunc("GET /api/v1/ops/resources/{resourceId}", h.resourceHandler.getResourceCatalogue)
 	mux.HandleFunc("PUT /api/v1/ops/resources/{resourceId}/manning", h.vehicleRequest(h.resourceHandler.manResource))
 	mux.HandleFunc("DELETE /api/v1/ops/resources/{resourceId}/manning", h.vehicleRequest(h.resourceHandler.unmanResource))

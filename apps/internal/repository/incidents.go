@@ -82,6 +82,7 @@ func (o IncidentOptions) LeafType(code string) (IncidentTypeOption, bool) {
 type ListIncidentsFilter struct {
 	OwnerUserID      *uuid.UUID
 	AcceptedByUserID *uuid.UUID
+	CreatedByUserID  *uuid.UUID
 }
 
 type incidentRow struct {
@@ -256,10 +257,13 @@ func (s *Repo) ListIncidents(ctx context.Context, filter ListIncidentsFilter) ([
 	if filter.OwnerUserID != nil {
 		query = query.Where("i.owner_user_id = ?", *filter.OwnerUserID)
 	}
+	if filter.CreatedByUserID != nil {
+		query = query.Where("i.created_by_user_id = ?", *filter.CreatedByUserID)
+	}
 	if filter.AcceptedByUserID != nil {
 		query = query.Where(`EXISTS (
 			SELECT 1 FROM assignments a
-			WHERE a.incident_id = i.id AND a.status = 'accepted' AND a.accepted_by_user_id = ?
+			WHERE a.incident_id = i.id AND a.accepted_by_user_id = ?
 		)`, *filter.AcceptedByUserID)
 	}
 	var rows []incidentRow
