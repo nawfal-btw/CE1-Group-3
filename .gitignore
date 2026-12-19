@@ -27,7 +27,7 @@ __pycache__/
 .env
 .env.*
 !.env.example
-*_test.go
+
 *.test.*
 *.spec.*
 AGENTS.md
