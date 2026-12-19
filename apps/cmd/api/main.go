@@ -42,6 +42,8 @@ type app struct {
 	config  config
 }
 
+// lets see if we cook or we are cooked
+
 func main() {
 	var config config
 
