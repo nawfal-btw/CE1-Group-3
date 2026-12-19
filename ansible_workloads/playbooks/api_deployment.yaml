@@ -1,0 +1,29 @@
+---
+- name: Deploy API
+  hosts: master
+  become: true
+  tasks:
+    - name: Apply Api ConfigMap
+      kubernetes.core.k8s:
+        state: present
+        kubeconfig: /etc/rancher/k3s/k3s.yaml
+        namespace: default
+        src: /home/ubuntu/CE1-Group-3/k8s/api/api-config.yaml
+
+    - name: Apply Api Deployment
+      kubernetes.core.k8s:
+        state: present
+        kubeconfig: /etc/rancher/k3s/k3s.yaml
+        namespace: default
+        src: /home/ubuntu/CE1-Group-3/k8s/api/api-deployment.yaml
+
+    - name: Apply Api Service
+      kubernetes.core.k8s:
+        state: present
+        kubeconfig: /etc/rancher/k3s/k3s.yaml
+        namespace: default
+        src: /home/ubuntu/CE1-Group-3/k8s/api/api-service.yaml
+
+    - name: Set API image
+      ansible.builtin.command: kubectl set image deployment/api api={{ api_image }}
+      when: api_image is defined    
