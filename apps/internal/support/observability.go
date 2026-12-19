@@ -1,4 +1,3 @@
-// Package support contains adapters shared by the application boundaries.
 package support
 
 import (

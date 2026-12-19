@@ -68,10 +68,6 @@ func main() {
 	defer sqlDB.Close()
 
 	observability := support.InitObservability(context.Background(), logger)
-	if err != nil {
-		logger.Warn("observability initialization failed", "error", err)
-	}
-
 	tracer := otel.Tracer("incident-api")
 	handler, err := setupHandler(db, logger, tracer, observability.Metrics(), config)
 	if err != nil {

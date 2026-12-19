@@ -6,6 +6,16 @@ alloy:
   mounts:
     varlog: false
 
+  extraPorts:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: 4317
+      protocol: TCP
+    - name: otlp-http
+      port: 4318
+      targetPort: 4318
+      protocol: TCP
+
   configMap:
     create: true
     content: |
@@ -27,5 +37,43 @@ alloy:
         endpoint {
           url       = "http://loki-gateway.default.svc.cluster.local:80/loki/api/v1/push"
           tenant_id = "local"
+        }
+      }
+
+      otelcol.receiver.otlp "api" {
+        grpc {
+          endpoint = "0.0.0.0:4317"
+        }
+
+        http {
+          endpoint = "0.0.0.0:4318"
+        }
+
+        output {
+          traces  = [otelcol.processor.batch.api.input]
+          metrics = [otelcol.processor.batch.api.input]
+        }
+      }
+
+      otelcol.processor.batch "api" {
+        output {
+          traces  = [otelcol.exporter.otlphttp.tempo.input]
+          metrics = [otelcol.exporter.prometheusremotewrite.prometheus.input]
+        }
+      }
+
+      otelcol.exporter.otlphttp "tempo" {
+        client {
+          endpoint = "http://tempo.default.svc.cluster.local:4318"
+        }
+      }
+
+      otelcol.exporter.prometheusremotewrite "prometheus" {
+        endpoint {
+          url = "http://monitoring-kube-prometheus-prometheus.default.svc.cluster.local:9090/api/v1/write"
+        }
+
+        resource_to_telemetry_conversion {
+          enabled = true
         }
       }
