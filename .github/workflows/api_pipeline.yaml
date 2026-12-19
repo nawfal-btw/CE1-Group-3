@@ -29,6 +29,17 @@ jobs:
           printf '%s\n' "${{ secrets.master_node_ssh }}" > terraform_emergency/ce1-lab-key.pem
           chmod 600 terraform_emergency/ce1-lab-key.pem
 
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: apps
+          file: apps/Dockerfile
+          push: true
+          tags: kvakalis/api-ems:${{ github.sha }}
+
       - name: Deploy API
         working-directory: ansible_workloads
         run: ansible-playbook playbooks/api_deployment.yaml

@@ -23,3 +23,7 @@
         kubeconfig: /etc/rancher/k3s/k3s.yaml
         namespace: default
         src: /home/ubuntu/CE1-Group-3/k8s/api/api-service.yaml
+
+    - name: Set API image
+      ansible.builtin.command: kubectl set image deployment/api api={{ api_image }}
+      when: api_image is defined    
