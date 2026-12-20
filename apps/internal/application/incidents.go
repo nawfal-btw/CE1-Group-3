@@ -16,8 +16,12 @@ type IncidentService struct {
 	subscriptions *incidentSubscriptions
 }
 
+// IncidentNotification tells subscribers that an incident changed, who changed
+// it and how, so clients can skip their own changes and word a message.
 type IncidentNotification struct {
-	IncidentID uuid.UUID
+	IncidentID  uuid.UUID
+	ActorUserID uuid.UUID
+	Change      string
 }
 
 type incidentSubscriber struct {
@@ -78,7 +82,7 @@ func (service IncidentService) CreateIncident(ctx context.Context, identity supp
 	}
 	storedIncident, err := service.repo.CreateIncident(ctx, &createIncident, options)
 	if err == nil {
-		service.NotifyIncident(ctx, storedIncident.ID)
+		service.NotifyIncident(ctx, storedIncident.ID, user.ID, "created")
 	}
 	return storedIncident, err
 }
@@ -119,7 +123,7 @@ func (service IncidentService) PatchIncident(ctx context.Context, identity suppo
 	}
 	storedIncident, err := service.repo.PatchIncident(ctx, &patch, options)
 	if err == nil {
-		service.NotifyIncident(ctx, storedIncident.ID)
+		service.NotifyIncident(ctx, storedIncident.ID, user.ID, "updated")
 	}
 	return storedIncident, err
 }
@@ -158,7 +162,7 @@ func (service IncidentService) TransitionIncident(ctx context.Context, identity 
 		return nil
 	})
 	if err == nil {
-		service.NotifyIncident(ctx, incidentID)
+		service.NotifyIncident(ctx, incidentID, user.ID, action)
 	}
 	return result, err
 }
@@ -239,7 +243,7 @@ func (service IncidentService) SubscribeIncidents(ctx context.Context, identity 
 
 // NotifyIncident invalidates subscribed clients after an incident or one of
 // its assignments changes. It is intentionally process-local for the PoC.
-func (service IncidentService) NotifyIncident(ctx context.Context, incidentID uuid.UUID) {
+func (service IncidentService) NotifyIncident(ctx context.Context, incidentID, actorUserID uuid.UUID, change string) {
 	service.subscriptions.mu.RLock()
 	subscribers := make([]*incidentSubscriber, 0, len(service.subscriptions.subscribers))
 	for _, subscriber := range service.subscriptions.subscribers {
@@ -252,7 +256,7 @@ func (service IncidentService) NotifyIncident(ctx context.Context, incidentID uu
 			continue
 		}
 		select {
-		case subscriber.ch <- IncidentNotification{IncidentID: incidentID}:
+		case subscriber.ch <- IncidentNotification{IncidentID: incidentID, ActorUserID: actorUserID, Change: change}:
 		default:
 		}
 	}

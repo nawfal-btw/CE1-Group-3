@@ -49,7 +49,7 @@ func (service AssignmentService) RequestAssignment(ctx context.Context, identity
 		IncidentID: incidentID, ResourceID: resourceID, RequestedByUserID: user.ID, RequestNote: requestNote,
 	})
 	if err == nil {
-		service.incidents.NotifyIncident(ctx, incidentID)
+		service.incidents.NotifyIncident(ctx, incidentID, user.ID, "assignment_requested")
 	}
 	return assignment, err
 }
@@ -95,7 +95,7 @@ func (service AssignmentService) TransitionAssignment(ctx context.Context, ident
 		return service.repo.SaveIncidentTransition(transactionContext, incident, user.ID, false)
 	})
 	if err == nil {
-		service.incidents.NotifyIncident(ctx, result.IncidentID)
+		service.incidents.NotifyIncident(ctx, result.IncidentID, user.ID, "assignment_"+action)
 	}
 	return result, err
 }

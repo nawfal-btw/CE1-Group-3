@@ -226,8 +226,10 @@ func (h IncidentHandler) streamIncidents(w http.ResponseWriter, r *http.Request,
 			}
 		case notification := <-notifications:
 			payload, err := json.Marshal(struct {
-				IncidentID uuid.UUID `json:"incidentId"`
-			}{IncidentID: notification.IncidentID})
+				IncidentID  uuid.UUID `json:"incidentId"`
+				ActorUserID uuid.UUID `json:"actorUserId"`
+				Change      string    `json:"change"`
+			}{IncidentID: notification.IncidentID, ActorUserID: notification.ActorUserID, Change: notification.Change})
 			if err != nil {
 				return
 			}

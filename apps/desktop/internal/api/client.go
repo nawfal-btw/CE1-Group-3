@@ -22,8 +22,10 @@ type Client struct {
 }
 
 type IncidentEvent struct {
-	Type       string `json:"type"`
-	IncidentID string `json:"incidentId,omitempty"`
+	Type        string `json:"type"`
+	IncidentID  string `json:"incidentId,omitempty"`
+	ActorUserID string `json:"actorUserId,omitempty"`
+	Change      string `json:"change,omitempty"`
 }
 
 // Request is the generic authenticated bridge used by the Wails frontend.
@@ -83,10 +85,12 @@ func (c *Client) StreamIncidents(ctx context.Context, incidentID string, receive
 				receive(IncidentEvent{Type: eventType})
 			} else if eventType != "" && data != "" {
 				var payload struct {
-					IncidentID string `json:"incidentId"`
+					IncidentID  string `json:"incidentId"`
+					ActorUserID string `json:"actorUserId"`
+					Change      string `json:"change"`
 				}
 				if json.Unmarshal([]byte(data), &payload) == nil {
-					receive(IncidentEvent{Type: eventType, IncidentID: payload.IncidentID})
+					receive(IncidentEvent{Type: eventType, IncidentID: payload.IncidentID, ActorUserID: payload.ActorUserID, Change: payload.Change})
 				}
 			}
 			eventType, data = "", ""
