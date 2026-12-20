@@ -1,0 +1,266 @@
+{
+  "version": "4.0.0",
+  "darkMode": true,
+  "gridEnabling": false,
+  "currentViewName": "Complete Model",
+  "defaultView": {
+    "detailLevel": "All",
+    "relationshipMode": "All",
+    "tablePositions": [
+      {
+        "name": "agencies",
+        "schemaName": "public",
+        "x": 12,
+        "y": 12
+      },
+      {
+        "name": "users",
+        "schemaName": "public",
+        "x": 12,
+        "y": 330
+      },
+      {
+        "name": "incidents",
+        "schemaName": "public",
+        "x": 520,
+        "y": 12
+      },
+      {
+        "name": "resources",
+        "schemaName": "public",
+        "x": 520,
+        "y": 560
+      },
+      {
+        "name": "resource_locations",
+        "schemaName": "public",
+        "x": 520,
+        "y": 960
+      },
+      {
+        "name": "assignments",
+        "schemaName": "public",
+        "x": 1040,
+        "y": 12
+      },
+      {
+        "name": "incident_types",
+        "schemaName": "public",
+        "x": 1560,
+        "y": 12
+      },
+      {
+        "name": "resource_types",
+        "schemaName": "public",
+        "x": 1560,
+        "y": 420
+      }
+    ],
+    "tableGroupCollapseStates": [],
+    "stickyNoteLayouts": [],
+    "referencePaths": [],
+    "elementPositions": [],
+    "groupCollapseStates": [],
+    "linkPaths": []
+  },
+  "views": {
+    "Complete Model": {
+      "detailLevel": "All",
+      "relationshipMode": "All",
+      "tablePositions": [
+        {
+          "name": "agencies",
+          "schemaName": "public",
+          "x": 12,
+          "y": 12
+        },
+        {
+          "name": "users",
+          "schemaName": "public",
+          "x": 12,
+          "y": 330
+        },
+        {
+          "name": "incidents",
+          "schemaName": "public",
+          "x": 520,
+          "y": 12
+        },
+        {
+          "name": "resources",
+          "schemaName": "public",
+          "x": 520,
+          "y": 560
+        },
+        {
+          "name": "resource_locations",
+          "schemaName": "public",
+          "x": 520,
+          "y": 960
+        },
+        {
+          "name": "assignments",
+          "schemaName": "public",
+          "x": 1040,
+          "y": 12
+        },
+        {
+          "name": "incident_types",
+          "schemaName": "public",
+          "x": 1560,
+          "y": 12
+        },
+        {
+          "name": "resource_types",
+          "schemaName": "public",
+          "x": 1560,
+          "y": 420
+        }
+      ],
+      "tableGroupCollapseStates": [],
+      "stickyNoteLayouts": [],
+      "referencePaths": [],
+      "elementPositions": [],
+      "groupCollapseStates": [],
+      "linkPaths": []
+    },
+    "People & Agencies": {
+      "detailLevel": "All",
+      "relationshipMode": "All",
+      "tablePositions": [
+        {
+          "name": "agencies",
+          "schemaName": "public",
+          "x": 12,
+          "y": 12
+        },
+        {
+          "name": "users",
+          "schemaName": "public",
+          "x": 520,
+          "y": 12
+        }
+      ],
+      "tableGroupCollapseStates": [],
+      "stickyNoteLayouts": [],
+      "referencePaths": [],
+      "elementPositions": [],
+      "groupCollapseStates": [],
+      "linkPaths": []
+    },
+    "Incidents & Types": {
+      "detailLevel": "All",
+      "relationshipMode": "All",
+      "tablePositions": [
+        {
+          "name": "users",
+          "schemaName": "public",
+          "x": 12,
+          "y": 12
+        },
+        {
+          "name": "agencies",
+          "schemaName": "public",
+          "x": 12,
+          "y": 360
+        },
+        {
+          "name": "incidents",
+          "schemaName": "public",
+          "x": 520,
+          "y": 12
+        },
+        {
+          "name": "incident_types",
+          "schemaName": "public",
+          "x": 1040,
+          "y": 12
+        }
+      ],
+      "tableGroupCollapseStates": [],
+      "stickyNoteLayouts": [],
+      "referencePaths": [],
+      "elementPositions": [],
+      "groupCollapseStates": [],
+      "linkPaths": []
+    },
+    "Assignments & Resources": {
+      "detailLevel": "All",
+      "relationshipMode": "All",
+      "tablePositions": [
+        {
+          "name": "users",
+          "schemaName": "public",
+          "x": 12,
+          "y": 12
+        },
+        {
+          "name": "agencies",
+          "schemaName": "public",
+          "x": 12,
+          "y": 360
+        },
+        {
+          "name": "incidents",
+          "schemaName": "public",
+          "x": 520,
+          "y": 12
+        },
+        {
+          "name": "resources",
+          "schemaName": "public",
+          "x": 520,
+          "y": 560
+        },
+        {
+          "name": "resource_locations",
+          "schemaName": "public",
+          "x": 520,
+          "y": 960
+        },
+        {
+          "name": "assignments",
+          "schemaName": "public",
+          "x": 1040,
+          "y": 12
+        },
+        {
+          "name": "resource_types",
+          "schemaName": "public",
+          "x": 1560,
+          "y": 12
+        }
+      ],
+      "tableGroupCollapseStates": [],
+      "stickyNoteLayouts": [],
+      "referencePaths": [],
+      "elementPositions": [],
+      "groupCollapseStates": [],
+      "linkPaths": []
+    },
+    "Catalogues": {
+      "detailLevel": "All",
+      "relationshipMode": "All",
+      "tablePositions": [
+        {
+          "name": "incident_types",
+          "schemaName": "public",
+          "x": 12,
+          "y": 12
+        },
+        {
+          "name": "resource_types",
+          "schemaName": "public",
+          "x": 560,
+          "y": 12
+        }
+      ],
+      "tableGroupCollapseStates": [],
+      "stickyNoteLayouts": [],
+      "referencePaths": [],
+      "elementPositions": [],
+      "groupCollapseStates": [],
+      "linkPaths": []
+    }
+  }
+}

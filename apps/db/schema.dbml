@@ -1,0 +1,320 @@
+// Emergency Resource Coordination — data model
+//
+// Paste this file into https://dbdiagram.io to see the diagram
+// (or open schema.dbdiagram, which also keeps the table positions of each view).
+// The real database is created by seed.sql; this model must match it.
+//
+// Conventions (same as seed.sql and the Go code):
+// - Table names are plural: incidents, users, ...
+// - Primary keys are called id and are uuids; the two catalogues use their code as key.
+// - A foreign key is called <singular table>_id, e.g. agency_id -> agencies.id.
+//   When one row points to users more than once, the column name says the role:
+//   assignments.requested_by_user_id, accepted_by_user_id, ... all point to users.id.
+// - Timestamps are timestamptz and end in _utc.
+// - Rows are never deleted: archived_at_utc / status say whether a row is still in use.
+
+Project emergency_resource_coordination {
+  database_type: 'PostgreSQL'
+  Note: 'Emergency Resource Coordination relational model'
+}
+
+// -----------------------------------------------------
+// ENUMS
+// -----------------------------------------------------
+
+Enum incident_status {
+  open
+  in_progress
+  resolved
+  cancelled
+  closed
+}
+
+Enum assignment_status {
+  requested
+  accepted
+  rejected
+  cancelled
+  completed
+  freed
+}
+
+Enum incident_priority {
+  low
+  medium
+  high
+  critical [note: 'Declaration order = sort order: ORDER BY priority DESC puts critical first']
+}
+
+// -----------------------------------------------------
+// PEOPLE AND AGENCIES
+// -----------------------------------------------------
+
+Table agencies {
+  id             uuid        [pk]
+  name           text        [not null]
+  description    text
+  agency_type    text        [not null, note: "e.g. 'fire', 'ems', 'police'"]
+  created_at_utc timestamptz [not null, default: `now()`]
+  updated_at_utc timestamptz [not null, default: `now()`]
+
+  Note: 'Organisations that own resources and employ users.'
+}
+
+Table users {
+  id              uuid        [pk, note: 'Same id as the user in Keycloak']
+  agency_id       uuid        [not null]
+  agency_name     text        [not null]
+  name            text        [not null]
+  role            text        [not null, note: "'dispatcher' | 'responder' | 'call_taker' | 'site_administrator' (CHECK)"]
+  archived_at_utc timestamptz [note: 'NULL = active']
+  created_at_utc  timestamptz [not null, default: `now()`]
+  updated_at_utc  timestamptz [not null, default: `now()`]
+
+  indexes {
+    agency_id
+  }
+
+  Note: '''
+  Everyone who works with the application: call takers, dispatchers, responders and site administrators.
+  Login and passwords live in Keycloak; this table holds what the app needs, above all agency_id and role.
+  '''
+}
+
+// -----------------------------------------------------
+// CATALOGUES (3-level hierarchies)
+// -----------------------------------------------------
+
+Table incident_types {
+  code             text              [pk, note: "e.g. 'FIR/STR/BLD'"]
+  level            smallint          [not null, note: '1, 2 or 3']
+  parent_code      text              [note: 'NULL only on level 1']
+  parent_level     smallint          [note: 'GENERATED: level - 1 (NULL on level 1)']
+  name             text              [not null, note: 'Label shown in the UI']
+  description      text
+  cap_category     text              [note: "Level 1 only: OASIS CAP 1.2 category ('Fire', 'Health', ...)"]
+  eido_common_code text              [note: 'Level 3 only: NENA EIDO Incident Type - Common value']
+  default_priority incident_priority [note: 'Level 3 only: priority suggested to the call taker']
+  is_active        boolean           [not null, default: true]
+  sort_order       smallint          [not null, default: 0]
+
+  indexes {
+    (code, level) [unique]
+    parent_code
+  }
+
+  Note: '''
+  Incident type catalogue: level 1 = CAP category, level 2 = group, level 3 = type used by incidents.
+  The parent must sit exactly one level above (composite FK parent_code, parent_level -> code, level).
+  '''
+}
+
+Table resource_types {
+  code               text     [pk, note: "e.g. 'FIR/SUP/ENG'"]
+  level              smallint [not null, note: '1, 2 or 3']
+  parent_code        text     [note: 'NULL only on level 1']
+  parent_level       smallint [note: 'GENERATED: level - 1 (NULL on level 1)']
+  name               text     [not null]
+  description        text
+  agency_type        text     [note: 'Level 1 only: agency kind that usually owns it (NULL = any)']
+  eido_resource_type text     [note: 'Level 3 only: EIDO EmergencyResourceType-Common value']
+  is_active          boolean  [not null, default: true]
+  sort_order         smallint [not null, default: 0]
+
+  indexes {
+    (code, level) [unique]
+    parent_code
+  }
+
+  Note: 'Resource type catalogue (NIMS category / group / type). Resources use a level-3 type.'
+}
+
+// -----------------------------------------------------
+// RESOURCES
+// -----------------------------------------------------
+
+Table resources {
+  id                   uuid        [pk]
+  agency_id            uuid        [not null]
+  display_name         text        [not null, note: "e.g. 'Ambulance 12'"]
+  canonical_type       text        [not null, note: 'Level-3 code from resource_types']
+  canonical_type_level smallint    [not null, default: 3, note: 'Always 3 (CHECK)']
+  is_available         boolean     [not null, default: true]
+  is_operational       boolean     [not null, default: true]
+  manned_by_user_id    uuid        [note: 'Responder currently in the vehicle; at most one resource per user']
+  attributes           jsonb       [note: 'Extra details, e.g. capacity or equipment']
+  terminal_secret      text        [note: 'Secret of the vehicle terminal; NULL or not blank']
+  archived_at_utc      timestamptz [note: 'NULL = active']
+  created_at_utc       timestamptz [not null, default: `now()`]
+  updated_at_utc       timestamptz [not null, default: `now()`]
+
+  indexes {
+    agency_id
+    manned_by_user_id [unique, note: 'Partial: WHERE manned_by_user_id IS NOT NULL']
+  }
+
+  Note: '''
+  Units an agency can send to an incident, e.g. an ambulance or a fire engine.
+  Being busy on an incident is NOT stored here: it comes from an active row in assignments.
+  '''
+}
+
+Table resource_locations {
+  resource_id     uuid               [pk, note: 'ON DELETE CASCADE']
+  latitude        "double precision" [not null, note: '-90 .. 90']
+  longitude       "double precision" [not null, note: '-180 .. 180']
+  recorded_at_utc timestamptz        [not null, default: `now()`]
+
+  Note: 'Last known position of each resource: one row per resource, overwritten on every update.'
+}
+
+// -----------------------------------------------------
+// INCIDENTS AND ASSIGNMENTS
+// -----------------------------------------------------
+
+Table incidents {
+  id                   uuid               [pk]
+  owner_user_id        uuid               [not null, note: 'Dispatcher responsible for the incident']
+  owner_agency_id      uuid               [not null]
+  created_by_user_id   uuid               [not null, note: 'Call taker (or dispatcher) who created it']
+  status               incident_status    [not null, default: 'open']
+  incident_type        text               [not null, note: 'Level-3 code from incident_types']
+  incident_type_level  smallint           [not null, default: 3, note: 'Always 3 (CHECK)']
+  priority             incident_priority  [not null]
+  description          text
+  latitude             "double precision" [note: 'Both set or both NULL (CHECK)']
+  longitude            "double precision"
+  address              text
+  location_description text
+  created_at_utc       timestamptz        [not null, default: `now()`]
+  updated_at_utc       timestamptz        [not null, default: `now()`]
+  resolved_at_utc      timestamptz
+  cancelled_at_utc     timestamptz
+  closed_at_utc        timestamptz
+  version              bigint             [not null, default: 1, note: 'Optimistic locking: +1 on every update']
+
+  indexes {
+    (owner_agency_id, status, created_at_utc)
+  }
+
+  Note: '''
+  An emergency event that needs coordination of services and resources.
+  The location is stored in the incident itself.
+  '''
+}
+
+Table assignments {
+  id                   uuid              [pk]
+  incident_id          uuid              [not null]
+  resource_id          uuid              [not null]
+  status               assignment_status [not null, default: 'requested']
+  request_note         text
+  requested_by_user_id uuid              [not null, note: 'Dispatcher who asked for the resource']
+  requested_at_utc     timestamptz       [not null, default: `now()`]
+  accepted_by_user_id  uuid
+  accepted_at_utc      timestamptz
+  rejected_by_user_id  uuid
+  rejected_at_utc      timestamptz
+  cancelled_by_user_id uuid
+  cancelled_at_utc     timestamptz
+  completed_by_user_id uuid
+  completed_at_utc     timestamptz
+  freed_by_user_id     uuid
+  freed_at_utc         timestamptz
+
+  indexes {
+    (incident_id, status, requested_at_utc)
+    (resource_id, requested_at_utc)
+  }
+
+  Note: '''
+  A request to send one resource to one incident. Rows are never deleted.
+  Each status change records who did it and when (<status>_by_user_id, <status>_at_utc).
+
+  Lifecycle:
+    requested -> accepted | rejected | cancelled
+    accepted  -> completed | cancelled | freed
+
+  A resource can have at most one active (requested or accepted) assignment at a time.
+  seed.sql enforces this with a partial unique index, which DBML cannot show:
+    CREATE UNIQUE INDEX ... ON assignments (resource_id) WHERE status IN ('requested', 'accepted')
+  '''
+}
+
+// -----------------------------------------------------
+// RELATIONSHIPS
+// -----------------------------------------------------
+
+// People
+Ref: users.agency_id > agencies.id
+
+// Catalogues: each type points to its parent one level above
+Ref: incident_types.(parent_code, parent_level) > incident_types.(code, level)
+Ref: resource_types.(parent_code, parent_level) > resource_types.(code, level)
+
+// Resources
+Ref: resources.agency_id > agencies.id
+Ref: resources.(canonical_type, canonical_type_level) > resource_types.(code, level)
+Ref: resources.manned_by_user_id - users.id
+Ref: resource_locations.resource_id - resources.id [delete: cascade]
+
+// Incidents
+Ref: incidents.owner_user_id > users.id
+Ref: incidents.owner_agency_id > agencies.id
+Ref: incidents.created_by_user_id > users.id
+Ref: incidents.(incident_type, incident_type_level) > incident_types.(code, level)
+
+// Assignments: one row points to users once per status change
+Ref: assignments.incident_id > incidents.id
+Ref: assignments.resource_id > resources.id
+Ref: assignments.requested_by_user_id > users.id
+Ref: assignments.accepted_by_user_id > users.id
+Ref: assignments.rejected_by_user_id > users.id
+Ref: assignments.cancelled_by_user_id > users.id
+Ref: assignments.completed_by_user_id > users.id
+Ref: assignments.freed_by_user_id > users.id
+
+// -----------------------------------------------------
+// DIAGRAM VIEWS
+// -----------------------------------------------------
+
+DiagramView "Complete Model" {
+  Tables {
+    *
+  }
+}
+
+DiagramView "People & Agencies" {
+  Tables {
+    users
+    agencies
+  }
+}
+
+DiagramView "Incidents & Types" {
+  Tables {
+    incidents
+    incident_types
+    users
+    agencies
+  }
+}
+
+DiagramView "Assignments & Resources" {
+  Tables {
+    assignments
+    incidents
+    resources
+    resource_types
+    resource_locations
+    agencies
+    users
+  }
+}
+
+DiagramView "Catalogues" {
+  Tables {
+    incident_types
+    resource_types
+  }
+}
