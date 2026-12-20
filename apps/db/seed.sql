@@ -189,7 +189,8 @@ CREATE TABLE agencies (
     id uuid PRIMARY KEY,
     name text NOT NULL,
     description text,
-    agency_type text NOT NULL,
+    -- same values as resource_types.agency_type, plus 'dispatch' (the call centre owns no resources)
+    agency_type text NOT NULL CHECK (agency_type IN ('fire', 'ems', 'police', 'rescue', 'dispatch')),
     created_at_utc timestamptz NOT NULL DEFAULT now(),
     updated_at_utc timestamptz NOT NULL DEFAULT now()
 );
@@ -197,7 +198,6 @@ CREATE TABLE agencies (
 CREATE TABLE users (
     id uuid PRIMARY KEY,
     agency_id uuid NOT NULL REFERENCES agencies (id),
-    agency_name text NOT NULL,
     name text NOT NULL,
     role text NOT NULL CHECK (role IN ('dispatcher', 'responder', 'call_taker', 'site_administrator')),
     archived_at_utc timestamptz,
@@ -296,6 +296,24 @@ CREATE INDEX assignments_incident_status_requested_idx
 CREATE INDEX assignments_resource_requested_idx
     ON assignments (resource_id, requested_at_utc DESC);
 
+-- Append-only history of every change made through the API (FR-4.4). The repository writes one
+-- row in the same transaction as the change it describes; rows are never updated or deleted.
+-- changes holds the touched fields as {"field": {"from": old, "to": new}}.
+CREATE TABLE audit_events (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    entity_type text NOT NULL CHECK (entity_type IN ('incident', 'assignment', 'resource', 'operator', 'agency')),
+    entity_id uuid NOT NULL,
+    incident_id uuid REFERENCES incidents (id),   -- set for incident and assignment events
+    agency_id uuid REFERENCES agencies (id),      -- set for resource, operator and agency events
+    actor_user_id uuid REFERENCES users (id),     -- NULL when the actor is unknown
+    action text NOT NULL,
+    changes jsonb NOT NULL DEFAULT '{}',
+    occurred_at_utc timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX audit_events_incident_idx ON audit_events (incident_id, occurred_at_utc) WHERE incident_id IS NOT NULL;
+CREATE INDEX audit_events_agency_idx ON audit_events (agency_id, occurred_at_utc) WHERE agency_id IS NOT NULL;
+
 INSERT INTO agencies (id, name, description, agency_type, created_at_utc, updated_at_utc) VALUES
     ('a0000000-0000-0000-0000-000000000001', 'Fire Aalborg', 'Urban fire and rescue service', 'fire', '2026-01-01 09:00:00+00', '2026-01-01 09:00:00+00'),
     ('a0000000-0000-0000-0000-000000000002', 'Region Nord EMS', 'Regional emergency medical service', 'ems', '2026-01-01 09:05:00+00', '2026-01-01 09:05:00+00'),
@@ -310,20 +328,19 @@ ON CONFLICT (id) DO UPDATE SET
 
 -- Four accounts have matching Keycloak users: dispatcher, responder, calltaker, and siteadmin.
 -- The remaining users provide ownership, archive, and visibility test cases.
-INSERT INTO users (id, agency_id, agency_name, name, role, archived_at_utc, created_at_utc, updated_at_utc) VALUES
-    ('d0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 'Aalborg Dispatch Centre', 'Dana Dispatcher', 'dispatcher', NULL, '2026-01-02 08:00:00+00', '2026-01-02 08:00:00+00'),
-    ('e0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000002', 'Region Nord EMS', 'Oliver Responder', 'responder', NULL, '2026-01-02 08:05:00+00', '2026-01-02 08:05:00+00'),
-    ('f0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 'Aalborg Dispatch Centre', 'Casey Calltaker', 'call_taker', NULL, '2026-01-02 08:10:00+00', '2026-01-02 08:10:00+00'),
-    ('c0000000-0000-0000-0000-000000000010', 'a0000000-0000-0000-0000-000000000001', 'Fire Aalborg', 'Sam Site Administrator', 'site_administrator', NULL, '2026-01-02 08:15:00+00', '2026-01-02 08:15:00+00'),
-    ('d0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000004', 'Aalborg Dispatch Centre', 'Morgan Dispatcher', 'dispatcher', NULL, '2026-01-02 08:20:00+00', '2026-01-02 08:20:00+00'),
-    ('d0000000-0000-0000-0000-000000000003', 'a0000000-0000-0000-0000-000000000002', 'Region Nord EMS', 'Emil EMS Dispatcher', 'dispatcher', NULL, '2026-01-02 08:25:00+00', '2026-01-02 08:25:00+00'),
-    ('d0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005', 'Skagen Independent Rescue', 'Sofie Skagen Dispatcher', 'dispatcher', NULL, '2026-01-02 08:30:00+00', '2026-01-02 08:30:00+00'),
-    ('e0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000002', 'Region Nord EMS', 'Freja Paramedic', 'responder', NULL, '2026-01-02 08:35:00+00', '2026-01-02 08:35:00+00'),
-    ('e0000000-0000-0000-0000-000000000003', 'a0000000-0000-0000-0000-000000000001', 'Fire Aalborg', 'Lucas Firefighter', 'responder', NULL, '2026-01-02 08:40:00+00', '2026-01-02 08:40:00+00'),
-    ('e0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000003', 'North Jutland Police', 'Nora Retired Officer', 'responder', '2026-02-01 12:00:00+00', '2026-01-02 08:45:00+00', '2026-02-01 12:00:00+00')
+INSERT INTO users (id, agency_id, name, role, archived_at_utc, created_at_utc, updated_at_utc) VALUES
+    ('d0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 'Dana Dispatcher', 'dispatcher', NULL, '2026-01-02 08:00:00+00', '2026-01-02 08:00:00+00'),
+    ('e0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000002', 'Oliver Responder', 'responder', NULL, '2026-01-02 08:05:00+00', '2026-01-02 08:05:00+00'),
+    ('f0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 'Casey Calltaker', 'call_taker', NULL, '2026-01-02 08:10:00+00', '2026-01-02 08:10:00+00'),
+    ('c0000000-0000-0000-0000-000000000010', 'a0000000-0000-0000-0000-000000000001', 'Sam Site Administrator', 'site_administrator', NULL, '2026-01-02 08:15:00+00', '2026-01-02 08:15:00+00'),
+    ('d0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000004', 'Morgan Dispatcher', 'dispatcher', NULL, '2026-01-02 08:20:00+00', '2026-01-02 08:20:00+00'),
+    ('d0000000-0000-0000-0000-000000000003', 'a0000000-0000-0000-0000-000000000002', 'Emil EMS Dispatcher', 'dispatcher', NULL, '2026-01-02 08:25:00+00', '2026-01-02 08:25:00+00'),
+    ('d0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005', 'Sofie Skagen Dispatcher', 'dispatcher', NULL, '2026-01-02 08:30:00+00', '2026-01-02 08:30:00+00'),
+    ('e0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000002', 'Freja Paramedic', 'responder', NULL, '2026-01-02 08:35:00+00', '2026-01-02 08:35:00+00'),
+    ('e0000000-0000-0000-0000-000000000003', 'a0000000-0000-0000-0000-000000000001', 'Lucas Firefighter', 'responder', NULL, '2026-01-02 08:40:00+00', '2026-01-02 08:40:00+00'),
+    ('e0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000003', 'Nora Retired Officer', 'responder', '2026-02-01 12:00:00+00', '2026-01-02 08:45:00+00', '2026-02-01 12:00:00+00')
 ON CONFLICT (id) DO UPDATE SET
     agency_id = EXCLUDED.agency_id,
-    agency_name = EXCLUDED.agency_name,
     name = EXCLUDED.name,
     role = EXCLUDED.role,
     archived_at_utc = EXCLUDED.archived_at_utc,
@@ -365,20 +382,19 @@ ON CONFLICT (resource_id) DO UPDATE SET
 -- unmanned and two out of service. Each manned resource needs its own responder, because one user
 -- can staff only one terminal (resources_one_manned_terminal_per_user_idx). These responders have no
 -- Keycloak login: they only crew the vehicles.
-INSERT INTO users (id, agency_id, agency_name, name, role, archived_at_utc, created_at_utc, updated_at_utc) VALUES
-    ('e0000000-0000-0000-0000-000000000010', 'a0000000-0000-0000-0000-000000000001', 'Fire Aalborg', 'Mads Firefighter', 'responder', NULL, '2026-01-04 08:00:00+00', '2026-01-04 08:00:00+00'),
-    ('e0000000-0000-0000-0000-000000000011', 'a0000000-0000-0000-0000-000000000001', 'Fire Aalborg', 'Ida Firefighter', 'responder', NULL, '2026-01-04 08:01:00+00', '2026-01-04 08:01:00+00'),
-    ('e0000000-0000-0000-0000-000000000012', 'a0000000-0000-0000-0000-000000000001', 'Fire Aalborg', 'Jonas Firefighter', 'responder', NULL, '2026-01-04 08:02:00+00', '2026-01-04 08:02:00+00'),
-    ('e0000000-0000-0000-0000-000000000013', 'a0000000-0000-0000-0000-000000000001', 'Fire Aalborg', 'Clara Hazmat Technician', 'responder', NULL, '2026-01-04 08:03:00+00', '2026-01-04 08:03:00+00'),
-    ('e0000000-0000-0000-0000-000000000014', 'a0000000-0000-0000-0000-000000000001', 'Fire Aalborg', 'Victor Station Officer', 'responder', NULL, '2026-01-04 08:04:00+00', '2026-01-04 08:04:00+00'),
-    ('e0000000-0000-0000-0000-000000000015', 'a0000000-0000-0000-0000-000000000002', 'Region Nord EMS', 'Astrid Paramedic', 'responder', NULL, '2026-01-04 08:05:00+00', '2026-01-04 08:05:00+00'),
-    ('e0000000-0000-0000-0000-000000000016', 'a0000000-0000-0000-0000-000000000002', 'Region Nord EMS', 'William Paramedic', 'responder', NULL, '2026-01-04 08:06:00+00', '2026-01-04 08:06:00+00'),
-    ('e0000000-0000-0000-0000-000000000017', 'a0000000-0000-0000-0000-000000000002', 'Region Nord EMS', 'Karla Emergency Doctor', 'responder', NULL, '2026-01-04 08:07:00+00', '2026-01-04 08:07:00+00'),
-    ('e0000000-0000-0000-0000-000000000018', 'a0000000-0000-0000-0000-000000000002', 'Region Nord EMS', 'Oscar EMT', 'responder', NULL, '2026-01-04 08:08:00+00', '2026-01-04 08:08:00+00'),
-    ('e0000000-0000-0000-0000-000000000019', 'a0000000-0000-0000-0000-000000000003', 'North Jutland Police', 'Sara Police Officer', 'responder', NULL, '2026-01-04 08:09:00+00', '2026-01-04 08:09:00+00')
+INSERT INTO users (id, agency_id, name, role, archived_at_utc, created_at_utc, updated_at_utc) VALUES
+    ('e0000000-0000-0000-0000-000000000010', 'a0000000-0000-0000-0000-000000000001', 'Mads Firefighter', 'responder', NULL, '2026-01-04 08:00:00+00', '2026-01-04 08:00:00+00'),
+    ('e0000000-0000-0000-0000-000000000011', 'a0000000-0000-0000-0000-000000000001', 'Ida Firefighter', 'responder', NULL, '2026-01-04 08:01:00+00', '2026-01-04 08:01:00+00'),
+    ('e0000000-0000-0000-0000-000000000012', 'a0000000-0000-0000-0000-000000000001', 'Jonas Firefighter', 'responder', NULL, '2026-01-04 08:02:00+00', '2026-01-04 08:02:00+00'),
+    ('e0000000-0000-0000-0000-000000000013', 'a0000000-0000-0000-0000-000000000001', 'Clara Hazmat Technician', 'responder', NULL, '2026-01-04 08:03:00+00', '2026-01-04 08:03:00+00'),
+    ('e0000000-0000-0000-0000-000000000014', 'a0000000-0000-0000-0000-000000000001', 'Victor Station Officer', 'responder', NULL, '2026-01-04 08:04:00+00', '2026-01-04 08:04:00+00'),
+    ('e0000000-0000-0000-0000-000000000015', 'a0000000-0000-0000-0000-000000000002', 'Astrid Paramedic', 'responder', NULL, '2026-01-04 08:05:00+00', '2026-01-04 08:05:00+00'),
+    ('e0000000-0000-0000-0000-000000000016', 'a0000000-0000-0000-0000-000000000002', 'William Paramedic', 'responder', NULL, '2026-01-04 08:06:00+00', '2026-01-04 08:06:00+00'),
+    ('e0000000-0000-0000-0000-000000000017', 'a0000000-0000-0000-0000-000000000002', 'Karla Emergency Doctor', 'responder', NULL, '2026-01-04 08:07:00+00', '2026-01-04 08:07:00+00'),
+    ('e0000000-0000-0000-0000-000000000018', 'a0000000-0000-0000-0000-000000000002', 'Oscar EMT', 'responder', NULL, '2026-01-04 08:08:00+00', '2026-01-04 08:08:00+00'),
+    ('e0000000-0000-0000-0000-000000000019', 'a0000000-0000-0000-0000-000000000003', 'Sara Police Officer', 'responder', NULL, '2026-01-04 08:09:00+00', '2026-01-04 08:09:00+00')
 ON CONFLICT (id) DO UPDATE SET
     agency_id = EXCLUDED.agency_id,
-    agency_name = EXCLUDED.agency_name,
     name = EXCLUDED.name,
     role = EXCLUDED.role,
     archived_at_utc = EXCLUDED.archived_at_utc,

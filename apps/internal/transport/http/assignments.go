@@ -58,6 +58,9 @@ func (h AssignmentHandler) getAssignment(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	assignment, err := h.repo.GetAssignment(ctx, id)
+	if err == nil {
+		err = requireIncidentVisible(ctx, h.repo, assignment.IncidentID)
+	}
 	if err != nil {
 		status, err := mapError(err)
 		writeError(w, status, err)
@@ -110,6 +113,11 @@ func (h AssignmentHandler) listIncidentAssignments(w http.ResponseWriter, r *htt
 	_, resourceID, agencyID, statuses, err := assignmentListCommand(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := requireIncidentVisible(r.Context(), h.repo, id); err != nil {
+		status, err := mapError(err)
+		writeError(w, status, err)
 		return
 	}
 	h.writeAssignments(w, r, &id, resourceID, agencyID, statuses)

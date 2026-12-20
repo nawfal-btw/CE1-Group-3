@@ -43,6 +43,26 @@ values are both accepted for multi-value filters, such as
 }
 ```
 
+`agencyType` is one of `fire`, `ems`, `police`, `rescue`, `dispatch`; any other value is `400`.
+
+### Audit event
+
+One recorded change (FR-4.4). `changes` lists the touched fields as `{ "field": { "from": ..., "to": ... } }`;
+`from` is `null` for a creation. `actorUserId`/`actorName` are `null` when the actor is unknown.
+
+```json
+{
+  "id": 42,
+  "entityType": "incident | assignment | resource | operator | agency",
+  "entityId": "uuid",
+  "actorUserId": "uuid or null",
+  "actorName": "string or null",
+  "action": "created | edited | in_progress | resolved | cancelled | closed | requested | accepted | rejected | completed | freed | manned | unmanned | archived | restored",
+  "changes": { "priority": { "from": "medium", "to": "high" } },
+  "occurredAtUtc": "RFC3339 timestamp"
+}
+```
+
 ### Operator
 
 ```json
@@ -227,6 +247,14 @@ optional: when omitted or empty, the type's `defaultPriority` is stored.
 
 Response `201`: `Incident`.
 
+### Incident visibility
+
+`GET /ops/incidents/{incidentID}`, `GET /ops/incidents/{incidentID}/assignments`,
+`GET /ops/incidents/{incidentID}/history` and `GET /ops/assignments/{assignmentId}` answer only users
+who take part in the incident: its owner, its creator, and responders who accepted one of its
+assignments or man a resource requested for it. For anyone else the response is `404`, the same as
+for an unknown incident, so the API does not reveal whether an incident exists.
+
 ### `GET /ops/incidents/{incidentID}`
 
 `incidentID` must be a UUID. Response `200`: `Incident`.
@@ -265,6 +293,15 @@ Allowed public actions are `resolve`, `cancel`, and `close`. `start` is internal
 acceptance and is rejected if supplied by a client.
 
 Response `200`: `Incident`.
+
+### `GET /ops/incidents/{incidentID}/history`
+
+`incidentID` must be a UUID. Returns the changes of the incident and of all its assignments, oldest
+first. Only users who take part in the incident may read it: its owner, its creator, and responders
+who accepted one of its assignments or man a resource requested for it. For anyone else, and for an
+unknown incident, the response is `404`, so the endpoint does not reveal whether an incident exists.
+
+Response `200`: `{ "events": [AuditEvent] }`.
 
 ## Assignments
 
@@ -367,6 +404,13 @@ All properties are optional.
 ```
 
 Response `200`: `Agency`.
+
+### `GET /site-admin/agency/history`
+
+Changes to the administrator's own agency profile, its resources (including manning) and its
+operators, oldest first.
+
+Response `200`: `{ "events": [AuditEvent] }`.
 
 ### `GET /site-admin/agency/resources`
 

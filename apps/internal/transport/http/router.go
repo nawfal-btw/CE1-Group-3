@@ -102,6 +102,7 @@ func operationRoutes(mux *http.ServeMux, h Handler) {
 
 	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentId}", h.incidentHandler.getIncident)
 	mux.HandleFunc("PATCH /api/v1/ops/incidents/{incidentId}", h.incidentHandler.patchIncident)
+	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentId}/history", h.incidentHandler.getIncidentHistory)
 	mux.HandleFunc("GET /api/v1/ops/incidents/{incidentId}/stream", h.incidentHandler.streamAssignedIncident)
 
 	mux.HandleFunc("POST /api/v1/ops/incidents/{incidentId}/transition", h.incidentHandler.transitionIncident)
@@ -134,6 +135,7 @@ func siteAdminRoutes(mux *http.ServeMux, h Handler) {
 	// The singular /agency represents the site administrator's own agency.
 	mux.HandleFunc("GET /api/v1/site-admin/agency", h.siteAdminHandler.getAgencyProfile)
 	mux.HandleFunc("PATCH /api/v1/site-admin/agency", h.siteAdminHandler.patchAgencyProfile)
+	mux.HandleFunc("GET /api/v1/site-admin/agency/history", h.siteAdminHandler.getAgencyHistory)
 
 	// Agency resources
 	mux.HandleFunc("GET /api/v1/site-admin/agency/resources", h.siteAdminHandler.listResources)

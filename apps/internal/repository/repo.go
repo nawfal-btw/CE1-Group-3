@@ -38,7 +38,12 @@ func NewRepository(orm *gorm.DB, logger *slog.Logger, tracer trace.Tracer) *Repo
 	return &Repo{orm: orm, logger: logger.With("layer", "repository", "component", "postgres"), tracer: tracer}
 }
 
+// WithinTransaction runs operation in a transaction. If ctx already carries one, operation
+// joins it, so a repository method can be atomic both alone and inside a service transaction.
 func (s *Repo) WithinTransaction(ctx context.Context, operation func(context.Context) error) error {
+	if _, ok := ctx.Value(transactionContextKey{}).(*gorm.DB); ok {
+		return operation(ctx)
+	}
 	database := s.orm.WithContext(ctx)
 	return database.Transaction(func(tx *gorm.DB) error {
 		transactionContext := context.WithValue(ctx, transactionContextKey{}, tx)

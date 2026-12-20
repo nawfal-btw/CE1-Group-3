@@ -35,9 +35,11 @@ func (s *Repo) GetUser(ctx context.Context, id uuid.UUID) (_ *User, err error) {
 	defer span.End()
 
 	var row userRow
-	err = s.orm.WithContext(ctx).Table("users").
-		Select("id, name, role, agency_id, agency_name").
-		Take(&row, "id = ?", id).Error
+	// agency_name is read from agencies, so a renamed agency shows its new name everywhere.
+	err = s.orm.WithContext(ctx).Table("users AS u").
+		Select("u.id, u.name, u.role, u.agency_id, a.name AS agency_name").
+		Joins("JOIN agencies AS a ON a.id = u.agency_id").
+		Take(&row, "u.id = ?", id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrNotFound
 	}
@@ -52,9 +54,8 @@ func (s *Repo) GetDispatcherDirectoryEntry(ctx context.Context, id uuid.UUID) (_
 	ctx, span := s.tracer.Start(ctx, "repository.get_dispatcher_directory_entry")
 	defer span.End()
 	var entry DispatcherDirectoryEntry
-	err = s.orm.WithContext(ctx).Table("users").
-		Select("id, name, agency_id, agency_name").
-		Where("id = ? AND role = ? AND archived_at_utc IS NULL", id, "dispatcher").
+	err = dispatcherDirectoryQuery(s.orm.WithContext(ctx)).
+		Where("u.id = ?", id).
 		Take(&entry).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrNotFound
@@ -63,4 +64,10 @@ func (s *Repo) GetDispatcherDirectoryEntry(ctx context.Context, id uuid.UUID) (_
 		return nil, err
 	}
 	return &entry, nil
+}
+
+func dispatcherDirectoryQuery(db *gorm.DB) *gorm.DB {
+	return db.Table("users AS u").Select("u.id, u.name, u.agency_id, a.name AS agency_name").
+		Joins("JOIN agencies AS a ON a.id = u.agency_id").
+		Where("u.role = ? AND u.archived_at_utc IS NULL", "dispatcher")
 }

@@ -112,13 +112,45 @@ func (h IncidentHandler) getIncident(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	incidentResponse, err := h.repo.GetIncident(ctx, id)
+	var incidentResponse *repository.Incident
+	err = requireIncidentVisible(ctx, h.repo, id)
+	if err == nil {
+		incidentResponse, err = h.repo.GetIncident(ctx, id)
+	}
 	if err != nil {
 		status, err := mapError(err)
 		writeError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, incidentResponse)
+}
+
+// getIncidentHistory returns who changed what and when on one incident and its assignments
+// (FR-4.4). Only users who take part in the incident may read it (FR-2.2): its owner, its
+// creator and its responders. Everyone else gets 404, so the endpoint does not reveal whether
+// an incident exists.
+func (h IncidentHandler) getIncidentHistory(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	id, err := pathUUID(r, "incidentId")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	err = requireIncidentVisible(ctx, h.repo, id)
+	var events []*repository.AuditEvent
+	if err == nil {
+		events, err = h.repo.ListIncidentAuditEvents(ctx, id)
+	}
+	if err != nil {
+		status, err := mapError(err)
+		writeError(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, auditEventsResponse{Events: events})
+}
+
+type auditEventsResponse struct {
+	Events []*repository.AuditEvent `json:"events"`
 }
 
 func (h IncidentHandler) listOwnedIncidents(w http.ResponseWriter, r *http.Request) {

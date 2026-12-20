@@ -57,12 +57,26 @@ func (s *Repo) PatchSiteAgency(ctx context.Context, id uuid.UUID, name, descript
 		}
 		updates["agency_type"] = *agencyType.Value
 	}
-	result := dbFromContext(ctx, s.orm).WithContext(ctx).Table("agencies").Where("id = ?", id).Updates(updates)
-	if result.Error != nil {
-		return nil, result.Error
-	}
-	if result.RowsAffected == 0 {
-		return nil, ErrNotFound
+	err = s.WithinTransaction(ctx, func(ctx context.Context) error {
+		before, err := s.GetSiteAgency(ctx, id)
+		if err != nil {
+			return err
+		}
+		db := dbFromContext(ctx, s.orm).WithContext(ctx)
+		if err := db.Table("agencies").Where("id = ?", id).Updates(updates).Error; err != nil {
+			return err
+		}
+		old := map[string]any{"name": before.Name, "description": before.Description, "agency_type": before.AgencyType}
+		changes := map[string]any{}
+		for column, value := range updates {
+			if previous, tracked := old[column]; tracked {
+				changes[column] = change(previous, value)
+			}
+		}
+		return recordAudit(ctx, db, auditEntry{EntityType: "agency", EntityID: id, AgencyID: &id, Action: "edited", Changes: changes})
+	})
+	if err != nil {
+		return nil, err
 	}
 	return s.GetSiteAgency(ctx, id)
 }

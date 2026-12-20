@@ -83,6 +83,24 @@ func (h SiteAdminHandler) getAgencyProfile(w http.ResponseWriter, r *http.Reques
 	}
 	writeJSON(w, http.StatusOK, agency)
 }
+
+// getAgencyHistory returns the change history of the site administrator's own agency:
+// profile, resources (including manning) and operators.
+func (h SiteAdminHandler) getAgencyHistory(w http.ResponseWriter, r *http.Request) {
+	user, err := h.siteAdmin(r)
+	if err != nil {
+		status, err := mapError(err)
+		writeError(w, status, err)
+		return
+	}
+	events, err := h.repo.ListAgencyAuditEvents(r.Context(), user.AgencyID)
+	if err != nil {
+		status, err := mapError(err)
+		writeError(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, auditEventsResponse{Events: events})
+}
 func (h SiteAdminHandler) patchAgencyProfile(w http.ResponseWriter, r *http.Request) {
 	request, err := decodeJSON[patchAgencyRequest](r)
 	if err != nil {

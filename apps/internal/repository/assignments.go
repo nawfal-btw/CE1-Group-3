@@ -130,7 +130,10 @@ func (s *Repo) RequestAssignment(ctx context.Context, request *RequestAssignment
 		if update.RowsAffected != 1 {
 			return ErrInvalid
 		}
-		return tx.Clauses(clause.Returning{}).Create(&row).Error
+		if err := tx.Clauses(clause.Returning{}).Create(&row).Error; err != nil {
+			return err
+		}
+		return recordAudit(ctx, tx, auditEntry{EntityType: "assignment", EntityID: row.ID, IncidentID: &row.IncidentID, Action: "requested", Changes: map[string]any{"status": change(nil, "requested"), "resource_id": change(nil, row.ResourceID)}})
 	})
 	if err != nil {
 		return nil, err
@@ -201,6 +204,15 @@ func lockAssignment(query *gorm.DB) (*assignmentRow, error) {
 func (s *Repo) SaveAssignmentTransition(ctx context.Context, updated *Assignment) error {
 	db := dbFromContext(ctx, s.orm).WithContext(ctx)
 	updatedRow := assignmentToRow(updated)
+	var before []string
+	if err := db.Table("assignments").Where("id = ?", updated.ID).Pluck("status", &before).Error; err != nil {
+		return err
+	}
+	if len(before) == 1 && before[0] != updated.Status {
+		if err := recordAudit(ctx, db, auditEntry{EntityType: "assignment", EntityID: updated.ID, IncidentID: &updated.IncidentID, Action: updated.Status, Changes: map[string]any{"status": change(before[0], updated.Status)}}); err != nil {
+			return err
+		}
+	}
 	if err := db.Model(&assignmentRow{}).Where("id = ?", updated.ID).Select("status", "accepted_by_user_id", "accepted_at_utc", "rejected_by_user_id", "rejected_at_utc", "cancelled_by_user_id", "cancelled_at_utc", "completed_by_user_id", "completed_at_utc", "freed_by_user_id", "freed_at_utc").Updates(updatedRow).Error; err != nil {
 		return err
 	}

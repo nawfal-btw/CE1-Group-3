@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -95,8 +96,21 @@ func pathUUID(r *http.Request, name string) (uuid.UUID, error) {
 }
 
 // isInvalidValue reports database errors caused by bad client values: a foreign key
-// violation (23503, e.g. an unknown type code) or an invalid enum value (22P02).
+// violation (23503, e.g. an unknown type code), an invalid enum value (22P02) or a CHECK
+// violation (23514, e.g. an unknown agency type).
 func isInvalidValue(err error) bool {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && (pgErr.Code == "23503" || pgErr.Code == "22P02")
+	return errors.As(err, &pgErr) && (pgErr.Code == "23503" || pgErr.Code == "22P02" || pgErr.Code == "23514")
+}
+
+// requireIncidentVisible allows a request about an incident only for users who take part in it
+// (FR-2.2): its owner, its creator and its responders (see Repo.IncidentVisibleTo). Anyone else
+// gets ErrNotFound (404), the same as for an unknown incident, so the API does not reveal
+// whether an incident exists.
+func requireIncidentVisible(ctx context.Context, repo *repository.Repo, incidentID uuid.UUID) error {
+	visible, err := repo.IncidentVisibleTo(ctx, incidentID, support.IdentityFromContext(ctx).SubjectID)
+	if err == nil && !visible {
+		return repository.ErrNotFound
+	}
+	return err
 }

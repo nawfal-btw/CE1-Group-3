@@ -130,7 +130,10 @@ func (s *Repo) SetResourceManning(ctx context.Context, id, agencyID, userID uuid
 		if !matchesTerminalSecret(row.TerminalSecret, terminalSecret) {
 			return support.ErrUnauthorized
 		}
-		return tx.Model(&resourceRow{}).Where("id = ?", uuid.UUID(id)).Updates(map[string]any{"manned_by_user_id": userID, "updated_at_utc": time.Now().UTC()}).Error
+		if err := tx.Model(&resourceRow{}).Where("id = ?", uuid.UUID(id)).Updates(map[string]any{"manned_by_user_id": userID, "updated_at_utc": time.Now().UTC()}).Error; err != nil {
+			return err
+		}
+		return recordAudit(ctx, tx, auditEntry{EntityType: "resource", EntityID: id, AgencyID: &agencyID, Action: "manned", Changes: map[string]any{"manned_by_user_id": change(row.MannedByUserID, userID)}})
 	})
 	if err != nil {
 		return nil, err
@@ -151,7 +154,10 @@ func (s *Repo) ClearResourceManning(ctx context.Context, id, agencyID, userID uu
 		if !matchesTerminalSecret(row.TerminalSecret, terminalSecret) {
 			return support.ErrUnauthorized
 		}
-		return tx.Model(&resourceRow{}).Where("id = ?", uuid.UUID(id)).Updates(map[string]any{"manned_by_user_id": nil, "updated_at_utc": time.Now().UTC()}).Error
+		if err := tx.Model(&resourceRow{}).Where("id = ?", uuid.UUID(id)).Updates(map[string]any{"manned_by_user_id": nil, "updated_at_utc": time.Now().UTC()}).Error; err != nil {
+			return err
+		}
+		return recordAudit(ctx, tx, auditEntry{EntityType: "resource", EntityID: id, AgencyID: &agencyID, Action: "unmanned", Changes: map[string]any{"manned_by_user_id": change(row.MannedByUserID, nil)}})
 	})
 	if err != nil {
 		return nil, err
@@ -213,7 +219,15 @@ func (s *Repo) CreateSiteResource(ctx context.Context, agencyID uuid.UUID, displ
 		return nil, err
 	}
 	row := resourceRow{ID: uuid.New(), AgencyID: agencyID, DisplayName: displayName, CanonicalType: canonicalType, IsAvailable: true, IsOperational: isOperational, Attributes: attributes}
-	if err = dbFromContext(ctx, s.orm).WithContext(ctx).Create(&row).Error; err != nil {
+	err = s.WithinTransaction(ctx, func(ctx context.Context) error {
+		db := dbFromContext(ctx, s.orm).WithContext(ctx)
+		if err := db.Create(&row).Error; err != nil {
+			return err
+		}
+		return recordAudit(ctx, db, auditEntry{EntityType: "resource", EntityID: row.ID, AgencyID: &agencyID, Action: "created", Changes: map[string]any{
+			"display_name": change(nil, displayName), "canonical_type": change(nil, canonicalType), "is_operational": change(nil, isOperational)}})
+	})
+	if err != nil {
 		return nil, err
 	}
 	return s.GetSiteResource(ctx, uuid.UUID(row.ID), agencyID)
@@ -255,7 +269,21 @@ func (s *Repo) PatchSiteResource(ctx context.Context, id uuid.UUID, agencyID uui
 		}
 		updates["attributes"] = attributes.Value
 	}
-	if err = dbFromContext(ctx, s.orm).WithContext(ctx).Table("resources").Where("id = ? AND agency_id = ?", uuid.UUID(id), agencyID).Updates(updates).Error; err != nil {
+	before := map[string]any{"display_name": row.DisplayName, "canonical_type": row.CanonicalType, "is_operational": row.IsOperational, "attributes": row.Attributes}
+	changes := map[string]any{}
+	for column, value := range updates {
+		if old, tracked := before[column]; tracked {
+			changes[column] = change(old, value)
+		}
+	}
+	err = s.WithinTransaction(ctx, func(ctx context.Context) error {
+		db := dbFromContext(ctx, s.orm).WithContext(ctx)
+		if err := db.Table("resources").Where("id = ? AND agency_id = ?", uuid.UUID(id), agencyID).Updates(updates).Error; err != nil {
+			return err
+		}
+		return recordAudit(ctx, db, auditEntry{EntityType: "resource", EntityID: id, AgencyID: &agencyID, Action: "edited", Changes: changes})
+	})
+	if err != nil {
 		return nil, err
 	}
 	return s.GetSiteResource(ctx, id, agencyID)
@@ -270,12 +298,19 @@ func (s *Repo) SetSiteResourceArchived(ctx context.Context, id uuid.UUID, agency
 	} else {
 		updates["archived_at_utc"] = nil
 	}
-	result := dbFromContext(ctx, s.orm).WithContext(ctx).Table("resources").Where("id = ? AND agency_id = ?", uuid.UUID(id), agencyID).Updates(updates)
-	if result.Error != nil {
-		return nil, result.Error
-	}
-	if result.RowsAffected == 0 {
-		return nil, ErrNotFound
+	err := s.WithinTransaction(ctx, func(ctx context.Context) error {
+		db := dbFromContext(ctx, s.orm).WithContext(ctx)
+		result := db.Table("resources").Where("id = ? AND agency_id = ?", uuid.UUID(id), agencyID).Updates(updates)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return recordAudit(ctx, db, auditEntry{EntityType: "resource", EntityID: id, AgencyID: &agencyID, Action: archiveAction(archived), Changes: map[string]any{"archived": change(!archived, archived)}})
+	})
+	if err != nil {
+		return nil, err
 	}
 	return s.GetSiteResource(ctx, id, agencyID)
 }
@@ -346,3 +381,10 @@ func validateSiteResource(displayName, canonicalType string, attributes json.Raw
 	return nil
 }
 func (resourceRow) TableName() string { return "resources" }
+
+func archiveAction(archived bool) string {
+	if archived {
+		return "archived"
+	}
+	return "restored"
+}

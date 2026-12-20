@@ -54,7 +54,7 @@ Table agencies {
   id             uuid        [pk]
   name           text        [not null]
   description    text
-  agency_type    text        [not null, note: "e.g. 'fire', 'ems', 'police'"]
+  agency_type    text        [not null, note: "'fire' | 'ems' | 'police' | 'rescue' | 'dispatch' (CHECK). Same values as resource_types.agency_type, plus 'dispatch' (the call centre owns no resources)"]
   created_at_utc timestamptz [not null, default: `now()`]
   updated_at_utc timestamptz [not null, default: `now()`]
 
@@ -64,7 +64,6 @@ Table agencies {
 Table users {
   id              uuid        [pk, note: 'Same id as the user in Keycloak']
   agency_id       uuid        [not null]
-  agency_name     text        [not null]
   name            text        [not null]
   role            text        [not null, note: "'dispatcher' | 'responder' | 'call_taker' | 'site_administrator' (CHECK)"]
   archived_at_utc timestamptz [note: 'NULL = active']
@@ -78,6 +77,7 @@ Table users {
   Note: '''
   Everyone who works with the application: call takers, dispatchers, responders and site administrators.
   Login and passwords live in Keycloak; this table holds what the app needs, above all agency_id and role.
+  The agency name is not copied here: it is read from agencies with a join, so a rename shows everywhere.
   '''
 }
 
@@ -242,6 +242,34 @@ Table assignments {
 }
 
 // -----------------------------------------------------
+// HISTORY (FR-4.4)
+// -----------------------------------------------------
+
+Table audit_events {
+  id              bigint      [pk, increment, note: 'GENERATED ALWAYS AS IDENTITY']
+  entity_type     text        [not null, note: "'incident' | 'assignment' | 'resource' | 'operator' | 'agency' (CHECK)"]
+  entity_id       uuid        [not null, note: 'Row that changed (polymorphic: no FK)']
+  incident_id     uuid        [note: 'Set for incident and assignment events']
+  agency_id       uuid        [note: 'Set for resource, operator and agency events']
+  actor_user_id   uuid        [note: 'Who made the change; NULL when unknown']
+  action          text        [not null, note: "e.g. 'created', 'edited', 'resolved', 'accepted', 'manned', 'archived'"]
+  changes         jsonb       [not null, default: '{}', note: '{"field": {"from": old, "to": new}}']
+  occurred_at_utc timestamptz [not null, default: `now()`]
+
+  indexes {
+    (incident_id, occurred_at_utc) [note: 'Partial: WHERE incident_id IS NOT NULL']
+    (agency_id, occurred_at_utc) [note: 'Partial: WHERE agency_id IS NOT NULL']
+  }
+
+  Note: '''
+  Append-only history of every change made through the API. Rows are only inserted, never updated or deleted.
+  The repository writes the row in the same transaction as the change, so a change never exists without its history.
+  Read with GET /ops/incidents/{id}/history and GET /site-admin/agency/history.
+  The who/when columns of assignments stay: they answer day-to-day queries fast; this table serves analysis.
+  '''
+}
+
+// -----------------------------------------------------
 // RELATIONSHIPS
 // -----------------------------------------------------
 
@@ -274,9 +302,17 @@ Ref: assignments.cancelled_by_user_id > users.id
 Ref: assignments.completed_by_user_id > users.id
 Ref: assignments.freed_by_user_id > users.id
 
+// History
+Ref: audit_events.incident_id > incidents.id
+Ref: audit_events.agency_id > agencies.id
+Ref: audit_events.actor_user_id > users.id
+
 // -----------------------------------------------------
 // DIAGRAM VIEWS
 // -----------------------------------------------------
+
+// "Complete Model" is the general map: in dbdiagram, show it with "Keys only".
+// The other three follow the three flows of the system, with all columns.
 
 DiagramView "Complete Model" {
   Tables {
@@ -284,14 +320,7 @@ DiagramView "Complete Model" {
   }
 }
 
-DiagramView "People & Agencies" {
-  Tables {
-    users
-    agencies
-  }
-}
-
-DiagramView "Incidents & Types" {
+DiagramView "Incidents" {
   Tables {
     incidents
     incident_types
@@ -300,21 +329,22 @@ DiagramView "Incidents & Types" {
   }
 }
 
-DiagramView "Assignments & Resources" {
+DiagramView "Assignments" {
   Tables {
     assignments
     incidents
     resources
-    resource_types
-    resource_locations
-    agencies
     users
+    audit_events
   }
 }
 
-DiagramView "Catalogues" {
+DiagramView "Resources & People" {
   Tables {
-    incident_types
+    resources
     resource_types
+    resource_locations
+    users
+    agencies
   }
 }

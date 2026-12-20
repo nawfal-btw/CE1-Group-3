@@ -116,7 +116,15 @@ func (s *Repo) CreateIncident(ctx context.Context, createIncidentDom *CreateInci
 	incidentDom := &Incident{ID: uuid.New(), OwnerUserID: createIncidentDom.OwnerUserID, OwnerAgencyID: createIncidentDom.OwnerAgencyID, CreatedByUserID: createIncidentDom.CreatedByUserID, Status: "open", Type: createIncidentDom.Type, Priority: createIncidentDom.Priority, Description: createIncidentDom.Description, Location: createIncidentDom.Location, Version: 1}
 
 	row := incidentToRow(incidentDom)
-	if err = s.orm.WithContext(ctx).Create(&row).Error; err != nil {
+	err = s.WithinTransaction(ctx, func(ctx context.Context) error {
+		db := dbFromContext(ctx, s.orm).WithContext(ctx)
+		if err := db.Create(&row).Error; err != nil {
+			return err
+		}
+		return recordAudit(ctx, db, auditEntry{EntityType: "incident", EntityID: row.ID, IncidentID: &row.ID, Action: "created", Changes: map[string]any{
+			"status": change(nil, row.Status), "incident_type": change(nil, row.IncidentType), "priority": change(nil, row.Priority), "owner_user_id": change(nil, row.OwnerUserID)}})
+	})
+	if err != nil {
 		s.logger.ErrorContext(ctx, "incident insert failed", "error", err)
 	}
 	incidentDom = rowToIncident(row)
@@ -156,6 +164,17 @@ func (s *Repo) PatchIncident(ctx context.Context, patch *PatchIncident, options 
 			updates["location_description"] = patchColumnValue(patch.Location.LocationDescription)
 		}
 		if err := tx.Model(&incidentRow{}).Where("id = ?", row.ID).Updates(updates).Error; err != nil {
+			return err
+		}
+		before := map[string]any{"incident_type": row.IncidentType, "priority": row.Priority, "description": row.Description, "latitude": row.Latitude,
+			"longitude": row.Longitude, "address": row.Address, "location_description": row.LocationDescription}
+		changes := map[string]any{}
+		for column, value := range updates {
+			if old, tracked := before[column]; tracked {
+				changes[column] = change(old, value)
+			}
+		}
+		if err := recordAudit(ctx, tx, auditEntry{EntityType: "incident", EntityID: row.ID, IncidentID: &row.ID, Action: "edited", Changes: changes}); err != nil {
 			return err
 		}
 		result = rowToIncident(row)
@@ -208,22 +227,38 @@ func (s *Repo) LockIncident(ctx context.Context, id uuid.UUID) (*Incident, error
 
 func (s *Repo) SaveIncidentTransition(ctx context.Context, incident *Incident, actorUserID uuid.UUID, releaseAssignments bool) error {
 	db := dbFromContext(ctx, s.orm).WithContext(ctx)
+	var before []string
+	if err := db.Table("incidents").Where("id = ?", incident.ID).Pluck("status", &before).Error; err != nil {
+		return err
+	}
 	if err := db.Model(&incidentRow{}).Where("id = ?", incident.ID).Select("status", "updated_at_utc", "resolved_at_utc", "cancelled_at_utc", "closed_at_utc", "version").Updates(incidentToRow(incident)).Error; err != nil {
 		return err
 	}
+	if len(before) == 1 && before[0] != incident.Status {
+		if err := recordAudit(ctx, db, auditEntry{EntityType: "incident", EntityID: incident.ID, IncidentID: &incident.ID, Action: incident.Status, Changes: map[string]any{"status": change(before[0], incident.Status)}}); err != nil {
+			return err
+		}
+	}
 	if releaseAssignments {
-		return releaseActiveAssignments(db, incident.ID, actorUserID)
+		return releaseActiveAssignments(ctx, db, incident.ID, actorUserID)
 	}
 	return nil
 }
 
 // releaseActiveAssignments will cancel requested and accepted assignments once their vertical
 // slice owns those records. It remains in this transaction so lifecycle release is atomic.
-func releaseActiveAssignments(tx *gorm.DB, incidentID uuid.UUID, actorUserID uuid.UUID) error {
+func releaseActiveAssignments(ctx context.Context, tx *gorm.DB, incidentID uuid.UUID, actorUserID uuid.UUID) error {
 	now := time.Now().UTC()
-	var resourceIDs []uuid.UUID
-	if err := tx.Table("assignments").Where("incident_id = ? AND status IN ?", uuid.UUID(incidentID), []string{"requested", "accepted"}).Pluck("resource_id", &resourceIDs).Error; err != nil {
+	var active []assignmentRow
+	if err := tx.Table("assignments").Select("id, resource_id, status").Where("incident_id = ? AND status IN ?", uuid.UUID(incidentID), []string{"requested", "accepted"}).Find(&active).Error; err != nil {
 		return err
+	}
+	resourceIDs := make([]uuid.UUID, len(active))
+	for i, assignment := range active {
+		resourceIDs[i] = assignment.ResourceID
+		if err := recordAudit(ctx, tx, auditEntry{EntityType: "assignment", EntityID: assignment.ID, IncidentID: &incidentID, Action: "freed", Changes: map[string]any{"status": change(assignment.Status, "freed")}}); err != nil {
+			return err
+		}
 	}
 	if err := tx.Table("assignments").Where("incident_id = ? AND status IN ?", uuid.UUID(incidentID), []string{"requested", "accepted"}).Updates(map[string]any{"status": "freed", "freed_by_user_id": actorUserID, "freed_at_utc": now}).Error; err != nil {
 		return err
@@ -275,6 +310,19 @@ func (s *Repo) ListIncidents(ctx context.Context, filter ListIncidentsFilter) ([
 		incidents[i] = rowToIncident(row)
 	}
 	return incidents, nil
+}
+
+// IncidentVisibleTo reports whether the user takes part in the incident, with the same rules
+// as the incident lists: its owner (/owned), its creator (/created), or a responder who accepted
+// one of its assignments or mans a resource requested for it (/assigned and the request queue).
+func (s *Repo) IncidentVisibleTo(ctx context.Context, incidentID, userID uuid.UUID) (bool, error) {
+	var count int64
+	err := dbFromContext(ctx, s.orm).WithContext(ctx).Table("incidents AS i").Where("i.id = ?", incidentID).
+		Where(`i.owner_user_id = ? OR i.created_by_user_id = ? OR EXISTS (
+			SELECT 1 FROM assignments a JOIN resources r ON r.id = a.resource_id
+			WHERE a.incident_id = i.id AND (a.accepted_by_user_id = ? OR r.manned_by_user_id = ?)
+		)`, userID, userID, userID, userID).Count(&count).Error
+	return count > 0, err
 }
 
 func (incidentRow) TableName() string {

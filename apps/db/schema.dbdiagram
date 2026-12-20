@@ -20,6 +20,12 @@
         "y": 330
       },
       {
+        "name": "audit_events",
+        "schemaName": "public",
+        "x": 12,
+        "y": 680
+      },
+      {
         "name": "incidents",
         "schemaName": "public",
         "x": 520,
@@ -81,6 +87,12 @@
           "y": 330
         },
         {
+          "name": "audit_events",
+          "schemaName": "public",
+          "x": 12,
+          "y": 680
+        },
+        {
           "name": "incidents",
           "schemaName": "public",
           "x": 520,
@@ -124,31 +136,7 @@
       "groupCollapseStates": [],
       "linkPaths": []
     },
-    "People & Agencies": {
-      "detailLevel": "All",
-      "relationshipMode": "All",
-      "tablePositions": [
-        {
-          "name": "agencies",
-          "schemaName": "public",
-          "x": 12,
-          "y": 12
-        },
-        {
-          "name": "users",
-          "schemaName": "public",
-          "x": 520,
-          "y": 12
-        }
-      ],
-      "tableGroupCollapseStates": [],
-      "stickyNoteLayouts": [],
-      "referencePaths": [],
-      "elementPositions": [],
-      "groupCollapseStates": [],
-      "linkPaths": []
-    },
-    "Incidents & Types": {
+    "Incidents": {
       "detailLevel": "All",
       "relationshipMode": "All",
       "tablePositions": [
@@ -162,7 +150,7 @@
           "name": "agencies",
           "schemaName": "public",
           "x": 12,
-          "y": 360
+          "y": 330
         },
         {
           "name": "incidents",
@@ -184,7 +172,7 @@
       "groupCollapseStates": [],
       "linkPaths": []
     },
-    "Assignments & Resources": {
+    "Assignments": {
       "detailLevel": "All",
       "relationshipMode": "All",
       "tablePositions": [
@@ -195,10 +183,10 @@
           "y": 12
         },
         {
-          "name": "agencies",
+          "name": "audit_events",
           "schemaName": "public",
           "x": 12,
-          "y": 360
+          "y": 330
         },
         {
           "name": "incidents",
@@ -213,21 +201,9 @@
           "y": 560
         },
         {
-          "name": "resource_locations",
-          "schemaName": "public",
-          "x": 520,
-          "y": 960
-        },
-        {
           "name": "assignments",
           "schemaName": "public",
           "x": 1040,
-          "y": 12
-        },
-        {
-          "name": "resource_types",
-          "schemaName": "public",
-          "x": 1560,
           "y": 12
         }
       ],
@@ -238,20 +214,38 @@
       "groupCollapseStates": [],
       "linkPaths": []
     },
-    "Catalogues": {
+    "Resources & People": {
       "detailLevel": "All",
       "relationshipMode": "All",
       "tablePositions": [
         {
-          "name": "incident_types",
+          "name": "agencies",
           "schemaName": "public",
           "x": 12,
           "y": 12
         },
         {
+          "name": "users",
+          "schemaName": "public",
+          "x": 12,
+          "y": 330
+        },
+        {
+          "name": "resources",
+          "schemaName": "public",
+          "x": 520,
+          "y": 12
+        },
+        {
+          "name": "resource_locations",
+          "schemaName": "public",
+          "x": 520,
+          "y": 420
+        },
+        {
           "name": "resource_types",
           "schemaName": "public",
-          "x": 560,
+          "x": 1040,
           "y": 12
         }
       ],
