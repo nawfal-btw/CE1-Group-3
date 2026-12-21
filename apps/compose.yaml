@@ -5,8 +5,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      # The Docker bridge DNS path is unreliable in this environment while the
-      # host resolver can reach proxy.golang.org for Go module downloads.
       network: host
     ports:
       - "4000:4000"
