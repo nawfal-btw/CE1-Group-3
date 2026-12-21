@@ -182,8 +182,6 @@ func (s *Repo) GetIncident(ctx context.Context, id uuid.UUID) (incident *Inciden
 	var row incidentRow
 	err = dbFromContext(ctx, s.orm).WithContext(ctx).Table("incidents AS i").Select("i.*").Where("i.id = ?", uuid.UUID(id)).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		// Return the domain's error, not GORM's: the layers above must not depend on GORM,
-		// and the transport layer maps ErrNotFound to HTTP 404.
 		s.logger.WarnContext(ctx, "incident not found", "incident_id", id)
 		return nil, ErrNotFound
 	}
@@ -217,8 +215,6 @@ func (s *Repo) SaveIncidentTransition(ctx context.Context, incident *Incident, a
 	return nil
 }
 
-// releaseActiveAssignments will cancel requested and accepted assignments once their vertical
-// slice owns those records. It remains in this transaction so lifecycle release is atomic.
 func releaseActiveAssignments(tx *gorm.DB, incidentID uuid.UUID, actorUserID uuid.UUID) error {
 	now := time.Now().UTC()
 	var resourceIDs []uuid.UUID

@@ -1,5 +1,3 @@
-// This file implements resource persistence with PostgreSQL and GORM. It owns query execution
-// and mapping, while resource availability rules remain in the domain and application layers.
 package repository
 
 import (
@@ -33,7 +31,6 @@ type ResourceCatalogueEntry struct {
 	Location                               *ResourceLocation `json:"location"` // last reported position, nil if none
 }
 
-// MannedResource returns the resource the user is currently manning (a responder's own vehicle).
 func (s *Repo) MannedResource(ctx context.Context, userID uuid.UUID) (*ResourceCatalogueEntry, error) {
 	var row resourceCatalogueRow
 	if err := s.catalogueQuery(ctx).Where("r.manned_by_user_id = ?", userID).Take(&row).Error; err != nil {
@@ -160,8 +157,6 @@ func (s *Repo) ClearResourceManning(ctx context.Context, id, agencyID, userID uu
 	return rowToResource(row), nil
 }
 
-// VerifyResourceTerminalSecret checks a resource-local terminal credential without exposing it
-// through the public Resource model or transport responses.
 func (s *Repo) VerifyResourceTerminalSecret(ctx context.Context, id, agencyID uuid.UUID, terminalSecret string) error {
 	var row resourceRow
 	err := dbFromContext(ctx, s.orm).WithContext(ctx).Select("terminal_secret").Where("id = ? AND agency_id = ? AND archived_at_utc IS NULL", id, agencyID).Take(&row).Error
@@ -311,7 +306,6 @@ func matchesTerminalSecret(stored *string, supplied string) bool {
 	return stored != nil && supplied != "" && subtle.ConstantTimeCompare([]byte(*stored), []byte(supplied)) == 1
 }
 
-// ResourceTypeOption is one node of the resource_types catalogue (levels 1-3).
 type ResourceTypeOption struct {
 	Code       string  `json:"code"`
 	Name       string  `json:"name"`
@@ -324,7 +318,6 @@ func (s *Repo) GetResourceTypes(ctx context.Context) (types []ResourceTypeOption
 	return types, err
 }
 
-// checkResourceType accepts only active level-3 codes: the only types a resource can have.
 func (s *Repo) checkResourceType(ctx context.Context, code string) error {
 	var found bool
 	if err := dbFromContext(ctx, s.orm).WithContext(ctx).Raw("SELECT EXISTS (SELECT 1 FROM resource_types WHERE code = ? AND level = 3 AND is_active)", code).Scan(&found).Error; err != nil {

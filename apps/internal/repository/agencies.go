@@ -1,5 +1,3 @@
-// This file implements agency persistence with PostgreSQL. It owns database access
-// and mapping while agency policy remains in the domain and application layers.
 package repository
 
 import (

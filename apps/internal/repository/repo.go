@@ -8,8 +8,6 @@ import (
 	"log/slog"
 )
 
-// Repo is the sole concrete Postgres dependency used by application services.
-// Its grouped methods keep GORM, locks, and transactions below the application boundary.
 type Repo struct {
 	orm    *gorm.DB
 	logger *slog.Logger

@@ -87,8 +87,6 @@ type OperatorAccount struct {
 	Name     string
 }
 
-// OperatorProvisioner creates and removes Keycloak accounts on behalf of the controlled
-// site-administrator onboarding workflow.
 type OperatorProvisioner interface {
 	ProvisionOperator(context.Context, OperatorAccount) (uuid.UUID, error)
 	DeleteOperator(context.Context, uuid.UUID) error

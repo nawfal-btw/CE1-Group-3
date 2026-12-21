@@ -15,8 +15,6 @@ import (
 
 var errBadRequest = errors.New("bad request")
 
-// Option records whether a JSON property was present. A JSON null value is
-// represented by Set=true and Value=nil.
 type Option[T any] struct {
 	Value *T
 	Set   bool

@@ -7,8 +7,6 @@ import (
 	"github.com/nawfal-btw/CE1-Group-3/apps/internal/support"
 )
 
-// OperatorHandler exposes only the call-taker dispatcher directory. Site-admin
-// operator CRUD is intentionally served by SiteAdminHandler instead.
 type OperatorHandler struct{ repo *repository.Repo }
 
 type dispatcherDirectoryListResponse struct {

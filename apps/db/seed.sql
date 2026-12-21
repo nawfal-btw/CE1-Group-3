@@ -1,39 +1,7 @@
--- PoC database bootstrap and local development fixtures. The file is intended
--- to run once when the PostgreSQL data volume is initialized.
-
--- This file is the complete fresh-database bootstrap for the PoC. PostgreSQL
--- executes it once when the data volume is initialized.
 CREATE TYPE incident_status AS ENUM ('open', 'in_progress', 'resolved', 'cancelled', 'closed');
 CREATE TYPE assignment_status AS ENUM ('requested', 'accepted', 'rejected', 'cancelled', 'completed', 'freed');
-
--- ============================================================================
--- New catalogue objects for incident and resource typing (MVP).
--- Contains ONLY the new type, the two new tables and their rows.
--- Changes to the existing tables (incidents, resources) and the removal of
--- incident_options are described in instrucciones_ia_codigo.md.
---
--- Place this block in apps/db/seed.sql BEFORE "CREATE TABLE resources" and
--- "CREATE TABLE incidents", because those tables will reference it.
--- Tested on PostgreSQL 16.
---
---   incident_priority  ENUM   4 ordered values
---   incident_types     table  7 + 13 + 20 rows (CAP / EMSI-style / EIDO)
---   resource_types     table  5 + 9 + 16 rows  (NIMS category / group / type)
--- ============================================================================
-
--- ---------------------------------------------------------------------------
--- 1) Priority: short, fixed, ordered list -> ENUM, no table.
---    Declaration order = sort order: ORDER BY priority DESC puts critical first.
--- ---------------------------------------------------------------------------
 CREATE TYPE incident_priority AS ENUM ('low', 'medium', 'high', 'critical');
 
--- ---------------------------------------------------------------------------
--- 2) Incident type catalogue: one self-referencing table, 3 levels.
---    Level 1 = OASIS CAP 1.2 category; codes in the hierarchical slash style
---    of EMSI (ISO/TR 22351); every level-3 type maps to a value of the NENA
---    EIDO "Incident Type - Common" registry (values from APCO ANS 2.103.2-2019)
---    and carries the default priority suggested to the call-taker.
--- ---------------------------------------------------------------------------
 CREATE TABLE incident_types (
     code              text PRIMARY KEY,                 -- e.g. 'FIR/STR/BLD'
     level             smallint NOT NULL CHECK (level BETWEEN 1 AND 3),
@@ -110,20 +78,6 @@ INSERT INTO incident_types (code, level, parent_code, name, description, eido_co
     ('SEC/SRC/MIS', 3, 'SEC/SRC', 'Missing person',                 'Search for a missing or vulnerable person',                     'PERMISS',  'medium',   1),
     ('NAT/MET/STM', 3, 'NAT/MET', 'Severe weather or flooding',     'Storm damage, cloudburst or flooding',                          'HAZ',      'high',     1);
 
-
--- ---------------------------------------------------------------------------
--- 3) Resource type catalogue: same 3-level design as incident_types.
---    Grounding: NIMS resource typing describes a resource by its Category
---    (the function it serves: firefighting, medical, law enforcement, ...)
---    and a Type (capability) (FEMA, NIMS Guideline for Resource Management
---    Preparedness). EIDO requires every Emergency Resource to carry a type
---    from its common registry (emergencyResourceTypeCommonRegistryText,
---    NENA-STA-021.1, Table 3-11, pp. 79-83); eido_resource_type holds it.
---    No exact EIDO value exists for a mobile ICU (mapped to GroundALSAmbulance)
---    or a police dog unit (mapped to PatrolUnit; EIDO has DrugK9 as attribute).
---    Level 1 = NIMS category, level 2 = functional group, level 3 = the type
---    a resource has. Codes use the same slash style as incident_types.
--- ---------------------------------------------------------------------------
 CREATE TABLE resource_types (
     code              text PRIMARY KEY,                 -- e.g. 'FIR/SUP/ENG'
     level             smallint NOT NULL CHECK (level BETWEEN 1 AND 3),
@@ -360,11 +314,6 @@ ON CONFLICT (resource_id) DO UPDATE SET
     longitude = EXCLUDED.longitude,
     recorded_at_utc = EXCLUDED.recorded_at_utc;
 
--- Fifteen extra resources so the dispatcher's resource table has realistic data to sort and
--- filter. Ten are operational and manned (requestable), three
--- unmanned and two out of service. Each manned resource needs its own responder, because one user
--- can staff only one terminal (resources_one_manned_terminal_per_user_idx). These responders have no
--- Keycloak login: they only crew the vehicles.
 INSERT INTO users (id, agency_id, agency_name, name, role, archived_at_utc, created_at_utc, updated_at_utc) VALUES
     ('e0000000-0000-0000-0000-000000000010', 'a0000000-0000-0000-0000-000000000001', 'Fire Aalborg', 'Mads Firefighter', 'responder', NULL, '2026-01-04 08:00:00+00', '2026-01-04 08:00:00+00'),
     ('e0000000-0000-0000-0000-000000000011', 'a0000000-0000-0000-0000-000000000001', 'Fire Aalborg', 'Ida Firefighter', 'responder', NULL, '2026-01-04 08:01:00+00', '2026-01-04 08:01:00+00'),
@@ -436,7 +385,6 @@ ON CONFLICT (resource_id) DO UPDATE SET
     longitude = EXCLUDED.longitude,
     recorded_at_utc = EXCLUDED.recorded_at_utc;
 
--- Dana owns the first five incidents and can mutate those in valid states.
 INSERT INTO incidents (id, owner_user_id, owner_agency_id, created_by_user_id, status, incident_type, priority, description, latitude, longitude, address, location_description, created_at_utc, updated_at_utc, resolved_at_utc, cancelled_at_utc, closed_at_utc, version) VALUES
     ('10000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 'f0000000-0000-0000-0000-000000000001', 'open', 'FIR/STR/BLD', 'critical', 'Smoke visible from a third-floor apartment', 57.0488, 9.9217, '12 Vesterbro, Aalborg', 'Rear courtyard access is narrow', '2026-03-01 09:00:00+00', '2026-03-01 09:00:00+00', NULL, NULL, NULL, 1),
     ('10000000-0000-0000-0000-000000000002', 'd0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 'f0000000-0000-0000-0000-000000000001', 'in_progress', 'TRP/ROD/INJ', 'high', 'Cyclist struck by vehicle; conscious but injured', 57.0440, 9.9110, 'Boulevarden and Danmarksgade, Aalborg', 'Patient is on the east pavement', '2026-03-01 09:10:00+00', '2026-03-01 09:25:00+00', NULL, NULL, NULL, 2),
@@ -464,8 +412,6 @@ ON CONFLICT (id) DO UPDATE SET
     closed_at_utc = EXCLUDED.closed_at_utc,
     version = EXCLUDED.version;
 
--- Requested and accepted are active and each use a different resource. Remaining assignments
--- exercise every historical state and can be selected with repeated status query parameters.
 INSERT INTO assignments (id, incident_id, resource_id, requested_by_user_id, status, requested_at_utc, accepted_by_user_id, accepted_at_utc, rejected_by_user_id, rejected_at_utc, cancelled_by_user_id, cancelled_at_utc, completed_by_user_id, completed_at_utc, freed_by_user_id, freed_at_utc, request_note) VALUES
     ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 'b0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'requested', '2026-03-01 09:05:00+00', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Approach from Vesterbro; courtyard access restricted'),
     ('20000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000002', 'b0000000-0000-0000-0000-000000000003', 'd0000000-0000-0000-0000-000000000001', 'accepted', '2026-03-01 09:15:00+00', 'e0000000-0000-0000-0000-000000000001', '2026-03-01 09:20:00+00', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Possible leg injury; police controlling traffic'),

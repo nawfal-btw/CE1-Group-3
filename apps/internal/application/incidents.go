@@ -16,8 +16,6 @@ type IncidentService struct {
 	subscriptions *incidentSubscriptions
 }
 
-// IncidentNotification tells subscribers that an incident changed, who changed
-// it and how, so clients can skip their own changes and word a message.
 type IncidentNotification struct {
 	IncidentID  uuid.UUID
 	ActorUserID uuid.UUID
