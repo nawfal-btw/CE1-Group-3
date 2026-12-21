@@ -55,10 +55,10 @@ alloy:
         }
       }
 
-      otelcol.processor.batch "api" {
+            otelcol.processor.batch "api" {
         output {
           traces  = [otelcol.exporter.otlphttp.tempo.input]
-          metrics = [otelcol.exporter.prometheusremotewrite.prometheus.input]
+          metrics = [otelcol.exporter.prometheus.prometheus.input]
         }
       }
 
@@ -68,12 +68,13 @@ alloy:
         }
       }
 
-      otelcol.exporter.prometheusremotewrite "prometheus" {
+      otelcol.exporter.prometheus "prometheus" {
+        forward_to = [prometheus.remote_write.prometheus.receiver]
+        resource_to_telemetry_conversion = true
+      }
+
+      prometheus.remote_write "prometheus" {
         endpoint {
           url = "http://monitoring-kube-prometheus-prometheus.default.svc.cluster.local:9090/api/v1/write"
-        }
-
-        resource_to_telemetry_conversion {
-          enabled = true
         }
       }
